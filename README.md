@@ -1,106 +1,105 @@
-# Tagmaster DJ
+<div align="center">
+  <img src="src-tauri/icons/128x128@2x.png" alt="Tagmaster DJ" width="88" height="88" />
+  <h1>Tagmaster DJ</h1>
+  <p><strong>Tagger musical desktop 100 % open-source &amp; local-first (macOS &amp; Windows)</strong><br />Nettoyez, identifiez, enrichissez (pochettes HD, paroles synchronisées, BPM), dédoublonnez et exportez vos bibliothèques locales pour Mac, Windows, iPod, PSP et Jellyfin/Navidrome.</p>
 
-Application desktop **100 % open-source (Licence MIT)**, locale (*local-first*), conçue pour nettoyer, standardiser, tagger automatiquement (métadonnées, pochettes HD, paroles synchronisées), dédoublonner, convertir et exporter vos bibliothèques musicales locales avec une compatibilité optimale sur **macOS / Windows, iPod, PSP** et serveurs homelab (**Jellyfin / Navidrome**).
+  <p>
+    <a href="https://github.com/Justinbdna/tagmaster-dj/releases/latest"><img src="https://img.shields.io/github/v/release/Justinbdna/tagmaster-dj?label=Release&color=blue" alt="Latest Release" /></a>
+    <a href="https://github.com/Justinbdna/tagmaster-dj/actions/workflows/ci.yml"><img src="https://github.com/Justinbdna/tagmaster-dj/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/Justinbdna/tagmaster-dj?color=yellow" alt="License: MIT" /></a>
+    <a href="https://github.com/Justinbdna/tagmaster-dj/releases/latest"><img src="https://img.shields.io/badge/macOS%20%2F%20Windows-Tauri%202.0-black" alt="macOS / Windows" /></a>
+  </p>
 
----
-
-## Fonctionnalités (`v0.3.0`)
-
-- **Interface Liquid Glass native (Clair & Sombre)** : translucidité macOS native (`Translucide` / `Teinté`), modes focus pleine largeur, pastilles coulissantes et contrastes WCAG AA+.
-- **Performances & gros lots (3 000+ pistes)** :
-  - Identification en parallèle (pool borné à 3 workers, clients HTTP réutilisés) et export multi-threadé (`clamp(threads / 2, 2, 4)`).
-  - Affichage immédiat des pochettes locales dès l'import (extraction asynchrone par lots + purge automatique du cache temporaire `tagmaster-dj-thumbs`).
-  - Diagnostic intégré des dépendances **`ffmpeg`** et **`yt-dlp`** au démarrage.
-- **Cascade multi-sources intelligente (`Auto`) & BPM** :
-  - **Apple Music** (`US → GB → FR` + lookup catalogue artiste avec cache mémoire `artistId`)
-  - **Deezer** (API publique sans clé, pochettes `1000×1000` + champ **BPM**)
-  - **MusicBrainz + Cover Art Archive** (API publique, rate-limit 1 req/s)
-  - **Discogs** (optionnel via `DISCOGS_TOKEN` dans `.env` pour vinyles & maxis club)
-  - **YouTube & SoundCloud (`yt-dlp`)** : routage prioritaire automatique sur les versions protégées (`Live`, `Remix`, `Mashup`, `Sped Up`, `Slowed`, `Reverb`, `Nightcore`, `Chopped`, `Acoustic`, `Instrumental`) et recherche séparée à la volée.
-  - Écriture standard du **BPM** (`TBPM` en ID3v2.3/2.4, atome entier signé `tmpo` sur MP4/M4A, `BPM` sur FLAC/OGG) + édition manuelle dans la File de révision.
-- **File de révision & éditeur libre** :
-  - Édition de n'importe quelle piste (même `Identifié` ou `Exporté`), lecteur audio local intégré et **Recherche rapide** avec sélecteur unifié à 7 sources (`Auto`, `Apple Music`, `Deezer`, `YouTube`, `SoundCloud`, `MusicBrainz`, `Discogs`).
-  - **Sélecteur de 16 pochettes HD en ligne** + import local + **URL d'image directe** (JPG, PNG, WebP).
-- **Paroles synchronisées temps réel** : récupération automatique via **LRCLIB** (sans clé) et fallback **Genius** (optionnel via `GENIUS_API_KEY` dans `.env`, ignoré sur les pistes `Instrumental`) avec écriture ID3v2 **`SYLT` + `USLT` + fichier compagnon `.lrc`**.
-- **Persistance & résilience réseau** : sauvegarde atomique sérialisée dans `cache.json`, reprise de session au redémarrage et pop-up à 3 choix en cas de coupure réseau / rate-limit (**Réessayer**, **Exporter les pistes prêtes**, **Quitter (sauvegardé)**).
-- **Détection de doublons & Comparateur audio A/B** : repérage automatique des copies (`__2`, `_1`, `(1)` et `Artiste + Titre` normalisés), comparaison côte à côte avec arrêt mutuel des lecteurs audio et arbitrage en 1 clic (**Garder A**, **Garder B**, **Garder les deux**, **Supprimer les deux**).
-- **Moteur `FFmpeg`, dossier d'export personnalisable & profils matériels** (strictement non destructifs, `Documents/Tagmaster_DJ_Export` par défaut ou dossier personnalisé, badge **`Exporté`** cliquable vers le Finder / Explorateur) :
-  - **`Standard`** : audio `Original` (ou `MP3 320k`), pochette HD max `1000×1000`, `SYLT` + `USLT` + `.lrc`, UTF-8.
-  - **`iPod`** : Passthrough MP3/M4A (conversion MP3 320k si FLAC/WAV), pochette JPEG baseline max `600×600`, Sanitizer FAT32, ID3v2.3.
-  - **`PSP`** : conversion forcée MP3 CBR `320 kbps` (`44,1 kHz`, stéréo), pochette JPEG baseline max `400×400`, Sanitizer ASCII strict (Memory Stick Pro Duo / XMB), ID3v2.3 sans `.lrc`.
-- **Packaging natif & CI/CD** : installeurs macOS (`.dmg`) et Windows (`.exe` / `.msi`) construits automatiquement via GitHub Actions à chaque release.
+  <p>
+    <strong>⬇️ <a href="https://github.com/Justinbdna/tagmaster-dj/releases/latest">Télécharger la v0.3.0</a></strong> ·
+    <strong>🇫🇷 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/27">FAQ Français</a></strong> ·
+    <strong>🇬🇧 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/28">FAQ English</a></strong> ·
+    <strong>💡 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/categories/ideas">Ideas</a></strong>
+  </p>
+</div>
 
 ---
 
-## Stack Technique
+## Aperçu — Interface Liquid Glass (Sombre & Clair)
 
-- **Framework Desktop :** [Tauri 2.0](https://v2.tauri.app/) (binaire natif `.dmg` / `.exe`)
-- **Frontend :** React 19 + TypeScript + Vite + Tailwind CSS v4
-- **Backend :** Rust (`lofty`, `reqwest`, `tokio`, `walkdir`, `regex`, `serde`)
-- **Outils externes pilotés :** `FFmpeg` (transcodage MP3 320k & pochettes JPEG baseline) et `yt-dlp` (métadonnées YouTube & SoundCloud)
-
-Consultez [`CHANGELOG.md`](./CHANGELOG.md) pour l'historique des versions et [`SPECIFICATIONS.md`](./SPECIFICATIONS.md) pour le cahier des charges.
+| Mode Sombre | Mode Clair |
+| :---: | :---: |
+| ![Tagmaster DJ — Mode Sombre](docs/assets/preview-dark.png) | ![Tagmaster DJ — Mode Clair](docs/assets/preview-light.png) |
 
 ---
 
-## Prérequis de Développement
+## ⬇️ Téléchargement (`v0.3.0`)
 
-- **Node.js** (v20+) & **npm**
-- **Rust** (`rustc` + `cargo` via [rustup](https://rustup.rs/))
-- **FFmpeg** & **yt-dlp** dans le `PATH` (ex. `brew install ffmpeg yt-dlp` sur macOS)
-- **Windows 11 :** Microsoft C++ Build Tools (*Desktop development with C++*) + WebView2 Runtime
+👉 **[Télécharger la dernière version (`v0.3.0`) sur GitHub Releases](https://github.com/Justinbdna/tagmaster-dj/releases/latest)**
+
+| Plateforme | Installeur | Taille |
+| :--- | :--- | :---: |
+| **macOS (Apple Silicon)** | `Tagmaster.DJ_0.3.0_aarch64.dmg` | ~4,5 Mo |
+| **Windows (`x64` NSIS)** | `Tagmaster.DJ_0.3.0_x64-setup.exe` | ~3,0 Mo |
+| **Windows (`x64` MSI FR)** | `Tagmaster.DJ_0.3.0_x64_fr-FR.msi` | ~4,2 Mo |
+
+<details>
+<summary>🔒 <strong>Première ouverture : macOS Gatekeeper &amp; Windows SmartScreen (app open-source non signée)</strong></summary>
+
+Tagmaster DJ est **100 % open-source (MIT)** et compilé publiquement via [GitHub Actions](.github/workflows/release.yml), sans certificat payant Apple Developer / EV Code Signing.
+
+* **macOS :** clic droit sur *Tagmaster DJ.app* → **Ouvrir** (ou *Réglages Système → Confidentialité et sécurité → Ouvrir quand même*). En ligne de commande : `xattr -cr "/Applications/Tagmaster DJ.app"`.
+* **Windows :** sur la fenêtre SmartScreen, cliquez sur **Informations complémentaires** → **Exécuter quand même**.
+
+</details>
 
 ---
 
-## Installation & Lancement
+## ✨ Profils matériels & points forts
+
+| Profil | Audio | Pochette | Tags & compatibilité |
+| :--- | :--- | :--- | :--- |
+| **`Standard`** | Original *(ou MP3 320k)* | HD jusqu'à `1000×1000` | UTF-8, ID3v2.4, **`SYLT` + `USLT` + `.lrc`**, **`TBPM` / `tmpo` / `BPM`** |
+| **`iPod`** | MP3/M4A conservés *(FLAC/WAV → MP3 320k)* | JPEG baseline `600×600` | Sanitizer **FAT32** *(sans emojis)*, ID3v2.3, `USLT`, `TBPM` / `tmpo` |
+| **`PSP`** | Conversion **MP3 CBR 320 kbps** (`44,1 kHz`) | JPEG baseline `400×400` | Sanitizer **ASCII strict** *(Memory Stick Pro Duo / XMB)*, ID3v2.3 sans `.lrc` |
+
+* **Interface Liquid Glass Clair & Sombre :** translucidité macOS native (`Translucide` / `Teinté`), pochettes locales affichées dès l'import (cache `tagmaster-dj-thumbs` purgé automatiquement) et mode focus.
+* **7 sources d'identification (`Auto` ou manuel) :** Apple Music (`US → GB → FR`), Deezer, MusicBrainz + Cover Art Archive, Discogs *(optionnel)*, YouTube & SoundCloud (`yt-dlp`) — avec protection stricte des versions *Live, Remix, Mashup, Sped Up, Acoustic, Instrumental*.
+* **Paroles synchronisées & BPM :** récupération automatique **LRCLIB** *(sans clé)* + fallback **Genius** *(optionnel)* → écriture **`SYLT` / `USLT` / `.lrc`**, et tag **BPM** standard (**`TBPM`** MP3, atome entier signé **`tmpo`** M4A, **`BPM`** FLAC) éditable en File de révision.
+* **Comparateur doublons A/B & résilience :** arbitrage audio côte à côte avec arrêt mutuel, sauvegarde atomique `cache.json` et reprise de session après coupure réseau.
+* **Rapide & non destructif :** identification parallèle (×3), export multi-threadé (`clamp(threads / 2, 2, 4)`), dossier d'export personnalisable (disque externe, clé USB, `MUSIC/` PSP) et badge **`Exporté`** cliquable vers le Finder / Explorateur.
+
+---
+
+## 🛠️ Outils externes optionnels (`FFmpeg` & `yt-dlp`)
+
+Tagmaster DJ fonctionne **dès l'installation sans outil externe** pour le scan, l'identification (Apple Music, Deezer, MusicBrainz, Discogs), les paroles, les doublons A/B, le BPM et l'export **Original (Passthrough)**.  
+`FFmpeg` n'est requis que pour le transcodage **MP3 320k** et les pochettes JPEG baseline (**iPod / PSP**), et `yt-dlp` uniquement pour le fallback **YouTube / SoundCloud**. *(Une gestion intégrée directement dans l'application est prévue dans une prochaine version.)*
 
 ```bash
-# 1. Installer les dépendances frontend
+# macOS (Homebrew)
+brew install ffmpeg yt-dlp
+
+# Windows (WinGet)
+winget install Gyan.FFmpeg yt-dlp.yt-dlp
+```
+
+---
+
+## 💻 Développement local
+
+Prérequis : **Node.js 20+**, **Rust (`cargo`)** et (Windows) *Microsoft C++ Build Tools* + *WebView2*.
+
+```bash
 npm install
-
-# 2. (Optionnel) Configurer les clés API locales (Genius, Discogs)
-cp .env.example .env
-
-# 3. Lancer l'application desktop en mode développement
 npm run tauri dev
-
-# 4. Compiler le build de production
-npm run tauri build
 ```
 
-> **Sécurité :** `.env` et `cache.json` sont strictement exclus de Git. Les fichiers audio originaux ne sont **jamais** modifiés : tous les exports sont écrits dans `Documents/Tagmaster_DJ_Export`.
-
----
-
-## Architecture du Projet
-
-```text
-tagmaster-dj/
-├── CHANGELOG.md             # Historique des releases
-├── SPECIFICATIONS.md        # Cahier des charges complet
-├── .env.example             # Modèle des clés API optionnelles (Genius, Discogs)
-├── src/                     # Frontend React 19 + TypeScript + Tailwind CSS v4
-│   ├── components/          # UI Liquid Glass (Bibliothèque, Révision, Doublons A/B, Modales, Paramètres)
-│   ├── hooks/               # État applicatif, persistance session, thème
-│   ├── pages/               # WorkspacePage
-│   ├── services/            # Pont IPC typé vers le backend Tauri
-│   ├── styles/              # Tokens Liquid Glass & contraste WCAG AA+ Clair/Sombre
-│   └── types/               # Interfaces TypeScript partagées
-└── src-tauri/               # Backend Rust Tauri 2.0
-    └── src/
-        ├── api/             # Apple Music, Deezer, MusicBrainz, Discogs, yt-dlp, LRCLIB/Genius
-        ├── cache/           # Persistance atomique cache.json & reprise de session
-        ├── duplicates.rs    # Détection de doublons & classement par qualité
-        ├── exporter/        # Export Plat/Dynamique, garde 256 car. Windows & profils
-        ├── ffmpeg/          # Transcodage MP3 320k & pochettes JPEG baseline (SOF0)
-        ├── scanner/         # Scan récursif audio & lecture propriétés techniques
-        ├── tagger/          # Table Rase, règles featurings/disques & sanitizer FAT32/ASCII
-        ├── models.rs        # Structures de données IPC
-        └── lib.rs           # Point d'entrée Tauri & commandes exposées
+```bash
+# Tests unitaires Rust (66 tests) & validation stricte
+cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
 ---
 
-## Licence
+## 📚 Liens rapides & conformité
 
-Distribué sous licence **MIT**. Voir [`LICENSE`](./LICENSE) pour plus d'informations.
+* 📋 **[CHANGELOG.md](CHANGELOG.md)** — Historique détaillé des versions
+* ⚖️ **[LICENSE](LICENSE)** & **[NOTICE](NOTICE)** — Licence MIT pure et mentions des outils/services tiers non redistribués
+* 🔐 **[SECURITY.md](SECURITY.md)** — Politique de sécurité et modèle 100 % local sans télémétrie
+* 💬 **GitHub Discussions :** [Annonce `v0.3.0`](https://github.com/Justinbdna/tagmaster-dj/discussions/29) · [🇫🇷 FAQ Français](https://github.com/Justinbdna/tagmaster-dj/discussions/27) · [🇬🇧 FAQ English](https://github.com/Justinbdna/tagmaster-dj/discussions/28) · [💡 Ideas](https://github.com/Justinbdna/tagmaster-dj/discussions/categories/ideas)

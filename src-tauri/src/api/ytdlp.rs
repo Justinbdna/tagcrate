@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 
 use rand::RngExt;
 use serde::Deserialize;
-use tokio::process::Command;
 use tokio::sync::Mutex;
 
 use crate::models::{BinaryDependencyStatus, MetadataSource, TrackCandidate};
+use crate::process_util::{std_command, tokio_command};
 use crate::tagger::rules::{
     RawMetadataInput, clean_track_label, detect_protected_keyword, normalize_apostrophes,
     normalize_for_match, normalize_track_metadata, split_artist_title,
@@ -196,7 +196,7 @@ pub fn check_ytdlp_status() -> BinaryDependencyStatus {
         };
     };
 
-    let version = std::process::Command::new(&bin)
+    let version = std_command(&bin)
         .arg("--version")
         .output()
         .ok()
@@ -475,7 +475,7 @@ async fn run_ytdlp_platform_search(
 ) -> Result<Vec<TrackCandidate>, YtDlpError> {
     enforce_rate_limit().await;
 
-    let mut cmd = Command::new(binary);
+    let mut cmd = tokio_command(binary);
     cmd.args([
         "--dump-json",
         "--no-playlist",

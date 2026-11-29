@@ -14,6 +14,7 @@ import type {
   ExportFormatMode,
   ExportMode,
   FfmpegStatus,
+  GlassTint,
   HardwareProfile,
   HealthStatus,
   ManualExportInput,
@@ -25,6 +26,7 @@ import type {
   ScanResult,
   SessionCache,
   SessionCacheSummary,
+  ThemeMode,
   TrackCandidate,
   TrackEmbeddedArtwork,
 } from "../types/track";
@@ -44,6 +46,14 @@ export function toLocalAssetUrl(filePath: string): string {
 
 export async function checkBackendHealth(): Promise<HealthStatus> {
   return invoke<HealthStatus>("health_check");
+}
+
+export async function syncWindowAppearance(
+  theme: ThemeMode,
+  glassTint: GlassTint,
+): Promise<string | null> {
+  if (!isTauri()) return null;
+  return invoke<string>("sync_window_appearance", { theme, glassTint });
 }
 
 export async function checkFfmpegStatus(): Promise<FfmpegStatus> {

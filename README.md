@@ -39,11 +39,14 @@
 | **Windows (`x64` MSI FR)** | `Tagmaster.DJ_0.4.1_x64_fr-FR.msi` | ~4,1 Mo |
 
 <details>
-<summary>🔒 <strong>Première ouverture : macOS Gatekeeper &amp; Windows SmartScreen (app open-source non signée)</strong></summary>
+<summary>🔒 <strong>Première ouverture : macOS Gatekeeper (« est endommagé ») &amp; Windows SmartScreen</strong></summary>
 
 Tagmaster DJ est **100 % open-source (MIT)** et compilé publiquement via [GitHub Actions](.github/workflows/release.yml), sans certificat payant Apple Developer / EV Code Signing.
 
-* **macOS :** clic droit sur *Tagmaster DJ.app* → **Ouvrir** (ou *Réglages Système → Confidentialité et sécurité → Ouvrir quand même*). En ligne de commande : `xattr -cr "/Applications/Tagmaster DJ.app"`.
+* **macOS (Apple Silicon) :** si macOS affiche *« Tagmaster DJ est endommagé et ne peut pas être ouvert »*, l'app n'est pas corrompue — c'est uniquement l'attribut de quarantaine navigateur (`com.apple.quarantine`) sur une app non notarisée. Copiez l'app dans `/Applications` puis exécutez une seule fois dans le Terminal :
+  ```bash
+  xattr -cr "/Applications/Tagmaster DJ.app"
+  ```
 * **Windows :** sur la fenêtre SmartScreen, cliquez sur **Informations complémentaires** → **Exécuter quand même**.
 
 </details>

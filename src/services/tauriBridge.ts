@@ -6,12 +6,14 @@ import type {
   ApiKeysSettings,
   ArtworkCandidate,
   ArtworkExtractInput,
+  AudioNormalizationMode,
   AudioTrackItem,
   BatchSummary,
   BatchTrackInput,
   BinaryDependencyStatus,
   DependencyProgressEvent,
   DependencyTool,
+  DetectedKeyResult,
   DuplicateGroup,
   ExistingTrackTags,
   ExportFormatMode,
@@ -20,6 +22,7 @@ import type {
   GlassTint,
   HardwareProfile,
   HealthStatus,
+  KeyFormat,
   ManualExportInput,
   ManualExportResult,
   MetadataLookupResult,
@@ -38,6 +41,7 @@ import type {
 const AUDIO_EXTENSIONS = ["mp3", "m4a", "aac", "flac", "wav"];
 const ARTWORK_EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
 const PIPELINE_PROGRESS_EVENT = "pipeline://progress";
+const PIPELINE_PROGRESS_BATCH_EVENT = "pipeline://progress-batch";
 const TRACK_ARTWORKS_EVENT = "tracks://artworks";
 const DEPS_PROGRESS_EVENT = "deps://progress";
 
@@ -117,6 +121,13 @@ export async function readTrackTags(
   return invoke<ExistingTrackTags>("read_track_tags", { sourcePath });
 }
 
+export async function probeAudioDuration(
+  sourcePath: string,
+): Promise<number | null> {
+  if (!isTauri()) return null;
+  return invoke<number | null>("probe_audio_duration", { sourcePath });
+}
+
 export async function lookupTrackMetadata(
   sourcePath: string,
 ): Promise<MetadataLookupResult> {
@@ -129,19 +140,38 @@ export async function runBatchLookup(
   return invoke<BatchSummary>("run_batch_lookup", { tracks });
 }
 
+export async function cancelBatchLookup(): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke<boolean>("cancel_batch_lookup");
+}
+
 export async function runBatchPipeline(
   tracks: BatchTrackInput[],
   exportMode: ExportMode,
   formatMode?: ExportFormatMode,
   hardwareProfile?: HardwareProfile,
   exportDir?: string | null,
+  normalizationMode?: AudioNormalizationMode,
+  keyFormat?: KeyFormat,
 ): Promise<BatchSummary> {
   return invoke<BatchSummary>("run_batch_pipeline", {
     tracks,
     exportMode,
     formatMode,
     hardwareProfile,
+    normalizationMode,
+    keyFormat,
     exportDir: exportDir || undefined,
+  });
+}
+
+export async function detectTrackKey(
+  sourcePath: string,
+  durationSecs?: number,
+): Promise<DetectedKeyResult | null> {
+  return invoke<DetectedKeyResult | null>("detect_track_key", {
+    sourcePath,
+    durationSecs,
   });
 }
 
@@ -309,6 +339,25 @@ export async function subscribeToPipelineProgress(
     PIPELINE_PROGRESS_EVENT,
     (event) => {
       onProgress(event.payload);
+    },
+  );
+
+  return unlisten;
+}
+
+export async function subscribeToPipelineProgressBatch(
+  onBatch: (events: PipelineProgressEvent[]) => void,
+): Promise<() => void> {
+  if (!isTauri()) {
+    return () => {};
+  }
+
+  const unlisten = await listen<PipelineProgressEvent[]>(
+    PIPELINE_PROGRESS_BATCH_EVENT,
+    (event) => {
+      if (Array.isArray(event.payload) && event.payload.length > 0) {
+        onBatch(event.payload);
+      }
     },
   );
 

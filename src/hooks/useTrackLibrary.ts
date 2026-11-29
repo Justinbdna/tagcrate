@@ -15,14 +15,17 @@ import {
   removeEmbeddedArtworkFiles,
   revealInFileManager,
   runBatchLookup,
+  cancelBatchLookup,
   runBatchPipeline,
   saveSessionCache,
   scanAudioPaths,
   subscribeToPipelineProgress,
+  subscribeToPipelineProgressBatch,
   subscribeToTrackArtworks,
   subscribeToWindowDragDrop,
 } from "../services/tauriBridge";
 import type {
+  AudioNormalizationMode,
   AudioTrackItem,
   BatchSummary,
   BatchTrackInput,
@@ -30,6 +33,7 @@ import type {
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
+  KeyFormat,
   ManualExportResult,
   NetworkInterruptionState,
   PipelineProgressEvent,
@@ -200,6 +204,8 @@ export function useTrackLibrary(
   hardwareProfile: HardwareProfile = "standard",
   customExportDir: string | null = null,
   onRestoreExportDir?: (dir: string | null) => void,
+  normalizationMode: AudioNormalizationMode = "off",
+  keyFormat: KeyFormat = "camelot",
 ) {
   const [tracks, setTracks] = useState<AudioTrackItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
@@ -226,10 +232,15 @@ export function useTrackLibrary(
   formatModeRef.current = formatMode;
   const hardwareProfileRef = useRef<HardwareProfile>(hardwareProfile);
   hardwareProfileRef.current = hardwareProfile;
+  const normalizationModeRef = useRef<AudioNormalizationMode>(normalizationMode);
+  normalizationModeRef.current = normalizationMode;
+  const keyFormatRef = useRef<KeyFormat>(keyFormat);
+  keyFormatRef.current = keyFormat;
   const customExportDirRef = useRef<string | null>(customExportDir);
   customExportDirRef.current = customExportDir;
   const batchActionRef = useRef<"lookup" | "export" | null>(batchAction);
   batchActionRef.current = batchAction;
+  const stopRequestedRef = useRef(false);
   const isPersistingRef = useRef(false);
   const pendingPersistRef = useRef<{
     tracks: AudioTrackItem[];
@@ -560,6 +571,19 @@ export function useTrackLibrary(
     });
   }, []);
 
+  const dismissDuplicateGroup = useCallback((trackIds: string[]) => {
+    if (trackIds.length < 2) return;
+    setDismissedDuplicatePairs((prev) => {
+      const next = new Set(prev);
+      for (let i = 0; i < trackIds.length; i += 1) {
+        for (let j = i + 1; j < trackIds.length; j += 1) {
+          next.add(makeDuplicatePairKey(trackIds[i], trackIds[j]));
+        }
+      }
+      return next;
+    });
+  }, []);
+
   const mergeTracks = useCallback(
     (incoming: AudioTrackItem[], skippedCount: number) => {
       let addedCount = 0;
@@ -873,6 +897,7 @@ export function useTrackLibrary(
     const inputs: BatchTrackInput[] = targetTracks.map((t) => ({
       id: t.id,
       sourcePath: t.sourcePath,
+      cachedMetadata: t.metadata,
     }));
 
     setErrorMessage(null);
@@ -881,8 +906,39 @@ export function useTrackLibrary(
     setBatchProgress(null);
 
     try {
+      stopRequestedRef.current = false;
       const summary = await runBatchLookup(inputs);
+
+      // Toute piste restée en "processing" (Tier 2 non démarré après arrêt) repasse "En attente".
+      let revertedCount = 0;
+      const reverted = tracksRef.current.map((item) => {
+        if (item.status !== "processing") return item;
+        revertedCount += 1;
+        return { ...item, status: "pending" as const };
+      });
+      if (revertedCount > 0) {
+        tracksRef.current = reverted;
+        setTracks(reverted);
+      }
       await persistSessionNow(tracksRef.current, exportModeRef.current);
+
+      if (stopRequestedRef.current && !summary.interruptedByNetwork) {
+        const stoppedParts: string[] = [];
+        if (summary.completedCount > 0) {
+          stoppedParts.push(
+            `${summary.completedCount} identifiée${summary.completedCount > 1 ? "s" : ""}`,
+          );
+        }
+        if (summary.needsReviewCount > 0) {
+          stoppedParts.push(`${summary.needsReviewCount} à réviser`);
+        }
+        const pendingLeft = tracksRef.current.filter(
+          (t) => t.status === "pending",
+        ).length;
+        stoppedParts.push(`${pendingLeft} en attente`);
+        setNotice(`Identification arrêtée : ${stoppedParts.join(" · ")}`);
+        return summary;
+      }
 
       if (summary.interruptedByNetwork) {
         setNetworkInterruption(buildInterruptionState("lookup", summary));
@@ -921,6 +977,16 @@ export function useTrackLibrary(
       setBatchAction(null);
     }
   }, [buildInterruptionState, isRunningBatch, persistSessionNow]);
+
+  const stopBatchLookup = useCallback(async () => {
+    if (batchActionRef.current !== "lookup") return;
+    stopRequestedRef.current = true;
+    try {
+      await cancelBatchLookup();
+    } catch {
+      // Arrêt best-effort : le lot se termine de toute façon proprement.
+    }
+  }, []);
 
   const startBatchPipeline = useCallback(
     async (
@@ -1000,6 +1066,8 @@ export function useTrackLibrary(
           formatModeRef.current,
           hardwareProfileRef.current,
           customExportDirRef.current,
+          normalizationModeRef.current,
+          keyFormatRef.current,
         );
         await persistSessionNow(tracksRef.current, mode);
 
@@ -1195,19 +1263,33 @@ export function useTrackLibrary(
     };
   }, []);
 
-  // Listen to real-time pipeline progress events from Rust + coalesced cache.json persistence
+  // Listen to real-time pipeline progress events (single + batched) from Rust + coalesced cache.json persistence
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenSingle: (() => void) | undefined;
+    let unlistenBatch: (() => void) | undefined;
     let active = true;
 
-    subscribeToPipelineProgress((event) => {
-      if (!active) return;
-      setBatchProgress(event);
+    const applyProgressBatch = (events: PipelineProgressEvent[]) => {
+      if (!active || events.length === 0) return;
+
+      const latestProgress = events[events.length - 1];
+      setBatchProgress(latestProgress);
+
+      const updatesById = new Map<string, PipelineProgressEvent>();
+      let hasPersistableUpdate = false;
+      for (const ev of events) {
+        updatesById.set(ev.trackId, ev);
+        if (ev.trackStatus !== "processing") {
+          hasPersistableUpdate = true;
+        }
+      }
+
       setTracks((prev) => {
         if (prev.length === 0) return prev;
         let changed = false;
         const next = prev.map((item) => {
-          if (item.id !== event.trackId) return item;
+          const event = updatesById.get(item.id);
+          if (!event) return item;
           changed = true;
           const clearReview =
             event.trackStatus === "processing" ||
@@ -1237,14 +1319,28 @@ export function useTrackLibrary(
         });
         if (!changed) return prev;
         tracksRef.current = next;
-        if (event.trackStatus !== "processing" && sessionReadyRef.current) {
+        if (hasPersistableUpdate && sessionReadyRef.current) {
           scheduleBatchPersist();
         }
         return next;
       });
+    };
+
+    subscribeToPipelineProgress((event) => {
+      applyProgressBatch([event]);
     }).then((fn) => {
       if (active) {
-        unlisten = fn;
+        unlistenSingle = fn;
+      } else {
+        fn();
+      }
+    });
+
+    subscribeToPipelineProgressBatch((events) => {
+      applyProgressBatch(events);
+    }).then((fn) => {
+      if (active) {
+        unlistenBatch = fn;
       } else {
         fn();
       }
@@ -1252,7 +1348,8 @@ export function useTrackLibrary(
 
     return () => {
       active = false;
-      if (unlisten) unlisten();
+      if (unlistenSingle) unlistenSingle();
+      if (unlistenBatch) unlistenBatch();
     };
   }, [scheduleBatchPersist]);
 
@@ -1406,6 +1503,7 @@ export function useTrackLibrary(
     duplicateGroupByTrackId,
     dismissedDuplicatePairs,
     dismissDuplicatePair,
+    dismissDuplicateGroup,
     pickFolder,
     pickFiles,
     removeTrack,
@@ -1413,6 +1511,7 @@ export function useTrackLibrary(
     clearTracks,
     lookupTrack,
     startBatchLookup,
+    stopBatchLookup,
     startBatchPipeline,
     openExportFolder,
     revealExportedFile,

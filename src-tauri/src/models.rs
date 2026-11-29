@@ -24,6 +24,30 @@ pub enum HardwareProfile {
     Psp,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioNormalizationMode {
+    #[default]
+    Off,
+    ReplayGain,
+    Loudnorm,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyFormat {
+    #[default]
+    Camelot,
+    Classic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedKeyResult {
+    pub standard: String,
+    pub camelot: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackStatus {
@@ -80,6 +104,8 @@ pub struct TrackMetadata {
     pub synced_lyrics: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bpm: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -133,6 +159,8 @@ pub struct ExistingTrackTags {
     pub embedded_artwork_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bpm: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -220,6 +248,10 @@ pub struct ManualExportInput {
     #[serde(default)]
     pub hardware_profile: HardwareProfile,
     #[serde(default)]
+    pub normalization_mode: AudioNormalizationMode,
+    #[serde(default)]
+    pub key_format: KeyFormat,
+    #[serde(default)]
     pub export_dir: Option<String>,
     pub title: String,
     pub artist: String,
@@ -229,6 +261,8 @@ pub struct ManualExportInput {
     pub genre: Option<String>,
     #[serde(default)]
     pub bpm: Option<u16>,
+    #[serde(default)]
+    pub initial_key: Option<String>,
     pub track_number: Option<u32>,
     pub track_total: Option<u32>,
     pub disc_number: Option<u32>,

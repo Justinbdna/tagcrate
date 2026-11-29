@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Check,
   CheckCircle2,
@@ -20,12 +21,14 @@ import { toLocalAssetUrl } from "../../services/tauriBridge";
 import type {
   AudioTrackItem,
   DuplicateGroup,
+  KeyFormat,
   TrackStatus,
 } from "../../types/track";
 import {
   formatDuplicateBadgeLabel,
   formatFileSize,
 } from "../../utils/format";
+import { formatKeyBadge } from "../../utils/musicalKey";
 
 interface TrackQueueListProps {
   tracks: AudioTrackItem[];
@@ -43,6 +46,7 @@ interface TrackQueueListProps {
   isRunningBatch: boolean;
   batchAction: "lookup" | "export" | null;
   isResumedSession?: boolean;
+  keyFormat?: KeyFormat;
 }
 
 const STATUS_BADGE: Record<
@@ -75,11 +79,13 @@ const STATUS_BADGE: Record<
 interface TrackQueueRowProps {
   track: AudioTrackItem;
   index: number;
+  translateY: number;
   dupGroup?: DuplicateGroup;
   isBusy: boolean;
   isRunningBatch: boolean;
   isProcessingExport: boolean;
   isResumedSession: boolean;
+  keyFormat: KeyFormat;
   artworkSrc?: string;
   isArtworkBroken: boolean;
   onArtworkError: (src: string) => void;
@@ -93,11 +99,13 @@ interface TrackQueueRowProps {
 const TrackQueueRow = memo(function TrackQueueRow({
   track,
   index,
+  translateY,
   dupGroup,
   isBusy,
   isRunningBatch,
   isProcessingExport,
   isResumedSession,
+  keyFormat,
   artworkSrc,
   isArtworkBroken,
   onArtworkError,
@@ -121,13 +129,20 @@ const TrackQueueRow = memo(function TrackQueueRow({
   const isExported =
     track.status === "completed" && Boolean(track.exportedPath);
   const meta = track.metadata;
+  const keyBadge = formatKeyBadge(
+    meta?.initialKey ?? meta?.camelotKey ?? meta?.musicalKey,
+    keyFormat,
+  );
   const showGreenCheck =
     track.status === "completed" &&
     (Boolean(track.exportedPath) || isResumedSession);
   const canShowImage = Boolean(artworkSrc) && !isArtworkBroken;
 
   return (
-    <li className="group grid grid-cols-[34px_minmax(0,1fr)_72px_78px_106px_96px] items-center gap-3 rounded-[14px] px-2.5 py-2.5 transition-colors hover:bg-[var(--content-card-hover)]">
+    <li
+      style={{ transform: `translateY(${translateY}px)` }}
+      className="group absolute left-0 top-0 grid h-[60px] w-full grid-cols-[34px_minmax(0,1fr)_72px_78px_106px_96px] items-center gap-3 rounded-[14px] px-2.5 py-2.5 transition-colors hover:bg-[var(--content-card-hover)]"
+    >
       <span className="text-center text-[11.5px] font-medium tabular-nums text-muted">
         {index + 1}
       </span>
@@ -186,6 +201,8 @@ const TrackQueueRow = memo(function TrackQueueRow({
               {meta.album}
               {meta.year ? ` (${meta.year})` : ""}
               {meta.genre ? ` · ${meta.genre}` : ""}
+              {meta.bpm ? ` · ${meta.bpm} BPM` : ""}
+              {keyBadge ? ` · ${keyBadge}` : ""}
               {` · Album Artist : ${meta.albumArtist}`}
               {meta.discTotal && meta.discTotal > 1
                 ? ` · Disque ${meta.discNumber ?? 1}/${meta.discTotal}`
@@ -311,12 +328,14 @@ export function TrackQueueList({
   isRunningBatch,
   batchAction,
   isResumedSession = false,
+  keyFormat = "camelot",
 }: TrackQueueListProps) {
   const isBusy = isScanning || isRunningBatch;
   const [query, setQuery] = useState("");
   const [selectedExt, setSelectedExt] = useState<string>("ALL");
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const formatMenuRef = useRef<HTMLDivElement | null>(null);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
   const [brokenArtworkUrls, setBrokenArtworkUrls] = useState<Set<string>>(
     () => new Set(),
   );
@@ -391,6 +410,18 @@ export function TrackQueueList({
       return matchesExt && matchesQuery;
     });
   }, [tracks, query, selectedExt]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: filteredTracks.length,
+    getScrollElement: () => listContainerRef.current,
+    estimateSize: () => 64,
+    overscan: 8,
+    getItemKey: (index) => filteredTracks[index]?.id ?? index,
+  });
+
+  useEffect(() => {
+    listContainerRef.current?.scrollTo({ top: 0 });
+  }, [query, selectedExt]);
 
   return (
     <section className="content-surface flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px]">
@@ -492,7 +523,7 @@ export function TrackQueueList({
         </div>
 
         {/* Quick queue actions */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {duplicateGroups.length > 0 && (() => {
             const hasMultiples = duplicateGroups.some(
               (group) => group.trackIds.length >= 3,
@@ -560,15 +591,23 @@ export function TrackQueueList({
         <span className="text-right">Actions</span>
       </div>
 
-      {/* Scrollable Track List (Clean, Crisp Content Layer) */}
-      <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
+      {/* Scrollable Virtualized Track List (Clean, Crisp Content Layer) */}
+      <div
+        ref={listContainerRef}
+        className="custom-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2.5 py-2"
+      >
         {filteredTracks.length === 0 ? (
           <div className="flex h-40 flex-col items-center justify-center text-center text-[13px] text-muted">
             Aucune piste ne correspond à ce filtre.
           </div>
         ) : (
-          <ul className="flex flex-col gap-1">
-            {filteredTracks.map((track, idx) => {
+          <ul
+            className="relative w-full"
+            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+          >
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const track = filteredTracks[virtualRow.index];
+              if (!track) return null;
               const artworkSrc = track.localArtworkPath
                 ? toLocalAssetUrl(track.localArtworkPath)
                 : track.metadata?.artworkUrl
@@ -578,9 +617,10 @@ export function TrackQueueList({
                     : undefined;
               return (
                 <TrackQueueRow
-                  key={track.id}
+                  key={virtualRow.key}
                   track={track}
-                  index={idx}
+                  index={virtualRow.index}
+                  translateY={virtualRow.start}
                   dupGroup={duplicateGroupByTrackId.get(track.id)}
                   isBusy={isBusy}
                   isRunningBatch={isRunningBatch}
@@ -588,6 +628,7 @@ export function TrackQueueList({
                     batchAction === "export" && track.status === "processing"
                   }
                   isResumedSession={isResumedSession}
+                  keyFormat={keyFormat}
                   artworkSrc={artworkSrc}
                   isArtworkBroken={
                     Boolean(artworkSrc) &&

@@ -4,11 +4,13 @@ import {
   ChevronDown,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
   FolderTree,
   HelpCircle,
+  Info,
   KeyRound,
   Layers,
   Loader2,
@@ -29,6 +31,7 @@ import {
   saveGeniusApiKey,
 } from "../../services/tauriBridge";
 import type {
+  AudioNormalizationMode,
   BinaryDependencyStatus,
   DependencyProgressEvent,
   DependencyTool,
@@ -37,6 +40,7 @@ import type {
   FfmpegStatus,
   GlassTint,
   HardwareProfile,
+  KeyFormat,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
   ThemeMode,
@@ -63,6 +67,10 @@ interface SettingsViewProps {
   onSelectFormatMode: (mode: ExportFormatMode) => void;
   hardwareProfile: HardwareProfile;
   onSelectHardwareProfile: (profile: HardwareProfile) => void;
+  normalizationMode: AudioNormalizationMode;
+  onSelectNormalizationMode: (mode: AudioNormalizationMode) => void;
+  keyFormat: KeyFormat;
+  onSelectKeyFormat: (format: KeyFormat) => void;
   depsStatus: RuntimeDependenciesStatus | null;
   depsUpdates: RuntimeDependencyUpdates | null;
   isCheckingDepsUpdates: boolean;
@@ -72,6 +80,7 @@ interface SettingsViewProps {
   onInstallDependency: (tool: DependencyTool) => void;
   onCheckDepsUpdates: () => void;
   onRemoveManagedDependency: (tool: DependencyTool) => void;
+  appVersion: string;
 }
 
 const HARDWARE_PROFILE_INFO: Record<
@@ -109,6 +118,30 @@ const HARDWARE_PROFILE_INFO: Record<
 
 const PROFILE_ORDER: HardwareProfile[] = ["standard", "ipod", "psp"];
 
+const NORMALIZATION_OPTIONS: ReadonlyArray<{
+  id: AudioNormalizationMode;
+  label: string;
+  title: string;
+}> = [
+  {
+    id: "off",
+    label: "Désactivée",
+    title: "Aucune analyse ni modification du volume à l'export (vitesse maximale)",
+  },
+  {
+    id: "replay_gain",
+    label: "ReplayGain (Tags)",
+    title:
+      "Mesure EBU R128 non destructive et écriture des tags REPLAYGAIN_TRACK_GAIN / PEAK sans ré-encodage",
+  },
+  {
+    id: "loudnorm",
+    label: "Normaliser (LUFS)",
+    title:
+      "Normalisation 2 passes FFmpeg loudnorm (MP3 320k / iPod / PSP) ; bascule en tags ReplayGain en mode Original",
+  },
+];
+
 export function SettingsView({
   theme,
   onSelectTheme,
@@ -125,6 +158,10 @@ export function SettingsView({
   onSelectFormatMode,
   hardwareProfile,
   onSelectHardwareProfile,
+  normalizationMode,
+  onSelectNormalizationMode,
+  keyFormat,
+  onSelectKeyFormat,
   depsStatus,
   depsUpdates,
   isCheckingDepsUpdates,
@@ -134,6 +171,7 @@ export function SettingsView({
   onInstallDependency,
   onCheckDepsUpdates,
   onRemoveManagedDependency,
+  appVersion,
 }: SettingsViewProps) {
   const [geniusKey, setGeniusKey] = useState("");
   const [hasGeniusKey, setHasGeniusKey] = useState(false);
@@ -408,7 +446,7 @@ export function SettingsView({
             <ShieldCheck className="text-semantic-success h-4 w-4" />
             <h3>Type d&apos;export</h3>
           </div>
-          <div className="flex min-w-0 max-w-full items-center gap-1.5">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={onOpenExportFolder}
@@ -590,6 +628,101 @@ export function SettingsView({
               }`}
             >
               MP3 320k
+            </button>
+          </div>
+        </div>
+
+        {/* Audio Normalization Selector: Off / ReplayGain (Tags) / Loudnorm (LUFS) */}
+        <div className="mt-3 flex flex-col gap-2 border-t border-[var(--content-divider)] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                Normalisation audio
+              </span>
+              <span className="text-[11px] text-secondary">
+                -14 LUFS Standard · -16 LUFS iPod/PSP
+              </span>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Mode de normalisation audio à l'export"
+              className="flex flex-wrap items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
+            >
+              {NORMALIZATION_OPTIONS.map((option) => {
+                const isSelected = normalizationMode === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => onSelectNormalizationMode(option.id)}
+                    title={option.title}
+                    className={`cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-all ${
+                      isSelected
+                        ? "liquid-glass-active text-primary"
+                        : "text-secondary hover:text-primary"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {activeFfmpegStatus &&
+            !activeFfmpegStatus.available &&
+            normalizationMode !== "off" && (
+              <p className="text-semantic-warning text-[11px] font-medium">
+                FFmpeg requis pour mesurer la sonie EBU R128 et appliquer la normalisation.
+              </p>
+            )}
+        </div>
+
+        {/* Musical Key Notation Preference: Camelot (8A) vs Classic (Am) */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Notation tonalité (Key)
+            </span>
+            <span className="text-[11px] text-secondary">
+              Tag TKEY / INITIALKEY à l&apos;export
+            </span>
+          </div>
+          <div className="relative grid grid-cols-2 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5">
+            <span
+              aria-hidden="true"
+              className="liquid-glass-active pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full transition-transform duration-200 ease-out"
+              style={{
+                transform:
+                  keyFormat === "classic"
+                    ? "translateX(100%)"
+                    : "translateX(0%)",
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => onSelectKeyFormat("camelot")}
+              title="Notation roue Camelot (ex. 8A, 8B) pour mix harmonique DJ"
+              className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+                keyFormat === "camelot"
+                  ? "text-primary"
+                  : "text-secondary hover:text-primary"
+              }`}
+            >
+              Camelot (8A)
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectKeyFormat("classic")}
+              title="Notation musicale standard (ex. Am, C, F#m)"
+              className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+                keyFormat === "classic"
+                  ? "text-primary"
+                  : "text-secondary hover:text-primary"
+              }`}
+            >
+              Classique (Am)
             </button>
           </div>
         </div>
@@ -1049,6 +1182,41 @@ export function SettingsView({
           </div>
         )}
       </form>
+
+      {/* Discreet About Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] px-4 py-3 text-[12px] text-secondary">
+        <div className="flex flex-wrap items-center gap-2">
+          <Info className="h-3.5 w-3.5 shrink-0 text-muted" />
+          <span className="font-medium text-primary">
+            Tagmaster DJ v{appVersion}
+          </span>
+          <span className="text-muted">·</span>
+          <span>
+            {depsStatus?.platform === "macos"
+              ? "macOS"
+              : depsStatus?.platform === "windows"
+                ? "Windows"
+                : depsStatus?.platform === "linux"
+                  ? "Linux"
+                  : typeof navigator !== "undefined" &&
+                      navigator.userAgent.includes("Mac")
+                    ? "macOS"
+                    : "Windows"}
+          </span>
+          <span className="text-muted">·</span>
+          <span className="text-muted">Open-source (MIT)</span>
+        </div>
+
+        <a
+          href="https://github.com/Justinbdna/tagmaster-dj/releases"
+          target="_blank"
+          rel="noreferrer"
+          className="text-semantic-info inline-flex items-center gap-1.5 text-[11.5px] font-medium hover:underline"
+        >
+          <span>Releases GitHub</span>
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      </div>
     </section>
   );
 }

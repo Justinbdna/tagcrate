@@ -229,10 +229,177 @@ pub fn is_baseline_jpeg(bytes: &[u8]) -> bool {
     found_sof0
 }
 
+/// True Peak cible (dBTP) pour l'analyse et la normalisation EBU R128 (`loudnorm`).
+pub const TRUE_PEAK_TARGET_DBTP: f64 = -1.0;
+
+/// Loudness Range cible (LU) pour le filtre `loudnorm`.
+pub const LOUDNESS_RANGE_TARGET_LU: f64 = 11.0;
+
+/// Cible LUFS intégrée selon le profil matériel (`-14.0 LUFS` Standard, `-16.0 LUFS` iPod / PSP).
+pub fn target_lufs_for_profile(profile: &HardwareProfile) -> f64 {
+    match profile {
+        HardwareProfile::Standard => -14.0,
+        HardwareProfile::Ipod | HardwareProfile::Psp => -16.0,
+    }
+}
+
+/// Mesure issue de la passe 1 FFmpeg `loudnorm` (`print_format=json`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoudnormMeasurement {
+    pub input_i: f64,
+    pub input_tp: f64,
+    pub input_lra: f64,
+    pub input_thresh: f64,
+    pub target_offset: f64,
+    pub target_lufs: f64,
+}
+
+/// Tags ReplayGain standard prêts à être écrits dans le fichier audio exporté.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayGainValues {
+    pub track_gain: String,
+    pub track_peak: String,
+}
+
+fn parse_finite_json_f64(value: &serde_json::Value) -> Option<f64> {
+    let parsed = value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|s| s.trim().parse::<f64>().ok()))?;
+    parsed.is_finite().then_some(parsed)
+}
+
+/// Extrait et valide le bloc JSON final produit par `ffmpeg -af loudnorm=...:print_format=json`.
+/// Retourne `None` proprement si la piste est silencieuse/inmesurable (`-inf`, `NaN`) ou si
+/// la sortie ne contient pas de bloc JSON valide.
+pub fn parse_loudnorm_json(stderr: &str, target_lufs: f64) -> Option<LoudnormMeasurement> {
+    if !target_lufs.is_finite() {
+        return None;
+    }
+
+    let end = stderr.rfind('}')?;
+    let start = stderr[..end].rfind('{')?;
+    let json_slice = &stderr[start..=end];
+    let parsed: serde_json::Value = serde_json::from_str(json_slice).ok()?;
+
+    let input_i = parse_finite_json_f64(parsed.get("input_i")?)?;
+    let input_tp = parse_finite_json_f64(parsed.get("input_tp")?)?;
+    let input_lra = parse_finite_json_f64(parsed.get("input_lra")?)?;
+    let input_thresh = parse_finite_json_f64(parsed.get("input_thresh")?)?;
+    let target_offset = parse_finite_json_f64(parsed.get("target_offset")?)?;
+
+    Some(LoudnormMeasurement {
+        input_i,
+        input_tp,
+        input_lra,
+        input_thresh,
+        target_offset,
+        target_lufs,
+    })
+}
+
+/// Calcule `REPLAYGAIN_TRACK_GAIN` (ex. `-2.35 dB`) et `REPLAYGAIN_TRACK_PEAK` (`0.XXXXXX`)
+/// depuis une mesure `loudnorm` valide.
+pub fn compute_replaygain_values(measurement: &LoudnormMeasurement) -> Option<ReplayGainValues> {
+    if !measurement.input_i.is_finite()
+        || !measurement.input_tp.is_finite()
+        || !measurement.target_lufs.is_finite()
+    {
+        return None;
+    }
+
+    let raw_gain = (measurement.target_lufs - measurement.input_i).clamp(-48.0, 48.0);
+    let gain_db = if raw_gain.abs() < 0.005 { 0.0 } else { raw_gain };
+    let peak_linear = 10_f64.powf(measurement.input_tp / 20.0).clamp(0.0, 10.0);
+
+    Some(ReplayGainValues {
+        track_gain: format!("{gain_db:+.2} dB"),
+        track_peak: format!("{peak_linear:.6}"),
+    })
+}
+
+/// Valeurs ReplayGain post-normalisation (après passe 2 `loudnorm` linéaire vers `target_lufs` / `-1.0 dBTP`)
+/// afin d'éviter une double atténuation sur les lecteurs compatibles ReplayGain.
+pub fn normalized_replaygain_values() -> ReplayGainValues {
+    let peak_linear = 10_f64.powf(TRUE_PEAK_TARGET_DBTP / 20.0).clamp(0.0, 1.0);
+    ReplayGainValues {
+        track_gain: "+0.00 dB".to_string(),
+        track_peak: format!("{peak_linear:.6}"),
+    }
+}
+
+/// Construit le filtre FFmpeg `loudnorm` passe 2 (mode linéaire) à partir d'une mesure passe 1.
+pub fn build_loudnorm_pass2_filter(m: &LoudnormMeasurement) -> String {
+    format!(
+        "loudnorm=I={:.1}:TP={:.1}:LRA={:.1}:measured_I={:.2}:measured_TP={:.2}:measured_LRA={:.2}:measured_thresh={:.2}:offset={:.2}:linear=true:print_format=summary",
+        m.target_lufs,
+        TRUE_PEAK_TARGET_DBTP,
+        LOUDNESS_RANGE_TARGET_LU,
+        m.input_i,
+        m.input_tp,
+        m.input_lra,
+        m.input_thresh,
+        m.target_offset,
+    )
+}
+
+/// Mesure la sonie EBU R128 (`loudnorm` passe 1) d'un fichier audio sans modifier la source.
+/// Retourne `Ok(None)` pour une piste silencieuse/inmesurable (`-inf` / `NaN`).
+pub fn measure_loudnorm(
+    source_path: &Path,
+    target_lufs: f64,
+) -> Result<Option<LoudnormMeasurement>, FfmpegError> {
+    let bin = resolve_ffmpeg_binary().ok_or(FfmpegError::NotInstalled)?;
+    measure_loudnorm_with_binary(&bin, source_path, target_lufs)
+}
+
+pub fn measure_loudnorm_with_binary(
+    ffmpeg_bin: &Path,
+    source_path: &Path,
+    target_lufs: f64,
+) -> Result<Option<LoudnormMeasurement>, FfmpegError> {
+    let filter = format!(
+        "loudnorm=I={target_lufs:.1}:TP={TRUE_PEAK_TARGET_DBTP:.1}:LRA={LOUDNESS_RANGE_TARGET_LU:.1}:print_format=json"
+    );
+
+    let output = std_command(ffmpeg_bin)
+        .args(["-hide_banner", "-nostats", "-i"])
+        .arg(source_path)
+        .args(["-vn", "-af", &filter, "-f", "null", "-"])
+        .output()
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                FfmpegError::NotInstalled
+            } else {
+                FfmpegError::ExecutionFailed(err.to_string())
+            }
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(FfmpegError::ExecutionFailed(if stderr.is_empty() {
+            format!("code de sortie {:?}", output.status.code())
+        } else {
+            stderr
+        }));
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Ok(parse_loudnorm_json(&stderr, target_lufs))
+}
+
 /// Transcode un fichier audio source vers un MP3 CBR 320 kbps (`libmp3lame`, `44.1 kHz`, stéréo).
 pub fn transcode_to_mp3_320(source_path: &Path, dest_path: &Path) -> Result<(), FfmpegError> {
+    transcode_to_mp3_320_with_loudnorm(source_path, dest_path, None)
+}
+
+/// Transcode un fichier audio source vers un MP3 CBR 320 kbps avec passe 2 `loudnorm` optionnelle.
+pub fn transcode_to_mp3_320_with_loudnorm(
+    source_path: &Path,
+    dest_path: &Path,
+    loudnorm: Option<&LoudnormMeasurement>,
+) -> Result<(), FfmpegError> {
     let bin = resolve_ffmpeg_binary().ok_or(FfmpegError::NotInstalled)?;
-    transcode_to_mp3_320_with_binary(&bin, source_path, dest_path)
+    transcode_to_mp3_320_with_binary_and_loudnorm(&bin, source_path, dest_path, loudnorm)
 }
 
 pub fn transcode_to_mp3_320_with_binary(
@@ -240,13 +407,27 @@ pub fn transcode_to_mp3_320_with_binary(
     source_path: &Path,
     dest_path: &Path,
 ) -> Result<(), FfmpegError> {
-    let output = std_command(ffmpeg_bin)
-        .args(["-y", "-v", "error", "-i"])
+    transcode_to_mp3_320_with_binary_and_loudnorm(ffmpeg_bin, source_path, dest_path, None)
+}
+
+pub fn transcode_to_mp3_320_with_binary_and_loudnorm(
+    ffmpeg_bin: &Path,
+    source_path: &Path,
+    dest_path: &Path,
+    loudnorm: Option<&LoudnormMeasurement>,
+) -> Result<(), FfmpegError> {
+    let mut cmd = std_command(ffmpeg_bin);
+    cmd.args(["-y", "-v", "error", "-i"])
         .arg(source_path)
+        .args(["-vn", "-map_metadata", "-1"]);
+
+    if let Some(measurement) = loudnorm {
+        let filter = build_loudnorm_pass2_filter(measurement);
+        cmd.args(["-af", &filter]);
+    }
+
+    let output = cmd
         .args([
-            "-vn",
-            "-map_metadata",
-            "-1",
             "-c:a",
             "libmp3lame",
             "-b:a",
@@ -414,6 +595,66 @@ pub fn prepare_artwork_for_profile(
     }
 }
 
+/// Extrait la durée en secondes depuis la dernière occurrence `time=HH:MM:SS.xx`
+/// produite par `ffmpeg -v error -stats -i <file> -f null -`.
+pub fn parse_ffmpeg_stats_duration_secs(stderr: &str) -> Option<u64> {
+    let mut last_secs: Option<u64> = None;
+
+    for token in stderr.split_whitespace() {
+        let Some(raw_time) = token.strip_prefix("time=") else {
+            continue;
+        };
+        if raw_time.starts_with('-') || raw_time.eq_ignore_ascii_case("N/A") {
+            continue;
+        }
+        let mut parts = raw_time.split(':');
+        let (Some(h_str), Some(m_str), Some(s_str)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if parts.next().is_some() {
+            continue;
+        }
+        let (Ok(hours), Ok(mins), Ok(secs)) = (
+            h_str.parse::<u64>(),
+            m_str.parse::<u64>(),
+            s_str.parse::<f64>(),
+        ) else {
+            continue;
+        };
+        if !secs.is_finite() || secs < 0.0 {
+            continue;
+        }
+        let total = hours
+            .saturating_mul(3600)
+            .saturating_add(mins.saturating_mul(60))
+            .saturating_add(secs.floor() as u64);
+        if total > 0 {
+            last_secs = Some(total);
+        }
+    }
+
+    last_secs
+}
+
+/// Fallback léger de mesure de durée pour les fichiers sans durée en en-tête
+/// (ex. `.flac` encodés en flux avec `STREAMINFO.total_samples = 0`).
+/// Utilise `process_util::std_command` (`CREATE_NO_WINDOW` sous Windows).
+pub fn probe_audio_duration_secs(path: &Path) -> Option<u64> {
+    let ffmpeg_bin = resolve_ffmpeg_binary()?;
+    let output = std_command(&ffmpeg_bin)
+        .args(["-v", "error", "-stats", "-i"])
+        .arg(path)
+        .args(["-f", "null", "-"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    parse_ffmpeg_stats_duration_secs(&stderr)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,5 +792,101 @@ mod tests {
             .expect("resize to 400px baseline JPEG");
         assert_eq!(resized.mime_type, "image/jpeg");
         assert!(is_baseline_jpeg(&resized.bytes));
+    }
+
+    #[test]
+    fn parses_real_loudnorm_json_and_handles_silent_or_invalid_output() {
+        let real_stderr = r#"
+[Parsed_loudnorm_0 @ 0x7f8b1c004a80]
+{
+	"input_i" : "-11.65",
+	"input_tp" : "-0.10",
+	"input_lra" : "6.40",
+	"input_thresh" : "-22.12",
+	"output_i" : "-14.02",
+	"output_tp" : "-1.00",
+	"output_lra" : "6.10",
+	"output_thresh" : "-24.50",
+	"normalization_type" : "dynamic",
+	"target_offset" : "0.02"
+}
+"#;
+        let parsed =
+            parse_loudnorm_json(real_stderr, -14.0).expect("valid loudnorm JSON should parse");
+        assert!((parsed.input_i - (-11.65)).abs() < 1e-6);
+        assert!((parsed.input_tp - (-0.10)).abs() < 1e-6);
+        assert!((parsed.input_lra - 6.40).abs() < 1e-6);
+        assert!((parsed.input_thresh - (-22.12)).abs() < 1e-6);
+        assert!((parsed.target_offset - 0.02).abs() < 1e-6);
+        assert!((parsed.target_lufs - (-14.0)).abs() < 1e-6);
+
+        // Piste silencieuse (-inf) -> None sans panic
+        let silent_stderr = r#"
+{
+	"input_i" : "-inf",
+	"input_tp" : "-inf",
+	"input_lra" : "0.00",
+	"input_thresh" : "-inf",
+	"target_offset" : "inf"
+}
+"#;
+        assert!(parse_loudnorm_json(silent_stderr, -14.0).is_none());
+
+        // Valeurs NaN ou sortie invalide -> None
+        let nan_stderr = r#"{"input_i":"NaN","input_tp":"0.0","input_lra":"1.0","input_thresh":"-20.0","target_offset":"0.0"}"#;
+        assert!(parse_loudnorm_json(nan_stderr, -14.0).is_none());
+        assert!(parse_loudnorm_json("no json here", -14.0).is_none());
+    }
+
+    #[test]
+    fn computes_replaygain_values_and_builds_pass2_filter() {
+        assert!((target_lufs_for_profile(&HardwareProfile::Standard) - (-14.0)).abs() < 1e-6);
+        assert!((target_lufs_for_profile(&HardwareProfile::Ipod) - (-16.0)).abs() < 1e-6);
+        assert!((target_lufs_for_profile(&HardwareProfile::Psp) - (-16.0)).abs() < 1e-6);
+
+        let m = LoudnormMeasurement {
+            input_i: -11.65,
+            input_tp: -0.10,
+            input_lra: 6.40,
+            input_thresh: -22.12,
+            target_offset: 0.02,
+            target_lufs: -14.0,
+        };
+
+        let rg = compute_replaygain_values(&m).expect("ReplayGain calculation should succeed");
+        assert_eq!(rg.track_gain, "-2.35 dB");
+        assert_eq!(rg.track_peak, "0.988553");
+
+        let post = normalized_replaygain_values();
+        assert_eq!(post.track_gain, "+0.00 dB");
+        assert_eq!(post.track_peak, "0.891251");
+
+        let filter = build_loudnorm_pass2_filter(&m);
+        assert!(filter.contains("loudnorm=I=-14.0:TP=-1.0:LRA=11.0"));
+        assert!(filter.contains("measured_I=-11.65"));
+        assert!(filter.contains("measured_TP=-0.10"));
+        assert!(filter.contains("measured_LRA=6.40"));
+        assert!(filter.contains("measured_thresh=-22.12"));
+        assert!(filter.contains("offset=0.02"));
+        assert!(filter.contains("linear=true"));
+    }
+
+    #[test]
+    fn parses_ffmpeg_stats_duration_for_headerless_flac() {
+        let stderr = "size=N/A time=00:00:12.40 bitrate=N/A speed=120x\rsize=N/A time=00:00:35.57 bitrate=N/A speed= 156x elapsed=0:00:00.22\n";
+        assert_eq!(parse_ffmpeg_stats_duration_secs(stderr), Some(35));
+
+        let long_track = "size=N/A time=01:02:05.89 bitrate=N/A";
+        assert_eq!(parse_ffmpeg_stats_duration_secs(long_track), Some(3725));
+
+        assert_eq!(
+            parse_ffmpeg_stats_duration_secs("size=N/A time=N/A bitrate=N/A"),
+            None
+        );
+        assert_eq!(
+            parse_ffmpeg_stats_duration_secs("size=N/A time=-00:00:01.00"),
+            None
+        );
+        assert_eq!(parse_ffmpeg_stats_duration_secs("time=00:00:00.00"), None);
     }
 }

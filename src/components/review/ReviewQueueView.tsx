@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  detectTrackKey,
   exportManualTrack,
   getApiKeysSettings,
   isTauriEnvironment,
@@ -29,16 +30,19 @@ import {
 } from "../../services/tauriBridge";
 import type {
   ArtworkCandidate,
+  AudioNormalizationMode,
   AudioTrackItem,
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
+  KeyFormat,
   ManualExportResult,
   QuickSearchSource,
   TrackCandidate,
   TrackMetadata,
 } from "../../types/track";
 import { formatDuration, formatFileSize } from "../../utils/format";
+import { formatKeyBadge, formatKeyPrimary } from "../../utils/musicalKey";
 import { LocalAudioPlayer } from "./LocalAudioPlayer";
 
 interface ReviewQueueViewProps {
@@ -48,6 +52,8 @@ interface ReviewQueueViewProps {
   exportMode: ExportMode;
   formatMode: ExportFormatMode;
   hardwareProfile: HardwareProfile;
+  normalizationMode?: AudioNormalizationMode;
+  keyFormat?: KeyFormat;
   exportDir?: string | null;
   onTrackValidated: (
     trackId: string,
@@ -72,6 +78,7 @@ interface ManualFormState {
   trackNumber: string;
   discNumber: string;
   bpm: string;
+  initialKey: string;
   artworkUrl: string;
   localArtworkPath: string;
 }
@@ -213,6 +220,7 @@ function emptyFormForTrack(track: AudioTrackItem): ManualFormState {
     trackNumber: "",
     discNumber: "",
     bpm: "",
+    initialKey: "",
     artworkUrl: "",
     localArtworkPath: "",
   };
@@ -284,6 +292,8 @@ export function ReviewQueueView({
   exportMode,
   formatMode,
   hardwareProfile,
+  normalizationMode = "off",
+  keyFormat = "camelot",
   exportDir,
   onTrackValidated,
   onTrackResolved,
@@ -317,6 +327,7 @@ export function ReviewQueueView({
   const [isApplyingArtworkUrl, setIsApplyingArtworkUrl] = useState(false);
   const [directUrlError, setDirectUrlError] = useState<string | null>(null);
   const [previewLoadError, setPreviewLoadError] = useState(false);
+  const [isDetectingKey, setIsDetectingKey] = useState(false);
   const [form, setForm] = useState<ManualFormState>({
     title: "",
     artist: "",
@@ -327,6 +338,7 @@ export function ReviewQueueView({
     trackNumber: "",
     discNumber: "",
     bpm: "",
+    initialKey: "",
     artworkUrl: "",
     localArtworkPath: "",
   });
@@ -442,6 +454,7 @@ export function ReviewQueueView({
           ? String(existingMeta.discNumber)
           : "",
         bpm: existingMeta.bpm ? String(existingMeta.bpm) : "",
+        initialKey: existingMeta.initialKey ?? "",
         artworkUrl: existingMeta.artworkUrl ?? "",
         localArtworkPath: activeTrack.localArtworkPath ?? "",
       });
@@ -508,6 +521,7 @@ export function ReviewQueueView({
               prev.albumArtist,
             album: existing.album?.trim() || prev.album,
             bpm: existing.bpm ? String(existing.bpm) : prev.bpm,
+            initialKey: existing.initialKey?.trim() || prev.initialKey,
             localArtworkPath: nextLocal,
           };
         });
@@ -606,6 +620,7 @@ export function ReviewQueueView({
         exportMode,
         formatMode,
         hardwareProfile,
+        normalizationMode,
         exportDir: exportDir || undefined,
         title: candidate.title,
         artist: candidate.artist,
@@ -647,7 +662,7 @@ export function ReviewQueueView({
     }
 
     setPreviewLoadError(false);
-    setForm({
+    setForm((prev) => ({
       title: nextTitle,
       artist: candidate.artist,
       albumArtist: candidate.albumArtist || candidate.artist,
@@ -656,10 +671,11 @@ export function ReviewQueueView({
       genre: candidate.genre ?? "",
       trackNumber: candidate.trackNumber ? String(candidate.trackNumber) : "",
       discNumber: candidate.discNumber ? String(candidate.discNumber) : "",
-      bpm: candidate.bpm ? String(candidate.bpm) : "",
+      bpm: candidate.bpm ? String(candidate.bpm) : prev.bpm,
+      initialKey: prev.initialKey,
       artworkUrl: candidate.artworkUrl ?? "",
       localArtworkPath: "",
-    });
+    }));
 
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current);
@@ -837,6 +853,9 @@ export function ReviewQueueView({
       trackNumber: parseOptionalInt(form.trackNumber),
       discNumber: parseOptionalInt(form.discNumber),
       bpm: parseOptionalInt(form.bpm),
+      initialKey:
+        formatKeyPrimary(form.initialKey, keyFormat) ??
+        (form.initialKey.trim() || undefined),
       artworkUrl: form.localArtworkPath
         ? undefined
         : form.artworkUrl.trim() || undefined,
@@ -876,6 +895,8 @@ export function ReviewQueueView({
         exportMode,
         formatMode,
         hardwareProfile,
+        normalizationMode,
+        keyFormat,
         exportDir: exportDir || undefined,
         title,
         artist,
@@ -884,6 +905,7 @@ export function ReviewQueueView({
         year: parseOptionalInt(form.year),
         genre: form.genre.trim() || undefined,
         bpm: parseOptionalInt(form.bpm),
+        initialKey: form.initialKey.trim() || undefined,
         trackNumber: parseOptionalInt(form.trackNumber),
         discNumber: parseOptionalInt(form.discNumber),
         artworkUrl: form.localArtworkPath
@@ -905,6 +927,37 @@ export function ReviewQueueView({
       );
     } finally {
       setExportingKey(null);
+    }
+  };
+
+  const handleDetectKey = async () => {
+    if (!activeTrack || isDetectingKey || !isTauriEnvironment()) return;
+    setActionError(null);
+    setIsDetectingKey(true);
+    try {
+      const detected = await detectTrackKey(
+        activeTrack.sourcePath,
+        activeTrack.durationSecs,
+      );
+      if (detected) {
+        setForm((prev) => ({
+          ...prev,
+          initialKey:
+            keyFormat === "camelot" ? detected.camelot : detected.standard,
+        }));
+      } else {
+        setActionError(
+          "Tonalité non détectable sur cette piste (signal trop faible ou sans harmonie claire).",
+        );
+      }
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Impossible d'analyser la tonalité audio.",
+      );
+    } finally {
+      setIsDetectingKey(false);
     }
   };
 
@@ -1013,6 +1066,7 @@ export function ReviewQueueView({
           <LocalAudioPlayer
             sourcePath={activeTrack.sourcePath}
             fileName={activeTrack.fileName}
+            fallbackDurationSecs={activeTrack.durationSecs}
           />
         </div>
 
@@ -1505,6 +1559,47 @@ export function ReviewQueueView({
                     placeholder="120"
                     className="rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
                   />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-medium text-secondary">
+                      Tonalité (Key)
+                    </span>
+                    {formatKeyBadge(form.initialKey, keyFormat) && (
+                      <span className="badge-info rounded-full border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
+                        {formatKeyBadge(form.initialKey, keyFormat)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={form.initialKey}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          initialKey: e.target.value,
+                        }))
+                      }
+                      placeholder={keyFormat === "camelot" ? "8A" : "Am"}
+                      className="min-w-0 flex-1 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleDetectKey()}
+                      disabled={isDetectingKey || !isTauriEnvironment()}
+                      title="Détecter la tonalité musicale localement (FFT / Camelot)"
+                      aria-label="Détecter la tonalité musicale"
+                      className="liquid-glass-pill flex h-[36px] w-[36px] shrink-0 cursor-pointer items-center justify-center rounded-[12px] text-sky-400 transition-colors hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {isDetectingKey ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Wand2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
                 </label>
               </div>
             </div>

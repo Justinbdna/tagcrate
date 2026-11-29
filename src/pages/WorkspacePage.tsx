@@ -33,11 +33,13 @@ import {
 } from "../services/tauriBridge";
 import type {
   AppView,
+  AudioNormalizationMode,
   DependencyProgressEvent,
   DependencyTool,
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
+  KeyFormat,
   ManualExportResult,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -46,6 +48,8 @@ import type {
 
 const FORMAT_STORAGE_KEY = "tagmaster_dj_format_mode";
 const PROFILE_STORAGE_KEY = "tagmaster_dj_hardware_profile";
+const NORMALIZATION_STORAGE_KEY = "tagmaster_dj_normalization_mode";
+const KEY_FORMAT_STORAGE_KEY = "tagmaster_dj_key_format";
 const EXPORT_DIR_STORAGE_KEY = "tagmaster_dj_export_dir";
 const WELCOME_DEPS_DISMISSED_KEY = "tagmaster_dj_welcome_deps_dismissed";
 
@@ -72,6 +76,16 @@ export function WorkspacePage() {
       return "standard";
     },
   );
+  const [normalizationMode, setNormalizationModeState] =
+    useState<AudioNormalizationMode>(() => {
+      const saved = window.localStorage.getItem(NORMALIZATION_STORAGE_KEY);
+      if (saved === "replay_gain" || saved === "loudnorm") return saved;
+      return "off";
+    });
+  const [keyFormat, setKeyFormatState] = useState<KeyFormat>(() => {
+    const saved = window.localStorage.getItem(KEY_FORMAT_STORAGE_KEY);
+    return saved === "classic" ? "classic" : "camelot";
+  });
   const [selectedReviewTrackId, setSelectedReviewTrackId] = useState<
     string | null
   >(null);
@@ -303,6 +317,16 @@ export function WorkspacePage() {
     window.localStorage.setItem(PROFILE_STORAGE_KEY, profile);
   }, []);
 
+  const setNormalizationMode = useCallback((mode: AudioNormalizationMode) => {
+    setNormalizationModeState(mode);
+    window.localStorage.setItem(NORMALIZATION_STORAGE_KEY, mode);
+  }, []);
+
+  const setKeyFormat = useCallback((format: KeyFormat) => {
+    setKeyFormatState(format);
+    window.localStorage.setItem(KEY_FORMAT_STORAGE_KEY, format);
+  }, []);
+
   const activeExportDir = customExportDir ?? defaultExportDir;
 
   const { health } = useAppHealth();
@@ -314,6 +338,8 @@ export function WorkspacePage() {
     hardwareProfile,
     customExportDir,
     setCustomExportDir,
+    normalizationMode,
+    keyFormat,
   );
 
   const isFocusMode = activeView === "review" || activeView === "duplicates";
@@ -566,6 +592,44 @@ export function WorkspacePage() {
     [library.removeTracks, showToast],
   );
 
+  const handleKeepSelectedDuplicates = useCallback(
+    (keepIds: string[], dropIds: string[]) => {
+      if (dropIds.length > 0) {
+        library.removeTracks(dropIds);
+      }
+      if (keepIds.length >= 2) {
+        library.dismissDuplicateGroup(keepIds);
+      }
+      const keptLabel = `${keepIds.length} piste${keepIds.length > 1 ? "s" : ""} conservée${keepIds.length > 1 ? "s" : ""}`;
+      const droppedLabel =
+        dropIds.length > 0
+          ? ` — ${dropIds.length} retirée${dropIds.length > 1 ? "s" : ""} de la file`
+          : "";
+      showToast(`${keptLabel}${droppedLabel}`);
+    },
+    [library.dismissDuplicateGroup, library.removeTracks, showToast],
+  );
+
+  const handleKeepAllDuplicates = useCallback(
+    (trackIds: string[]) => {
+      library.dismissDuplicateGroup(trackIds);
+      showToast(
+        `Les ${trackIds.length} versions ont été conservées dans la file`,
+      );
+    },
+    [library.dismissDuplicateGroup, showToast],
+  );
+
+  const handleDeleteAllDuplicates = useCallback(
+    (trackIds: string[]) => {
+      library.removeTracks(trackIds);
+      showToast(
+        `Les ${trackIds.length} pistes ont été retirées de la file`,
+      );
+    },
+    [library.removeTracks, showToast],
+  );
+
   const hasMissingEssentialDep =
     depsStatus !== null &&
     (depsStatus.ffmpeg.source === "missing" ||
@@ -692,6 +756,7 @@ export function WorkspacePage() {
                   isRunningBatch={library.isRunningBatch}
                   batchAction={library.batchAction}
                   isResumedSession={library.isResumedSession}
+                  keyFormat={keyFormat}
                 />
 
                 <FloatingActionDock
@@ -705,6 +770,7 @@ export function WorkspacePage() {
                   batchAction={library.batchAction}
                   batchProgress={library.batchProgress}
                   onRunLookup={() => void library.startBatchLookup()}
+                  onStopLookup={() => void library.stopBatchLookup()}
                   onRunBatch={() => void handleRunBatchExport()}
                   onForceRunBatch={() =>
                     void handleRunBatchExport({ forceAll: true })
@@ -725,6 +791,8 @@ export function WorkspacePage() {
             exportMode={exportMode}
             formatMode={formatMode}
             hardwareProfile={hardwareProfile}
+            normalizationMode={normalizationMode}
+            keyFormat={keyFormat}
             exportDir={customExportDir}
             onTrackValidated={handleTrackValidatedFromReview}
             onTrackResolved={handleTrackResolvedFromReview}
@@ -745,6 +813,9 @@ export function WorkspacePage() {
             onKeepTrack={handleKeepDuplicateTrack}
             onKeepBoth={handleKeepBothDuplicates}
             onDeleteBoth={handleDeleteBothDuplicates}
+            onKeepSelected={handleKeepSelectedDuplicates}
+            onKeepAll={handleKeepAllDuplicates}
+            onDeleteAll={handleDeleteAllDuplicates}
             onBackToLibrary={() => {
               setSelectedDuplicateGroupKey(null);
               setActiveView("library");
@@ -769,6 +840,10 @@ export function WorkspacePage() {
             onSelectFormatMode={setFormatMode}
             hardwareProfile={hardwareProfile}
             onSelectHardwareProfile={setHardwareProfile}
+            normalizationMode={normalizationMode}
+            onSelectNormalizationMode={setNormalizationMode}
+            keyFormat={keyFormat}
+            onSelectKeyFormat={setKeyFormat}
             depsStatus={depsStatus}
             depsUpdates={depsUpdates}
             isCheckingDepsUpdates={isCheckingDepsUpdates}
@@ -780,6 +855,7 @@ export function WorkspacePage() {
             onRemoveManagedDependency={(tool) =>
               void handleRemoveManagedDependency(tool)
             }
+            appVersion={health?.version ?? "0.5.0"}
           />
         )}
       </main>

@@ -4,6 +4,30 @@ Toutes les évolutions notables de **Tagmaster DJ** sont documentées dans ce fi
 
 ---
 
+## [0.5.0] — 2026-11-29
+
+### Ajouté — Audio & DJ Pro
+- **Détection & tag de tonalité musicale (`Key` / `Camelot Wheel`)** (#41) :
+  - Moteur DSP en Rust pur (`rustfft` 6.4) : décodage PCM f32 mono `22050 Hz` (extrait central 45 s), chromagramme 12 demi-tons (`65 Hz – 2000 Hz`) et classification tonale Krumhansl-Schmuckler avec table bijective complète des 24 tonalités (`1A–12A`, `1B–12B`).
+  - Lecture et écriture via `lofty` dans `TKEY` (ID3v2 MP3), `----:com.apple.iTunes:initialkey` (MP4/M4A) et `INITIALKEY` (FLAC/Vorbis).
+  - Réglage **Notation tonalité (Key)** (`Camelot (8A)` / `Classique (Am)`) dans **Paramètres**, champ d'édition + bouton de détection locale dans **File de révision**, et badge inline dans la file.
+- **Normalisation audio ReplayGain / LUFS à l'export** (#40) :
+  - Sélecteur **Normalisation audio** (`Désactivée` par défaut | `ReplayGain (Tags)` | `Normaliser (LUFS)`) dans **Paramètres → Profil matériel & Audio** (`-14.0 LUFS` Standard, `-16.0 LUFS` iPod/PSP, True Peak `-1.0 dBTP`).
+  - Mode **ReplayGain** non destructif (`REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK` sur MP3, M4A, FLAC) ; mode **Normaliser (LUFS)** 2 passes FFmpeg lors d'un ré-encodage (`MP3 320k`, `iPod`, `PSP`) avec repli non destructif en `Standard + Original`.
+
+### Performance & UX (Bibliothèques massives 5 000–20 000+ pistes)
+- **Pipeline d'identification asynchrone à 2 files (Tier 1 / Tier 2)** (#42) :
+  - Séparation des sources rapides (`Cache` / `Apple Music` / `Deezer`) et des sources lentes (`MusicBrainz` ≤ 1 req/s / `Discogs` / `yt-dlp`) avec regroupement des événements de progression (`pipeline://progress-batch`, 60 ms / 16 événements).
+- **Virtualisation DOM de la liste Bibliothèque** (#43) :
+  - Intégration de `@tanstack/react-virtual` dans `TrackQueueList.tsx` maintenant un nombre constant de nœuds DOM (~25–35 lignes montées) sur 20 000+ pistes, en conservant le design Liquid Glass et le responsive `960×640`.
+- **QA gros lots & finition macOS** :
+  - Exclusion des dossiers génériques vrac (`all music`, `MediaHuman*`) dans les requêtes de recherche, bouton explicite **Arrêter** sur l'identification par lot (`cancel_batch_lookup`), fallback de durée FLAC dans `LocalAudioPlayer`, comparateur Multiples 3+ pistes responsive (`960px` 2 col. / `1280px` 3 col.), nettoyage du badge version FFmpeg macOS (`v9.1`) et synchronisation du thème de la barre de titre macOS.
+
+### Qualité
+- **88 tests unitaires Rust**, `cargo clippy --all-targets -- -D warnings`, `npx tsc --noEmit` et `npm run build` validés à **0 erreur, 0 warning**.
+
+---
+
 ## [0.4.1] — 2026-11-29
 
 ### Ajouté & Amélioré

@@ -149,45 +149,110 @@ fn apply_ytdlp_fallback(
     }
 }
 
-/// Résolution unifiée en mode `Auto` :
-/// - Mots-clés protégés : `yt-dlp` (YouTube / SoundCloud) en priorité.
-/// - Pistes classiques : Apple Music (`US -> GB -> FR`) -> Deezer -> MusicBrainz -> Discogs (si token) -> `yt-dlp`.
-pub async fn resolve_track_metadata(
+/// Résultat intermédiaire produit par la file Tier 1 rapide (`Apple Music` → `Deezer`)
+/// lorsqu'une piste doit être escaladée vers la file Tier 2 lente (`MusicBrainz`, `Discogs`, `yt-dlp`).
+#[derive(Debug, Clone)]
+pub struct Tier2PendingLookup {
+    pub lookup: MetadataLookupResult,
+    pub found_sources: Vec<String>,
+}
+
+/// Issue de la passe Tier 1 rapide.
+#[derive(Debug, Clone)]
+pub enum Tier1Outcome {
+    /// Piste résolue (correspondance fiable ou suggestions déjà complètes) — prête pour l'UI.
+    Resolved(MetadataLookupResult),
+    /// Piste protégée (`Live`/`Remix`/…) ou non résolue/ambiguë — à router vers Tier 2.
+    EscalateToTier2(Tier2PendingLookup),
+}
+
+/// Détermine si un résultat issu de Tier 1 (`Apple Music` + `Deezer`) doit être escaladé vers Tier 2.
+pub fn should_escalate_to_tier2(lookup: &MetadataLookupResult) -> bool {
+    if lookup.status == LookupStatus::Matched && lookup.metadata.is_some() {
+        return false;
+    }
+    if lookup.query_used.trim().is_empty() {
+        return false;
+    }
+    if lookup.status == LookupStatus::ProtectedVersion {
+        return true;
+    }
+    lookup.candidates.len() < 4
+}
+
+/// Passe **Tier 1 (Rapide)** : Apple Music (`US -> GB -> FR`) puis Deezer.
+/// Ne déclenche jamais les sources lentes (`MusicBrainz` 1 req/s, `Discogs`, `yt-dlp`).
+pub async fn resolve_track_metadata_tier1(
     source_path: &Path,
     existing: &ExistingTrackTags,
-    app: Option<&tauri::AppHandle>,
-) -> Result<MetadataLookupResult, String> {
+) -> Result<Tier1Outcome, String> {
     let mut lookup = apple_music::search_track(source_path, existing).await?;
 
-    if lookup.status == LookupStatus::Matched || lookup.query_used.trim().is_empty() {
-        return Ok(lookup);
+    if (lookup.status == LookupStatus::Matched && lookup.metadata.is_some())
+        || lookup.query_used.trim().is_empty()
+    {
+        return Ok(Tier1Outcome::Resolved(lookup));
     }
 
     if lookup.status == LookupStatus::ProtectedVersion {
-        let yt_res = ytdlp::search_candidates(&lookup.query_used).await;
-        apply_ytdlp_fallback(&mut lookup, yt_res);
-        return Ok(lookup);
+        return Ok(Tier1Outcome::EscalateToTier2(Tier2PendingLookup {
+            lookup,
+            found_sources: Vec::new(),
+        }));
     }
 
-    // Cascade multi-sources pour pistes classiques non identifiées sur Apple Music :
-    // Deezer -> MusicBrainz -> Discogs (optionnel) -> yt-dlp
     let query = lookup.query_used.clone();
-    let mut found_sources: Vec<&str> = Vec::new();
+    let mut found_sources: Vec<String> = Vec::new();
 
     if let Ok(deezer_cands) = deezer::search_candidates(&query).await
         && !deezer_cands.is_empty()
     {
-        found_sources.push("Deezer");
+        found_sources.push("Deezer".to_string());
         let existing_cands = std::mem::take(&mut lookup.candidates);
         lookup.candidates =
             merge_and_rank_candidates(existing_cands, deezer_cands, MAX_COMBINED_CANDIDATES);
     }
 
+    if !should_escalate_to_tier2(&lookup) {
+        if !found_sources.is_empty() {
+            lookup.reason = Some(format!(
+                "Apple Music sans correspondance directe · suggestions trouvées sur {}.",
+                found_sources.join(", ")
+            ));
+        }
+        return Ok(Tier1Outcome::Resolved(lookup));
+    }
+
+    Ok(Tier1Outcome::EscalateToTier2(Tier2PendingLookup {
+        lookup,
+        found_sources,
+    }))
+}
+
+/// Passe **Tier 2 (Lente / Fallback)** : `yt-dlp` (prioritaire sur versions protégées),
+/// `MusicBrainz` (≤ 1 req/s), `Discogs` (optionnel) puis `yt-dlp` si aucun candidat.
+pub async fn resolve_track_metadata_tier2(
+    pending: Tier2PendingLookup,
+    app: Option<&tauri::AppHandle>,
+) -> MetadataLookupResult {
+    let Tier2PendingLookup {
+        mut lookup,
+        mut found_sources,
+    } = pending;
+
+    if lookup.status == LookupStatus::ProtectedVersion {
+        let yt_res = ytdlp::search_candidates(&lookup.query_used).await;
+        apply_ytdlp_fallback(&mut lookup, yt_res);
+        return lookup;
+    }
+
+    let query = lookup.query_used.clone();
+
     if lookup.candidates.len() < 3
         && let Ok(mb_cands) = musicbrainz::search_candidates(&query).await
         && !mb_cands.is_empty()
     {
-        found_sources.push("MusicBrainz");
+        found_sources.push("MusicBrainz".to_string());
         let existing_cands = std::mem::take(&mut lookup.candidates);
         lookup.candidates =
             merge_and_rank_candidates(existing_cands, mb_cands, MAX_COMBINED_CANDIDATES);
@@ -197,7 +262,7 @@ pub async fn resolve_track_metadata(
         && let Ok(discogs_cands) = discogs::search_candidates(&query, app, false).await
         && !discogs_cands.is_empty()
     {
-        found_sources.push("Discogs");
+        found_sources.push("Discogs".to_string());
         let existing_cands = std::mem::take(&mut lookup.candidates);
         lookup.candidates =
             merge_and_rank_candidates(existing_cands, discogs_cands, MAX_COMBINED_CANDIDATES);
@@ -215,7 +280,23 @@ pub async fn resolve_track_metadata(
         apply_ytdlp_fallback(&mut lookup, yt_res);
     }
 
-    Ok(lookup)
+    lookup
+}
+
+/// Résolution unifiée en mode `Auto` (Tier 1 rapide + escalade Tier 2 si nécessaire) :
+/// - Mots-clés protégés : `yt-dlp` (YouTube / SoundCloud) en priorité.
+/// - Pistes classiques : Apple Music (`US -> GB -> FR`) -> Deezer -> MusicBrainz -> Discogs (si token) -> `yt-dlp`.
+pub async fn resolve_track_metadata(
+    source_path: &Path,
+    existing: &ExistingTrackTags,
+    app: Option<&tauri::AppHandle>,
+) -> Result<MetadataLookupResult, String> {
+    match resolve_track_metadata_tier1(source_path, existing).await? {
+        Tier1Outcome::Resolved(lookup) => Ok(lookup),
+        Tier1Outcome::EscalateToTier2(pending) => {
+            Ok(resolve_track_metadata_tier2(pending, app).await)
+        }
+    }
 }
 
 /// Recherche rapide unifiée pour le sélecteur à 7 options (`Auto`, `Apple Music`, `Deezer`,
@@ -395,5 +476,70 @@ mod tests {
         apply_ytdlp_fallback(&mut missing_bin, Err(ytdlp::YtDlpError::NotInstalled));
         assert!(missing_bin.candidates.is_empty());
         assert!(missing_bin.reason.as_deref().unwrap().contains("PATH"));
+    }
+
+    #[test]
+    fn routes_tier1_vs_tier2_according_to_status_and_candidate_depth() {
+        let matched = MetadataLookupResult {
+            status: LookupStatus::Matched,
+            query_used: "Daft Punk One More Time".to_string(),
+            storefront: Some("US".to_string()),
+            metadata: Some(crate::models::TrackMetadata {
+                title: "One More Time".to_string(),
+                artist: "Daft Punk".to_string(),
+                album_artist: "Daft Punk".to_string(),
+                album: "Discovery".to_string(),
+                track_number: Some(1),
+                track_total: Some(14),
+                disc_number: Some(1),
+                disc_total: Some(1),
+                year: Some(2001),
+                genre: Some("Electronic".to_string()),
+                artwork_url: None,
+                is_compilation: false,
+                source: Some(MetadataSource::AppleMusic),
+                lyrics: None,
+                synced_lyrics: None,
+                bpm: None,
+                initial_key: None,
+            }),
+            candidates: Vec::new(),
+            reason: None,
+            detected_keyword: None,
+        };
+        assert!(!should_escalate_to_tier2(&matched));
+
+        let protected = MetadataLookupResult {
+            status: LookupStatus::ProtectedVersion,
+            query_used: "Daft Punk Get Lucky Remix".to_string(),
+            storefront: None,
+            metadata: None,
+            candidates: vec![sample_yt_candidate(); 5],
+            reason: None,
+            detected_keyword: Some("remix".to_string()),
+        };
+        assert!(should_escalate_to_tier2(&protected));
+
+        let sparse_not_found = MetadataLookupResult {
+            status: LookupStatus::NotFound,
+            query_used: "Rare Artist Track".to_string(),
+            storefront: None,
+            metadata: None,
+            candidates: vec![sample_yt_candidate(); 2],
+            reason: None,
+            detected_keyword: None,
+        };
+        assert!(should_escalate_to_tier2(&sparse_not_found));
+
+        let rich_not_found = MetadataLookupResult {
+            status: LookupStatus::NotFound,
+            query_used: "Popular Ambiguous Track".to_string(),
+            storefront: None,
+            metadata: None,
+            candidates: vec![sample_yt_candidate(); 4],
+            reason: None,
+            detected_keyword: None,
+        };
+        assert!(!should_escalate_to_tier2(&rich_not_found));
     }
 }

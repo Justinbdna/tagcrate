@@ -432,7 +432,10 @@ pub fn extract_binaries_from_zip(
             continue;
         }
 
-        let entry_name = entry.name().to_string();
+        let entry_name = entry
+            .name()
+            .map_err(|err| format!("Nom d'entrée ZIP invalide : {err}"))?
+            .into_owned();
         let file_name = entry_name
             .rsplit(['/', '\\'])
             .next()

@@ -309,3 +309,15 @@ export interface DependencyProgressEvent {
   percent: number;
   message: string;
 }
+
+export interface DependencyUpdateInfo {
+  tool: DependencyTool;
+  installedVersion?: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+}
+
+export interface RuntimeDependencyUpdates {
+  ffmpeg: DependencyUpdateInfo;
+  ytdlp: DependencyUpdateInfo;
+}

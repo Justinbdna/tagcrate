@@ -38,6 +38,7 @@ import type {
   GlassTint,
   HardwareProfile,
   RuntimeDependenciesStatus,
+  RuntimeDependencyUpdates,
   ThemeMode,
 } from "../../types/track";
 import {
@@ -63,10 +64,14 @@ interface SettingsViewProps {
   hardwareProfile: HardwareProfile;
   onSelectHardwareProfile: (profile: HardwareProfile) => void;
   depsStatus: RuntimeDependenciesStatus | null;
+  depsUpdates: RuntimeDependencyUpdates | null;
+  isCheckingDepsUpdates: boolean;
   depsProgress: Partial<Record<DependencyTool, DependencyProgressEvent>>;
   installingTools: Partial<Record<DependencyTool, boolean>>;
   depsError: string | null;
   onInstallDependency: (tool: DependencyTool) => void;
+  onCheckDepsUpdates: () => void;
+  onRemoveManagedDependency: (tool: DependencyTool) => void;
 }
 
 const HARDWARE_PROFILE_INFO: Record<
@@ -121,10 +126,14 @@ export function SettingsView({
   hardwareProfile,
   onSelectHardwareProfile,
   depsStatus,
+  depsUpdates,
+  isCheckingDepsUpdates,
   depsProgress,
   installingTools,
   depsError,
   onInstallDependency,
+  onCheckDepsUpdates,
+  onRemoveManagedDependency,
 }: SettingsViewProps) {
   const [geniusKey, setGeniusKey] = useState("");
   const [hasGeniusKey, setHasGeniusKey] = useState(false);
@@ -588,15 +597,32 @@ export function SettingsView({
 
       {/* Essential Components Section (Minimalist: 2 clean rows — FFmpeg & yt-dlp) */}
       <div className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
-        <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
-          <Wrench className="text-semantic-info h-4 w-4" />
-          <h3>Composants essentiels</h3>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
+            <Wrench className="text-semantic-info h-4 w-4" />
+            <h3>Composants essentiels</h3>
+          </div>
+          <button
+            type="button"
+            disabled={isCheckingDepsUpdates || !isTauriEnvironment()}
+            onClick={onCheckDepsUpdates}
+            title="Vérifier les mises à jour disponibles"
+            aria-label="Vérifier les mises à jour disponibles"
+            className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-secondary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3 w-3 ${isCheckingDepsUpdates ? "animate-spin" : ""}`}
+            />
+            <span>Vérifier</span>
+          </button>
         </div>
 
         <div className="mt-3 divide-y divide-[var(--content-divider)]">
           {ESSENTIAL_TOOLS_META.map(({ tool, label, subtitle }) => {
             const status: BinaryDependencyStatus | undefined =
               tool === "ffmpeg" ? depsStatus?.ffmpeg : depsStatus?.ytdlp;
+            const updateInfo =
+              tool === "ffmpeg" ? depsUpdates?.ffmpeg : depsUpdates?.ytdlp;
             const isBusy = Boolean(installingTools[tool]);
             const progress = depsProgress[tool];
             const showProgress =
@@ -616,6 +642,9 @@ export function SettingsView({
                 : source === "system"
                   ? "badge-info"
                   : "badge-warning";
+
+            const hasUpdate =
+              source !== "missing" && Boolean(updateInfo?.updateAvailable);
 
             return (
               <div
@@ -640,31 +669,75 @@ export function SettingsView({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isBusy || !isTauriEnvironment()}
-                    onClick={() => onInstallDependency(tool)}
-                    className="liquid-glass-pill inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-55"
-                  >
+                  <div className="flex shrink-0 items-center gap-1.5">
                     {isBusy ? (
-                      <>
+                      <button
+                        type="button"
+                        disabled
+                        className="liquid-glass-pill inline-flex cursor-wait items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium text-primary opacity-70"
+                      >
                         <Loader2 className="h-3 w-3 animate-spin" />
                         <span>
                           {progress ? `${progress.percent}%` : "En cours…"}
                         </span>
-                      </>
+                      </button>
                     ) : source === "missing" ? (
-                      <>
+                      <button
+                        type="button"
+                        disabled={!isTauriEnvironment()}
+                        onClick={() => onInstallDependency(tool)}
+                        className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+                      >
                         <Download className="h-3 w-3" />
                         <span>Installer</span>
-                      </>
-                    ) : (
-                      <>
+                      </button>
+                    ) : hasUpdate ? (
+                      <button
+                        type="button"
+                        disabled={!isTauriEnvironment()}
+                        onClick={() => onInstallDependency(tool)}
+                        title={
+                          updateInfo?.latestVersion
+                            ? `Mettre à jour vers v${updateInfo.latestVersion}`
+                            : "Mettre à jour"
+                        }
+                        className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+                      >
                         <RefreshCw className="h-3 w-3" />
-                        <span>Mettre à jour</span>
-                      </>
+                        <span>
+                          Mettre à jour
+                          {updateInfo?.latestVersion
+                            ? ` · v${updateInfo.latestVersion}`
+                            : ""}
+                        </span>
+                      </button>
+                    ) : (
+                      <span
+                        title={
+                          updateInfo?.latestVersion
+                            ? `Dernière version vérifiée : v${updateInfo.latestVersion}`
+                            : "Aucune mise à jour détectée"
+                        }
+                        className="badge-success inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>À jour</span>
+                      </span>
                     )}
-                  </button>
+
+                    {source === "managed" && !isBusy && (
+                      <button
+                        type="button"
+                        disabled={!isTauriEnvironment()}
+                        onClick={() => onRemoveManagedDependency(tool)}
+                        title="Supprimer le binaire intégré et revenir sur la version système"
+                        aria-label={`Supprimer ${label} intégré`}
+                        className="liquid-glass-pill inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {showProgress && (

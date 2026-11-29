@@ -492,7 +492,7 @@ export function TrackQueueList({
         </div>
 
         {/* Quick queue actions */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {duplicateGroups.length > 0 && (() => {
             const hasMultiples = duplicateGroups.some(
               (group) => group.trackIds.length >= 3,

@@ -8,6 +8,7 @@ interface LocalAudioPlayerProps {
   externalPauseSignal?: number;
   onPlayStart?: () => void;
   onDurationDetected?: (durationSecs: number) => void;
+  compact?: boolean;
 }
 
 function formatSeconds(seconds: number): string {
@@ -24,6 +25,7 @@ export function LocalAudioPlayer({
   externalPauseSignal,
   onPlayStart,
   onDurationDetected,
+  compact = false,
 }: LocalAudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -124,7 +126,11 @@ export function LocalAudioPlayer({
   };
 
   return (
-    <div className="rounded-[16px] border border-[var(--content-border)] bg-[var(--content-card-bg)] px-3.5 py-2.5">
+    <div
+      className={`border border-[var(--content-border)] bg-[var(--content-card-bg)] ${
+        compact ? "rounded-[14px] px-2.5 py-2" : "rounded-[16px] px-3.5 py-2.5"
+      }`}
+    >
       {isNative && (
         <audio
           ref={audioRef}
@@ -151,7 +157,7 @@ export function LocalAudioPlayer({
         />
       )}
 
-      <div className="flex items-center gap-3">
+      <div className={`flex min-w-0 items-center ${compact ? "gap-2" : "gap-3"}`}>
         <button
           type="button"
           onClick={() => void togglePlay()}
@@ -164,17 +170,31 @@ export function LocalAudioPlayer({
                 : "Écouter le fichier local"
               : "Lecture audio disponible dans l'app desktop Tauri"
           }
-          className="liquid-glass-pill flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-primary disabled:cursor-not-allowed disabled:opacity-45"
+          className={`liquid-glass-pill flex shrink-0 cursor-pointer items-center justify-center rounded-full text-primary disabled:cursor-not-allowed disabled:opacity-45 ${
+            compact ? "h-8 w-8" : "h-9 w-9"
+          }`}
         >
           {isPlaying ? (
-            <Pause className="h-4 w-4 text-sky-400" strokeWidth={2.2} />
+            <Pause
+              className={`${compact ? "h-3.5 w-3.5" : "h-4 w-4"} text-sky-400`}
+              strokeWidth={2.2}
+            />
           ) : (
-            <Play className="ml-0.5 h-4 w-4 text-sky-400" strokeWidth={2.2} />
+            <Play
+              className={`ml-0.5 ${compact ? "h-3.5 w-3.5" : "h-4 w-4"} text-sky-400`}
+              strokeWidth={2.2}
+            />
           )}
         </button>
 
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="w-9 shrink-0 text-right text-[11px] font-medium tabular-nums text-secondary">
+        <div
+          className={`flex min-w-0 flex-1 items-center ${compact ? "gap-1.5" : "gap-2.5"}`}
+        >
+          <span
+            className={`shrink-0 text-right font-medium tabular-nums text-secondary ${
+              compact ? "w-8 text-[10.5px]" : "w-9 text-[11px]"
+            }`}
+          >
             {formatSeconds(currentTime)}
           </span>
           <input
@@ -186,20 +206,26 @@ export function LocalAudioPlayer({
             disabled={!isNative || duration <= 0}
             onChange={(e) => handleSeek(Number(e.target.value))}
             aria-label="Position de lecture"
-            className="h-1.5 flex-1 cursor-pointer accent-sky-400 disabled:cursor-default disabled:opacity-45"
+            className="h-1.5 min-w-0 flex-1 cursor-pointer accent-sky-400 disabled:cursor-default disabled:opacity-45"
           />
-          <span className="w-9 shrink-0 text-[11px] font-medium tabular-nums text-muted">
+          <span
+            className={`shrink-0 font-medium tabular-nums text-muted ${
+              compact ? "w-8 text-[10.5px]" : "w-9 text-[11px]"
+            }`}
+          >
             {formatSeconds(duration)}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={toggleMute}
             disabled={!isNative}
             aria-label={isMuted ? "Réactiver le son" : "Couper le son"}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-secondary hover:bg-white/[0.06] hover:text-primary disabled:opacity-45"
+            className={`flex cursor-pointer items-center justify-center rounded-full text-secondary hover:bg-white/[0.06] hover:text-primary disabled:opacity-45 ${
+              compact ? "h-6 w-6" : "h-7 w-7"
+            }`}
           >
             {isMuted || volume === 0 ? (
               <VolumeX className="h-3.5 w-3.5" />
@@ -216,7 +242,7 @@ export function LocalAudioPlayer({
             disabled={!isNative}
             onChange={(e) => handleVolumeChange(Number(e.target.value))}
             aria-label="Volume"
-            className="w-16 cursor-pointer accent-sky-400 disabled:opacity-45"
+            className={`${compact ? "w-10" : "w-16"} cursor-pointer accent-sky-400 disabled:opacity-45`}
           />
         </div>
       </div>

@@ -20,8 +20,8 @@ const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
     subtitle: "Édition manuelle des titres ambigus et versions alternatives",
   },
   duplicates: {
-    title: "Comparateur Audio A/B",
-    subtitle: "Écoutez et arbitrez les doublons",
+    title: "Comparateur Multiples",
+    subtitle: "Écoutez et arbitrez vos doublons et multiples",
   },
   settings: {
     title: "Paramètres",
@@ -40,9 +40,9 @@ export function TopBar({
   const meta = VIEW_TITLES[activeView];
 
   return (
-    <header className="liquid-glass flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[22px] px-5 py-3.5">
+    <header className="liquid-glass flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-[22px] px-4 py-3 sm:gap-3 sm:px-5 sm:py-3.5">
       {/* Left: Focus back button (in review or duplicates mode) + Title & subtitle */}
-      <div className="relative z-10 flex min-w-0 items-center gap-3.5">
+      <div className="relative z-10 flex min-w-0 flex-1 flex-wrap items-center gap-2.5 sm:gap-3.5">
         {(activeView === "review" || activeView === "duplicates") &&
           onBackToLibrary && (
             <button

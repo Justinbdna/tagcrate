@@ -560,6 +560,19 @@ export function useTrackLibrary(
     });
   }, []);
 
+  const dismissDuplicateGroup = useCallback((trackIds: string[]) => {
+    if (trackIds.length < 2) return;
+    setDismissedDuplicatePairs((prev) => {
+      const next = new Set(prev);
+      for (let i = 0; i < trackIds.length; i += 1) {
+        for (let j = i + 1; j < trackIds.length; j += 1) {
+          next.add(makeDuplicatePairKey(trackIds[i], trackIds[j]));
+        }
+      }
+      return next;
+    });
+  }, []);
+
   const mergeTracks = useCallback(
     (incoming: AudioTrackItem[], skippedCount: number) => {
       let addedCount = 0;
@@ -1406,6 +1419,7 @@ export function useTrackLibrary(
     duplicateGroupByTrackId,
     dismissedDuplicatePairs,
     dismissDuplicatePair,
+    dismissDuplicateGroup,
     pickFolder,
     pickFiles,
     removeTrack,

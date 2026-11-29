@@ -7,7 +7,10 @@ use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::api::apple_music::DownloadedArtwork;
-use crate::models::{ExportFormatMode, FfmpegStatus, HardwareProfile};
+use crate::deps;
+use crate::models::{
+    BinaryDependencyStatus, DependencySource, ExportFormatMode, FfmpegStatus, HardwareProfile,
+};
 use crate::process_util::std_command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,8 +31,8 @@ impl std::fmt::Display for FfmpegError {
     }
 }
 
-/// Détecte le binaire `ffmpeg` dans le `PATH`, Homebrew (macOS) et Winget/Chocolatey/Scoop (Windows).
-pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
+/// Détecte le binaire `ffmpeg` système (`PATH`, Homebrew, Winget/Chocolatey/Scoop).
+fn resolve_system_ffmpeg_binary() -> Option<PathBuf> {
     let mut candidates: Vec<String> = vec!["ffmpeg".to_string()];
 
     #[cfg(unix)]
@@ -73,6 +76,21 @@ pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
     resolve_ffmpeg_from_candidates(&refs)
 }
 
+/// Détecte `ffmpeg` avec priorité au binaire géré dans `app_data_dir()/bin/`,
+/// puis repli automatique sur le binaire système.
+pub fn resolve_ffmpeg_binary_with_source() -> Option<(PathBuf, DependencySource)> {
+    deps::resolve_binary_with_priority(
+        deps::get_managed_bin_dir().map(PathBuf::as_path),
+        "ffmpeg",
+        resolve_system_ffmpeg_binary,
+    )
+}
+
+/// Détecte le binaire `ffmpeg` actif (`managed` prioritaire, sinon `system`).
+pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
+    resolve_ffmpeg_binary_with_source().map(|(path, _)| path)
+}
+
 fn resolve_ffmpeg_from_candidates(candidates: &[&str]) -> Option<PathBuf> {
     for candidate in candidates {
         let status = std_command(candidate)
@@ -89,11 +107,13 @@ fn resolve_ffmpeg_from_candidates(candidates: &[&str]) -> Option<PathBuf> {
     None
 }
 
-/// Retourne l'état de disponibilité de `ffmpeg` pour l'interface Paramètres.
-pub fn check_ffmpeg_status() -> FfmpegStatus {
-    let Some(bin) = resolve_ffmpeg_binary() else {
-        return FfmpegStatus {
+/// Retourne l'état enrichi (`managed` / `system` / `missing`) de `ffmpeg`.
+pub fn check_ffmpeg_dependency_status() -> BinaryDependencyStatus {
+    let Some((bin, source)) = resolve_ffmpeg_binary_with_source() else {
+        return BinaryDependencyStatus {
+            name: "ffmpeg".to_string(),
             available: false,
+            source: DependencySource::Missing,
             version: None,
             binary_path: None,
         };
@@ -105,12 +125,24 @@ pub fn check_ffmpeg_status() -> FfmpegStatus {
         .ok()
         .filter(|out| out.status.success())
         .and_then(|out| String::from_utf8(out.stdout).ok())
-        .and_then(|stdout| stdout.lines().next().map(str::trim).map(str::to_string));
+        .and_then(|stdout| deps::parse_ffmpeg_version(&stdout));
 
-    FfmpegStatus {
+    BinaryDependencyStatus {
+        name: "ffmpeg".to_string(),
         available: true,
+        source,
         version,
         binary_path: Some(bin.to_string_lossy().into_owned()),
+    }
+}
+
+/// Retourne l'état de disponibilité de `ffmpeg` pour l'interface Paramètres.
+pub fn check_ffmpeg_status() -> FfmpegStatus {
+    let dep = check_ffmpeg_dependency_status();
+    FfmpegStatus {
+        available: dep.available,
+        version: dep.version,
+        binary_path: dep.binary_path,
     }
 }
 

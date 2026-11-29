@@ -1,5 +1,6 @@
 pub mod api;
 pub mod cache;
+pub mod deps;
 pub mod duplicates;
 pub mod exporter;
 pub mod ffmpeg;
@@ -1183,15 +1184,15 @@ fn check_ffmpeg_status() -> FfmpegStatus {
 }
 
 #[tauri::command]
-async fn check_runtime_dependencies() -> Result<RuntimeDependenciesStatus, String> {
+async fn check_runtime_dependencies(
+    app: tauri::AppHandle,
+) -> Result<RuntimeDependenciesStatus, String> {
+    if let Ok(app_data_dir) = app.path().app_data_dir() {
+        deps::init_managed_bin_dir(app_data_dir);
+    }
+
     tauri::async_runtime::spawn_blocking(|| {
-        let ffmpeg_raw = ffmpeg::check_ffmpeg_status();
-        let ffmpeg_dep = BinaryDependencyStatus {
-            name: "ffmpeg".to_string(),
-            available: ffmpeg_raw.available,
-            version: ffmpeg_raw.version,
-            binary_path: ffmpeg_raw.binary_path,
-        };
+        let ffmpeg_dep = ffmpeg::check_ffmpeg_dependency_status();
         let ytdlp_dep = api::ytdlp::check_ytdlp_status();
 
         let platform = if cfg!(target_os = "macos") {
@@ -1216,6 +1217,14 @@ async fn check_runtime_dependencies() -> Result<RuntimeDependenciesStatus, Strin
     })
     .await
     .map_err(|err| format!("Erreur lors du diagnostic des dépendances : {err}"))
+}
+
+#[tauri::command]
+async fn install_or_update_dependency(
+    app: tauri::AppHandle,
+    tool: String,
+) -> Result<BinaryDependencyStatus, String> {
+    deps::install_or_update_dependency(&app, &tool).await
 }
 
 /// Synchronise le thème DWM et le matériau de transparence natif sous Windows
@@ -1297,6 +1306,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Ok(app_data_dir) = app.path().app_data_dir() {
+                deps::init_managed_bin_dir(app_data_dir);
+            }
+
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -1323,6 +1336,7 @@ pub fn run() {
             health_check,
             check_ffmpeg_status,
             check_runtime_dependencies,
+            install_or_update_dependency,
             scan_audio_paths,
             read_track_tags,
             lookup_track_metadata,

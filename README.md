@@ -11,7 +11,7 @@
   </p>
 
   <p>
-    <strong>⬇️ <a href="https://github.com/Justinbdna/tagmaster-dj/releases/latest">Télécharger la v0.4.0</a></strong> ·
+    <strong>⬇️ <a href="https://github.com/Justinbdna/tagmaster-dj/releases/latest">Télécharger la v0.4.1</a></strong> ·
     <strong>🇫🇷 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/27">FAQ Français</a></strong> ·
     <strong>🇬🇧 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/28">FAQ English</a></strong> ·
     <strong>💡 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/categories/ideas">Ideas</a></strong>
@@ -28,15 +28,15 @@
 
 ---
 
-## ⬇️ Téléchargement (`v0.4.0`)
+## ⬇️ Téléchargement (`v0.4.1`)
 
-👉 **[Télécharger la dernière version (`v0.4.0`) sur GitHub Releases](https://github.com/Justinbdna/tagmaster-dj/releases/latest)**
+👉 **[Télécharger la dernière version (`v0.4.1`) sur GitHub Releases](https://github.com/Justinbdna/tagmaster-dj/releases/latest)**
 
 | Plateforme | Installeur | Taille |
 | :--- | :--- | :---: |
-| **macOS (Apple Silicon)** | `Tagmaster.DJ_0.4.0_aarch64.dmg` | ~4,5 Mo |
-| **Windows (`x64` NSIS)** | `Tagmaster.DJ_0.4.0_x64-setup.exe` | ~3,0 Mo |
-| **Windows (`x64` MSI FR)** | `Tagmaster.DJ_0.4.0_x64_fr-FR.msi` | ~4,2 Mo |
+| **macOS (Apple Silicon)** | `Tagmaster.DJ_0.4.1_aarch64.dmg` | ~4,4 Mo |
+| **Windows (`x64` NSIS)** | `Tagmaster.DJ_0.4.1_x64-setup.exe` | ~2,9 Mo |
+| **Windows (`x64` MSI FR)** | `Tagmaster.DJ_0.4.1_x64_fr-FR.msi` | ~4,1 Mo |
 
 <details>
 <summary>🔒 <strong>Première ouverture : macOS Gatekeeper &amp; Windows SmartScreen (app open-source non signée)</strong></summary>
@@ -61,7 +61,7 @@ Tagmaster DJ est **100 % open-source (MIT)** et compilé publiquement via [GitHu
 * **Interface Liquid Glass Clair & Sombre (macOS & Windows) :** translucidité native macOS (`Translucide` / `Teinté`) et Windows 10/11 (DWM **Acrylic** en mode Translucide, **Mica** en mode Teinté), zéro flash CMD (`CREATE_NO_WINDOW`), pochettes locales affichées dès l'import (cache `tagmaster-dj-thumbs` purgé automatiquement) et mode focus.
 * **7 sources d'identification (`Auto` ou manuel) :** Apple Music (`US → GB → FR`), Deezer, MusicBrainz + Cover Art Archive, Discogs *(optionnel)*, YouTube & SoundCloud (`yt-dlp`) — avec protection stricte des versions *Live, Remix, Mashup, Sped Up, Acoustic, Instrumental*.
 * **Paroles synchronisées & BPM :** récupération automatique **LRCLIB** *(sans clé)* + fallback **Genius** *(optionnel)* → écriture **`SYLT` / `USLT` / `.lrc`**, et tag **BPM** standard (**`TBPM`** MP3, atome entier signé **`tmpo`** M4A, **`BPM`** FLAC) éditable en File de révision.
-* **Comparateur doublons A/B & résilience :** arbitrage audio côte à côte avec arrêt mutuel, sauvegarde atomique `cache.json` et reprise de session après coupure réseau.
+* **Comparateur Multiples A/B & résilience :** arbitrage audio côte à côte (`Doublon`, `Triplé`, `Quadruplé`…) avec arrêt mutuel, sauvegarde atomique `cache.json` et reprise de session après coupure réseau.
 * **Rapide & non destructif :** identification parallèle (×3), export multi-threadé (`clamp(threads / 2, 2, 4)`), dossier d'export personnalisable (disque externe, clé USB, `MUSIC/` PSP) et badge **`Exporté`** cliquable vers le Finder / Explorateur.
 
 ---
@@ -72,7 +72,7 @@ Tagmaster DJ garde un installeur léger (~3–4 Mo) et fonctionne **dès l'insta
 
 Pour activer le transcodage **MP3 320k**, les pochettes JPEG baseline (**iPod / PSP**) et la recherche étendue **YouTube / SoundCloud**, vous pouvez installer et mettre à jour **`FFmpeg`** et **`yt-dlp`** directement depuis l'application :
 * **Modale de bienvenue** non bloquante au premier lancement (**`Tout installer`** en 1 clic ou **`Plus tard`**).
-* **Paramètres → Composants essentiels** : gestion individuelle (`Installer` / `Mettre à jour`) avec progression temps réel et **vérification SHA-256 stricte** (binaires isolés dans `app_data_dir()/bin/`, priorité automatique `Intégré > Système`).
+* **Paramètres → Composants essentiels :** gestion individuelle (`Installer` / `Mettre à jour` / `À jour`), détection silencieuse des mises à jour, suppression propre vers le système et **vérification SHA-256 stricte** (extraction `zip 9.9.0`, binaires isolés dans `app_data_dir()/bin/`, priorité automatique `Intégré > Système`).
 
 Si vous préférez gérer ces outils via votre gestionnaire de paquets système, Tagmaster DJ les détecte automatiquement :
 
@@ -96,7 +96,7 @@ npm run tauri dev
 ```
 
 ```bash
-# Tests unitaires Rust (72 tests) & validation stricte
+# Tests unitaires Rust (74 tests) & validation stricte
 cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 

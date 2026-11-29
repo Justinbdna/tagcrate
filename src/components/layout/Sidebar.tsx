@@ -88,7 +88,7 @@ export function Sidebar({
               Tagmaster DJ
             </h1>
             <p className="truncate text-[11px] font-medium text-muted">
-              Local-First · v{health?.version ?? "0.4.0"}
+              Local-First · v{health?.version ?? "0.4.1"}
             </p>
           </div>
         </div>

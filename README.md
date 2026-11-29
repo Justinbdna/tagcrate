@@ -11,7 +11,7 @@
   </p>
 
   <p>
-    <strong>⬇️ <a href="https://github.com/Justinbdna/tagmaster-dj/releases/latest">Télécharger la v0.4.1</a></strong> ·
+    <strong>⬇️ <a href="https://github.com/Justinbdna/tagmaster-dj/releases/latest">Télécharger la v0.5.0</a></strong> ·
     <strong>🇫🇷 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/27">FAQ Français</a></strong> ·
     <strong>🇬🇧 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/28">FAQ English</a></strong> ·
     <strong>💡 <a href="https://github.com/Justinbdna/tagmaster-dj/discussions/categories/ideas">Ideas</a></strong>
@@ -28,15 +28,15 @@
 
 ---
 
-## ⬇️ Téléchargement (`v0.4.1`)
+## ⬇️ Téléchargement (`v0.5.0`)
 
-👉 **[Télécharger la dernière version (`v0.4.1`) sur GitHub Releases](https://github.com/Justinbdna/tagmaster-dj/releases/latest)**
+👉 **[Télécharger la dernière version (`v0.5.0`) sur GitHub Releases](https://github.com/Justinbdna/tagmaster-dj/releases/latest)**
 
 | Plateforme | Installeur | Taille |
 | :--- | :--- | :---: |
-| **macOS (Apple Silicon)** | `Tagmaster.DJ_0.4.1_aarch64.dmg` | ~4,4 Mo |
-| **Windows (`x64` NSIS)** | `Tagmaster.DJ_0.4.1_x64-setup.exe` | ~2,9 Mo |
-| **Windows (`x64` MSI FR)** | `Tagmaster.DJ_0.4.1_x64_fr-FR.msi` | ~4,1 Mo |
+| **macOS (Apple Silicon)** | `Tagmaster.DJ_0.5.0_aarch64.dmg` | ~4,4 Mo |
+| **Windows (`x64` NSIS)** | `Tagmaster.DJ_0.5.0_x64-setup.exe` | ~2,9 Mo |
+| **Windows (`x64` MSI FR)** | `Tagmaster.DJ_0.5.0_x64_fr-FR.msi` | ~4,1 Mo |
 
 <details>
 <summary>🔒 <strong>Première ouverture : macOS Gatekeeper (« est endommagé ») &amp; Windows SmartScreen</strong></summary>

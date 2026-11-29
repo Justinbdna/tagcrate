@@ -13,6 +13,7 @@ import type {
   BinaryDependencyStatus,
   DependencyProgressEvent,
   DependencyTool,
+  DetectedKeyResult,
   DuplicateGroup,
   ExistingTrackTags,
   ExportFormatMode,
@@ -21,6 +22,7 @@ import type {
   GlassTint,
   HardwareProfile,
   HealthStatus,
+  KeyFormat,
   ManualExportInput,
   ManualExportResult,
   MetadataLookupResult,
@@ -143,6 +145,7 @@ export async function runBatchPipeline(
   hardwareProfile?: HardwareProfile,
   exportDir?: string | null,
   normalizationMode?: AudioNormalizationMode,
+  keyFormat?: KeyFormat,
 ): Promise<BatchSummary> {
   return invoke<BatchSummary>("run_batch_pipeline", {
     tracks,
@@ -150,7 +153,18 @@ export async function runBatchPipeline(
     formatMode,
     hardwareProfile,
     normalizationMode,
+    keyFormat,
     exportDir: exportDir || undefined,
+  });
+}
+
+export async function detectTrackKey(
+  sourcePath: string,
+  durationSecs?: number,
+): Promise<DetectedKeyResult | null> {
+  return invoke<DetectedKeyResult | null>("detect_track_key", {
+    sourcePath,
+    durationSecs,
   });
 }
 

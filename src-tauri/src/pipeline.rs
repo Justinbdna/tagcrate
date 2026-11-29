@@ -571,6 +571,7 @@ mod tests {
             lyrics: None,
             synced_lyrics: None,
             bpm: Some(123),
+            initial_key: None,
         }
     }
 

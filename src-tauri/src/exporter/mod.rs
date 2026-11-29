@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 
 use crate::api::apple_music::DownloadedArtwork;
 use crate::ffmpeg;
+use crate::key_detect;
 use crate::models::{
-    AudioNormalizationMode, ExportFormatMode, ExportMode, HardwareProfile, TrackMetadata,
+    AudioNormalizationMode, ExportFormatMode, ExportMode, HardwareProfile, KeyFormat, TrackMetadata,
 };
 use crate::tagger;
 use crate::tagger::sanitizer::sanitize_metadata_for_profile;
@@ -100,13 +101,14 @@ pub fn export_single_track_with_profile(
         format_mode,
         hardware_profile,
         AudioNormalizationMode::Off,
+        KeyFormat::Camelot,
         metadata,
         artwork,
     )
 }
 
-/// Exporte une piste selon le mode d'arborescence, le format audio, le profil matériel
-/// et le mode de normalisation audio (`Off` / `ReplayGain` / `Loudnorm`).
+/// Exporte une piste selon le mode d'arborescence, le format audio, le profil matériel,
+/// le mode de normalisation audio (`Off` / `ReplayGain` / `Loudnorm`) et le format de tonalité (`KeyFormat`).
 #[allow(clippy::too_many_arguments)]
 pub fn export_single_track_with_options(
     source_path: &Path,
@@ -115,6 +117,7 @@ pub fn export_single_track_with_options(
     format_mode: ExportFormatMode,
     hardware_profile: HardwareProfile,
     normalization_mode: AudioNormalizationMode,
+    key_format: KeyFormat,
     metadata: &TrackMetadata,
     artwork: Option<&DownloadedArtwork>,
 ) -> Result<PathBuf, String> {
@@ -138,7 +141,11 @@ pub fn export_single_track_with_options(
         source_ext
     };
 
-    let clean_metadata = sanitize_metadata_for_profile(metadata, &hardware_profile);
+    let mut clean_metadata = sanitize_metadata_for_profile(metadata, &hardware_profile);
+    clean_metadata.initial_key = clean_metadata
+        .initial_key
+        .as_deref()
+        .and_then(|raw| key_detect::format_key_for_preference(raw, key_format));
 
     let desired_path = path_guard::build_export_path_for_profile(
         export_root,
@@ -313,6 +320,7 @@ mod tests {
             lyrics: None,
             synced_lyrics: Some("[00:05.00] Linea sincronizada".to_string()),
             bpm: Some(124),
+            initial_key: None,
         };
 
         let exported_path = export_single_track(
@@ -390,6 +398,7 @@ mod tests {
             lyrics: Some("Hello iPod".to_string()),
             synced_lyrics: Some("[00:01.00] Hello iPod".to_string()),
             bpm: None,
+            initial_key: None,
         };
 
         let exported_path = export_single_track_with_profile(

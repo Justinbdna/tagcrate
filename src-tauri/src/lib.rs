@@ -4,6 +4,7 @@ pub mod deps;
 pub mod duplicates;
 pub mod exporter;
 pub mod ffmpeg;
+pub mod key_detect;
 pub mod models;
 pub mod pipeline;
 pub mod process_util;
@@ -19,9 +20,9 @@ use std::sync::{
 
 use models::{
     ApiKeysSettings, ArtworkCandidate, ArtworkExtractInput, AudioNormalizationMode, AudioTrackItem,
-    BatchSummary,
-    BatchTrackInput, BinaryDependencyStatus, DuplicateGroup, ExistingTrackTags, ExportFormatMode,
-    ExportMode, FfmpegStatus, HardwareProfile, HealthStatus, LookupStatus, ManualExportInput,
+    BatchSummary, BatchTrackInput, BinaryDependencyStatus, DetectedKeyResult, DuplicateGroup,
+    ExistingTrackTags, ExportFormatMode, ExportMode, FfmpegStatus, HardwareProfile, HealthStatus,
+    KeyFormat, LookupStatus, ManualExportInput,
     ManualExportResult, MetadataLookupResult, MetadataSource, PipelineProgressEvent,
     RuntimeDependenciesStatus, RuntimeDependencyUpdates, ScanResult, SearchSource, SessionCache,
     SessionCacheSummary,
@@ -197,6 +198,7 @@ async fn open_export_directory(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn run_batch_pipeline(
     app: tauri::AppHandle,
     tracks: Vec<BatchTrackInput>,
@@ -204,11 +206,13 @@ async fn run_batch_pipeline(
     format_mode: Option<ExportFormatMode>,
     hardware_profile: Option<HardwareProfile>,
     normalization_mode: Option<AudioNormalizationMode>,
+    key_format: Option<KeyFormat>,
     export_dir: Option<String>,
 ) -> Result<BatchSummary, String> {
     let format_mode = format_mode.unwrap_or_default();
     let hardware_profile = hardware_profile.unwrap_or_default();
     let normalization_mode = normalization_mode.unwrap_or_default();
+    let key_format = key_format.unwrap_or_default();
     let export_root = resolve_export_root(&app, export_dir.as_deref())?;
     let export_root = exporter::validate_writable_export_dir(&export_root)?;
 
@@ -303,6 +307,9 @@ async fn run_batch_pipeline(
                             (LookupStatus::Matched, Some(mut found_meta)) => {
                                 if found_meta.bpm.is_none() {
                                     found_meta.bpm = existing.bpm;
+                                }
+                                if found_meta.initial_key.is_none() {
+                                    found_meta.initial_key = existing.initial_key;
                                 }
                                 let mut st = state.lock().await;
                                 st.consecutive_network_errors = 0;
@@ -443,6 +450,7 @@ async fn run_batch_pipeline(
                         format_clone,
                         profile_clone,
                         normalization_mode,
+                        key_format,
                         &meta_clone,
                         artwork.as_ref(),
                     )
@@ -633,6 +641,12 @@ async fn export_manual_track(
         source: input.source.unwrap_or(MetadataSource::Manual),
     });
     metadata.bpm = input.bpm.filter(|&b| b > 0);
+    metadata.initial_key = input
+        .initial_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let artwork = if let Some(local_path) = input
         .local_artwork_path
@@ -676,6 +690,7 @@ async fn export_manual_track(
     let format_mode = input.format_mode;
     let hardware_profile = input.hardware_profile;
     let normalization_mode = input.normalization_mode;
+    let key_format = input.key_format;
     let exported_path = tauri::async_runtime::spawn_blocking(move || {
         exporter::export_single_track_with_options(
             &source_path,
@@ -684,6 +699,7 @@ async fn export_manual_track(
             format_mode,
             hardware_profile,
             normalization_mode,
+            key_format,
             &meta_clone,
             artwork.as_ref(),
         )
@@ -1011,6 +1027,23 @@ async fn clear_session_cache(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn detect_track_key(
+    source_path: String,
+    duration_secs: Option<u64>,
+) -> Result<Option<DetectedKeyResult>, String> {
+    let path = PathBuf::from(source_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        let detected = key_detect::detect_key_from_file(&path, duration_secs)?;
+        Ok(detected.map(|k| DetectedKeyResult {
+            standard: k.standard.to_string(),
+            camelot: k.camelot.to_string(),
+        }))
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'analyse de tonalité : {err}"))?
+}
+
+#[tauri::command]
 fn detect_duplicate_groups(tracks: Vec<AudioTrackItem>) -> Vec<DuplicateGroup> {
     duplicates::detect_duplicate_groups(&tracks)
 }
@@ -1266,6 +1299,7 @@ pub fn run() {
             load_session_cache,
             save_session_cache,
             clear_session_cache,
+            detect_track_key,
             detect_duplicate_groups,
             sync_window_appearance,
             exit_app

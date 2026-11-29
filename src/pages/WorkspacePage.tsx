@@ -39,6 +39,7 @@ import type {
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
+  KeyFormat,
   ManualExportResult,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -48,6 +49,7 @@ import type {
 const FORMAT_STORAGE_KEY = "tagmaster_dj_format_mode";
 const PROFILE_STORAGE_KEY = "tagmaster_dj_hardware_profile";
 const NORMALIZATION_STORAGE_KEY = "tagmaster_dj_normalization_mode";
+const KEY_FORMAT_STORAGE_KEY = "tagmaster_dj_key_format";
 const EXPORT_DIR_STORAGE_KEY = "tagmaster_dj_export_dir";
 const WELCOME_DEPS_DISMISSED_KEY = "tagmaster_dj_welcome_deps_dismissed";
 
@@ -80,6 +82,10 @@ export function WorkspacePage() {
       if (saved === "replay_gain" || saved === "loudnorm") return saved;
       return "off";
     });
+  const [keyFormat, setKeyFormatState] = useState<KeyFormat>(() => {
+    const saved = window.localStorage.getItem(KEY_FORMAT_STORAGE_KEY);
+    return saved === "classic" ? "classic" : "camelot";
+  });
   const [selectedReviewTrackId, setSelectedReviewTrackId] = useState<
     string | null
   >(null);
@@ -316,6 +322,11 @@ export function WorkspacePage() {
     window.localStorage.setItem(NORMALIZATION_STORAGE_KEY, mode);
   }, []);
 
+  const setKeyFormat = useCallback((format: KeyFormat) => {
+    setKeyFormatState(format);
+    window.localStorage.setItem(KEY_FORMAT_STORAGE_KEY, format);
+  }, []);
+
   const activeExportDir = customExportDir ?? defaultExportDir;
 
   const { health } = useAppHealth();
@@ -328,6 +339,7 @@ export function WorkspacePage() {
     customExportDir,
     setCustomExportDir,
     normalizationMode,
+    keyFormat,
   );
 
   const isFocusMode = activeView === "review" || activeView === "duplicates";
@@ -744,6 +756,7 @@ export function WorkspacePage() {
                   isRunningBatch={library.isRunningBatch}
                   batchAction={library.batchAction}
                   isResumedSession={library.isResumedSession}
+                  keyFormat={keyFormat}
                 />
 
                 <FloatingActionDock
@@ -779,6 +792,7 @@ export function WorkspacePage() {
             formatMode={formatMode}
             hardwareProfile={hardwareProfile}
             normalizationMode={normalizationMode}
+            keyFormat={keyFormat}
             exportDir={customExportDir}
             onTrackValidated={handleTrackValidatedFromReview}
             onTrackResolved={handleTrackResolvedFromReview}
@@ -828,6 +842,8 @@ export function WorkspacePage() {
             onSelectHardwareProfile={setHardwareProfile}
             normalizationMode={normalizationMode}
             onSelectNormalizationMode={setNormalizationMode}
+            keyFormat={keyFormat}
+            onSelectKeyFormat={setKeyFormat}
             depsStatus={depsStatus}
             depsUpdates={depsUpdates}
             isCheckingDepsUpdates={isCheckingDepsUpdates}

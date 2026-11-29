@@ -286,6 +286,7 @@ mod tests {
                 lyrics: None,
                 synced_lyrics: None,
                 bpm: None,
+                initial_key: None,
             }),
             exported_path: exported_path.map(str::to_string),
             local_artwork_path: None,

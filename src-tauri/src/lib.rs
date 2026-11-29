@@ -1243,9 +1243,10 @@ async fn remove_managed_dependency(
         .map_err(|err| format!("Erreur interne de suppression du composant : {err}"))?
 }
 
-/// Synchronise le thème DWM et le matériau de transparence natif sous Windows
-/// (Acrylic en mode Translucide, Mica en mode Teinté) avec le thème de l'app.
-/// Strictement no-op sur macOS/Linux afin de préserver intégralement le rendu macOS validé.
+/// Synchronise le thème natif de la fenêtre avec le thème de l'app :
+/// - Windows : thème DWM + matériau de transparence natif (Acrylic en Translucide, Mica en Teinté).
+/// - macOS : synchronise uniquement le thème de la barre de titre (`Theme::Light` / `Theme::Dark`)
+///   sans toucher aux effets `liquidGlassClear` / `hudWindow`.
 #[tauri::command]
 fn sync_window_appearance(
     window: tauri::WebviewWindow,
@@ -1297,17 +1298,22 @@ fn sync_window_appearance(
         Ok("windows".to_string())
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = glass_tint;
+        let native_theme = if theme.eq_ignore_ascii_case("light") {
+            tauri::Theme::Light
+        } else {
+            tauri::Theme::Dark
+        };
+        let _ = window.set_theme(Some(native_theme));
+        Ok("macos".to_string())
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
         let _ = (window, theme, glass_tint);
-        #[cfg(target_os = "macos")]
-        {
-            Ok("macos".to_string())
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Ok("linux".to_string())
-        }
+        Ok("linux".to_string())
     }
 }
 

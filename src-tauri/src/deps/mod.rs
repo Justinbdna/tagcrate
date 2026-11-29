@@ -124,6 +124,7 @@ where
 
 /// Extrait une version courte et lisible depuis la sortie de `ffmpeg -version`.
 /// Exemples :
+/// - `"ffmpeg version 9.1-https://www.martin-riedl.de Copyright ..."` -> `"9.1"`
 /// - `"ffmpeg version 7.1-essentials_build-www.gyan.dev Copyright ..."` -> `"7.1"`
 /// - `"ffmpeg version 7.1.1 Copyright (c) 2000-2024 the FFmpeg developers"` -> `"7.1.1"`
 pub fn parse_ffmpeg_version(stdout: &str) -> Option<String> {
@@ -135,11 +136,20 @@ pub fn parse_ffmpeg_version(stdout: &str) -> Option<String> {
     if let Some(rest) = after_prefix {
         let token = rest.split_whitespace().next().unwrap_or("").trim();
         if !token.is_empty() {
-            let short = token
-                .split_once("-essentials_build")
-                .or_else(|| token.split_once("-full_build"))
-                .map(|(head, _)| head)
-                .unwrap_or(token);
+            const BUILD_SUFFIXES: &[&str] = &[
+                "-https://",
+                "-http://",
+                "-www.",
+                "-essentials_build",
+                "-full_build",
+                "-tessus",
+                "-static",
+            ];
+            let cut = BUILD_SUFFIXES
+                .iter()
+                .filter_map(|suffix| token.find(suffix))
+                .min();
+            let short = cut.map(|idx| &token[..idx]).unwrap_or(token);
             return Some(short.trim_start_matches('n').to_string());
         }
     }
@@ -1142,6 +1152,14 @@ mod tests {
         assert_eq!(
             parse_ytdlp_version("2025.03.31\r\n").as_deref(),
             Some("2025.03.31")
+        );
+        assert_eq!(
+            parse_ffmpeg_version("ffmpeg version 9.1-https://www.martin-riedl.de Copyright (c) 2000-2026"),
+            Some("9.1".to_string())
+        );
+        assert_eq!(
+            parse_ffmpeg_version("ffmpeg version 9.0.2-essentials_build-www.gyan.dev"),
+            Some("9.0.2".to_string())
         );
         assert_eq!(parse_ytdlp_version("\n  2025.05.22  \n"), Some("2025.05.22".to_string()));
         assert_eq!(parse_ytdlp_version(""), None);

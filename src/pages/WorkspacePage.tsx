@@ -566,6 +566,44 @@ export function WorkspacePage() {
     [library.removeTracks, showToast],
   );
 
+  const handleKeepSelectedDuplicates = useCallback(
+    (keepIds: string[], dropIds: string[]) => {
+      if (dropIds.length > 0) {
+        library.removeTracks(dropIds);
+      }
+      if (keepIds.length >= 2) {
+        library.dismissDuplicateGroup(keepIds);
+      }
+      const keptLabel = `${keepIds.length} piste${keepIds.length > 1 ? "s" : ""} conservée${keepIds.length > 1 ? "s" : ""}`;
+      const droppedLabel =
+        dropIds.length > 0
+          ? ` — ${dropIds.length} retirée${dropIds.length > 1 ? "s" : ""} de la file`
+          : "";
+      showToast(`${keptLabel}${droppedLabel}`);
+    },
+    [library.dismissDuplicateGroup, library.removeTracks, showToast],
+  );
+
+  const handleKeepAllDuplicates = useCallback(
+    (trackIds: string[]) => {
+      library.dismissDuplicateGroup(trackIds);
+      showToast(
+        `Les ${trackIds.length} versions ont été conservées dans la file`,
+      );
+    },
+    [library.dismissDuplicateGroup, showToast],
+  );
+
+  const handleDeleteAllDuplicates = useCallback(
+    (trackIds: string[]) => {
+      library.removeTracks(trackIds);
+      showToast(
+        `Les ${trackIds.length} pistes ont été retirées de la file`,
+      );
+    },
+    [library.removeTracks, showToast],
+  );
+
   const hasMissingEssentialDep =
     depsStatus !== null &&
     (depsStatus.ffmpeg.source === "missing" ||
@@ -745,6 +783,9 @@ export function WorkspacePage() {
             onKeepTrack={handleKeepDuplicateTrack}
             onKeepBoth={handleKeepBothDuplicates}
             onDeleteBoth={handleDeleteBothDuplicates}
+            onKeepSelected={handleKeepSelectedDuplicates}
+            onKeepAll={handleKeepAllDuplicates}
+            onDeleteAll={handleDeleteAllDuplicates}
             onBackToLibrary={() => {
               setSelectedDuplicateGroupKey(null);
               setActiveView("library");

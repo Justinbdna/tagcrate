@@ -26,8 +26,18 @@ interface DuplicateComparatorViewProps {
   onKeepTrack: (keepId: string, dropId: string, keptLabel: string) => void;
   onKeepBoth: (idA: string, idB: string) => void;
   onDeleteBoth: (idA: string, idB: string) => void;
+  onKeepSelected: (keepIds: string[], dropIds: string[]) => void;
+  onKeepAll: (trackIds: string[]) => void;
+  onDeleteAll: (trackIds: string[]) => void;
   onBackToLibrary: () => void;
 }
+
+const MULTI_BADGE_CLASSES = [
+  "badge-info",
+  "badge-duplicate",
+  "badge-warning",
+  "badge-success",
+];
 
 function qualityScore(track: AudioTrackItem): number {
   const ext = track.extension.toUpperCase();
@@ -46,25 +56,37 @@ function formatSampleRate(hz?: number): string {
   return `${(hz / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} kHz`;
 }
 
-function TrackSideCard({
-  sideLabel,
+function TrackCompareCard({
+  badgeLabel,
   accentClass,
   track,
   isRecommended,
+  isMultiMode,
+  isSelected,
+  onToggleSelect,
+  onKeepOnlyThis,
   externalPauseSignal,
   onPlayStart,
 }: {
-  sideLabel: "A" | "B";
+  badgeLabel: string;
   accentClass: string;
   track: AudioTrackItem;
   isRecommended: boolean;
+  isMultiMode: boolean;
+  isSelected?: boolean;
+  onToggleSelect?: () => void;
+  onKeepOnlyThis?: () => void;
   externalPauseSignal: number;
   onPlayStart: () => void;
 }) {
   const [artworkBroken, setArtworkBroken] = useState(false);
   const artworkSrc = track.localArtworkPath
     ? toLocalAssetUrl(track.localArtworkPath)
-    : track.metadata?.artworkUrl;
+    : track.metadata?.artworkUrl
+      ? track.metadata.artworkUrl
+      : track.embeddedArtworkPath
+        ? toLocalAssetUrl(track.embeddedArtworkPath)
+        : undefined;
 
   useEffect(() => {
     setArtworkBroken(false);
@@ -84,63 +106,92 @@ function TrackSideCard({
   const bitrateLabel = bitrateParts.length > 0 ? bitrateParts.join(" · ") : "—";
 
   return (
-    <article className="comparator-card flex min-h-0 flex-col justify-between gap-4 rounded-[22px] p-5">
-      <div className="flex flex-col gap-4">
-        {/* Card header: Side badge + optional Lossless + Quality recommendation */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+    <article
+      className={`comparator-card flex h-auto min-w-0 flex-col gap-2.5 overflow-hidden rounded-[20px] p-3 transition-all sm:p-3.5 ${
+        isMultiMode && isSelected
+          ? "ring-2 ring-sky-400/75 shadow-md"
+          : ""
+      }`}
+    >
+      <div className="flex min-w-0 flex-col gap-2.5">
+        {/* Card header: Track badge + optional Lossless + Recommended + Multi-select checkbox */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {isMultiMode && onToggleSelect && (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={Boolean(isSelected)}
+                aria-label={`Sélectionner ${badgeLabel} à conserver`}
+                onClick={onToggleSelect}
+                className={`flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border transition-colors ${
+                  isSelected
+                    ? "border-sky-400 bg-sky-500 text-white"
+                    : "border-[var(--content-border)] bg-[var(--content-bg)] text-transparent hover:border-sky-400/60"
+                }`}
+              >
+                <Check className="h-3.5 w-3.5" strokeWidth={2.6} />
+              </button>
+            )}
             <span
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold tracking-wider ${accentClass}`}
+              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold tracking-wider ${accentClass}`}
             >
-              PISTE {sideLabel}
+              {badgeLabel}
             </span>
             {isLossless && (
-              <span className="badge-info rounded-full border px-2 py-0.5 text-[10.5px] font-semibold">
+              <span className="badge-info shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold">
                 Lossless
               </span>
             )}
           </div>
 
           {isRecommended && (
-            <span className="badge-success inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold">
+            <span className="badge-success inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold">
               <Sparkles className="h-3 w-3" />
               Qualité recommandée
             </span>
           )}
         </div>
 
-        {/* Cover + Track Identity (deduplicated) */}
-        <div className="flex items-center gap-3.5">
-          {artworkSrc && !artworkBroken ? (
-            <img
-              src={artworkSrc}
-              alt={displayTitle}
-              onError={() => setArtworkBroken(true)}
-              className="h-14 w-14 shrink-0 rounded-[13px] border border-[var(--content-border)] object-cover shadow-sm"
-            />
-          ) : (
-            <div className="modal-subcard text-semantic-info flex h-14 w-14 shrink-0 items-center justify-center rounded-[13px]">
-              <Music className="h-5 w-5" strokeWidth={1.85} />
-            </div>
-          )}
+        {/* Cover + Track Identity (clickable in multi mode to toggle selection) */}
+        <div
+          onClick={isMultiMode ? onToggleSelect : undefined}
+          className={`flex min-w-0 items-center gap-2.5 ${
+            isMultiMode ? "cursor-pointer select-none" : ""
+          }`}
+        >
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[var(--content-border)] bg-[var(--content-card-bg)] shadow-sm">
+            {artworkSrc && !artworkBroken ? (
+              <img
+                src={artworkSrc}
+                alt={displayTitle}
+                loading="lazy"
+                decoding="async"
+                onError={() => setArtworkBroken(true)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <Music className="text-semantic-info h-4 w-4" strokeWidth={1.85} />
+            )}
+          </div>
 
           <div className="min-w-0 flex-1">
             <h3
-              className="truncate text-[15px] font-semibold text-primary"
+              className="truncate text-[13.5px] font-semibold text-primary sm:text-[14px]"
               title={displayTitle}
             >
               {displayTitle}
             </h3>
             {showFileNameSubline && (
               <p
-                className="mt-0.5 truncate font-mono text-[11.5px] text-secondary"
+                className="mt-0.5 truncate font-mono text-[10.5px] text-secondary"
                 title={track.fileName}
               >
                 {track.fileName}
               </p>
             )}
             {track.metadata && (
-              <p className="mt-0.5 truncate text-[11.5px] text-muted">
+              <p className="mt-0.5 truncate text-[10.5px] text-muted">
                 {track.metadata.album}
                 {track.metadata.year ? ` (${track.metadata.year})` : ""}
                 {track.metadata.genre ? ` · ${track.metadata.genre}` : ""}
@@ -149,60 +200,76 @@ function TrackSideCard({
           </div>
         </div>
 
-        {/* Local Audio Player with mutual auto-stop (includes live duration) */}
+        {/* Local Audio Player with mutual auto-stop (compact on all comparator cards) */}
         <LocalAudioPlayer
           sourcePath={track.sourcePath}
           fileName={track.fileName}
           externalPauseSignal={externalPauseSignal}
           onPlayStart={onPlayStart}
+          compact
         />
 
-        {/* Compact High-Contrast Technical Specs Strip */}
-        <div className="modal-subcard flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-[14px] px-4 py-3 text-[12px]">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+        {/* Uniform High-Contrast Technical Specs Grid (strict truncation, zero overflow) */}
+        <div className="modal-subcard grid min-w-0 grid-cols-2 gap-x-2.5 gap-y-1.5 overflow-hidden rounded-[12px] px-2.5 py-2 text-[11px]">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">
               Format
             </span>
-            <span className="font-semibold text-primary">{track.extension}</span>
+            <span className="min-w-0 truncate font-semibold text-primary">
+              {track.extension}
+            </span>
           </div>
 
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">
               Audio
             </span>
-            <span className="font-semibold tabular-nums text-primary">
+            <span className="min-w-0 truncate font-semibold tabular-nums text-primary">
               {bitrateLabel}
             </span>
           </div>
 
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">
               Taille
             </span>
-            <span className="font-semibold tabular-nums text-primary">
+            <span className="min-w-0 truncate font-semibold tabular-nums text-primary">
               {formatFileSize(track.sizeBytes)}
             </span>
           </div>
 
           <div
             className="flex min-w-0 items-center gap-1.5"
-            title={track.sourcePath}
+            title={`${track.parentFolder} — ${track.sourcePath}`}
           >
             <Folder className="text-semantic-warning h-3.5 w-3.5 shrink-0" />
-            <span className="max-w-[180px] truncate font-semibold text-primary">
+            <span className="min-w-0 flex-1 truncate font-semibold text-primary">
               {track.parentFolder}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Discreet readable source path */}
-      <p
-        className="truncate font-mono text-[11px] text-secondary"
-        title={track.sourcePath}
-      >
-        {track.sourcePath}
-      </p>
+      {/* Footer inside card: source path + quick 1-click action in 3+ mode */}
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <p
+          className="truncate font-mono text-[10.5px] text-secondary"
+          title={track.sourcePath}
+        >
+          {track.sourcePath}
+        </p>
+
+        {isMultiMode && onKeepOnlyThis && (
+          <button
+            type="button"
+            onClick={onKeepOnlyThis}
+            className="liquid-glass-pill flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold text-primary transition-colors hover:border-sky-400/50"
+          >
+            <Check className="text-semantic-info h-3 w-3 shrink-0" strokeWidth={2.4} />
+            <span className="truncate">Garder uniquement celle-ci</span>
+          </button>
+        )}
+      </div>
     </article>
   );
 }
@@ -216,13 +283,13 @@ export function DuplicateComparatorView({
   onKeepTrack,
   onKeepBoth,
   onDeleteBoth,
+  onKeepSelected,
+  onKeepAll,
+  onDeleteAll,
   onBackToLibrary,
 }: DuplicateComparatorViewProps) {
-  const [pauseSignalA, setPauseSignalA] = useState(0);
-  const [pauseSignalB, setPauseSignalB] = useState(0);
-  const [manualPairIds, setManualPairIds] = useState<[string, string] | null>(
-    null,
-  );
+  const [pauseSignals, setPauseSignals] = useState<Record<string, number>>({});
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
   const trackById = useMemo(
     () => new Map(tracks.map((t) => [t.id, t])),
@@ -245,25 +312,46 @@ export function DuplicateComparatorView({
       .filter((t): t is AudioTrackItem => Boolean(t));
   }, [activeGroup, trackById]);
 
+  const isMultiMode = groupTracks.length >= 3;
+
+  // Compute recommended best-quality track(s)
+  const bestScore = useMemo(() => {
+    if (groupTracks.length === 0) return -1;
+    return Math.max(...groupTracks.map(qualityScore));
+  }, [groupTracks]);
+
+  const hasDistinctWinner = useMemo(() => {
+    if (groupTracks.length < 2) return false;
+    const scores = groupTracks.map(qualityScore);
+    const minScore = Math.min(...scores);
+    return bestScore > minScore;
+  }, [groupTracks, bestScore]);
+
+  // Reset players and default selection when switching groups or track count changes
+  const groupTrackIdsKey = groupTracks.map((t) => t.id).join("|");
   useEffect(() => {
-    setManualPairIds(null);
-    setPauseSignalA((n) => n + 1);
-    setPauseSignalB((n) => n + 1);
-  }, [activeGroup?.groupKey]);
-
-  const [trackA, trackB] = useMemo<
-    [AudioTrackItem | null, AudioTrackItem | null]
-  >(() => {
-    if (groupTracks.length < 2) return [null, null];
-
-    if (manualPairIds) {
-      const a = groupTracks.find((t) => t.id === manualPairIds[0]);
-      const b = groupTracks.find((t) => t.id === manualPairIds[1]);
-      if (a && b && a.id !== b.id) {
-        return [a, b];
+    setPauseSignals((prev) => {
+      const next = { ...prev };
+      for (const t of groupTracks) {
+        next[t.id] = (next[t.id] ?? 0) + 1;
       }
-    }
+      return next;
+    });
 
+    if (groupTracks.length >= 3) {
+      const bestTrack = groupTracks.reduce((best, cur) =>
+        qualityScore(cur) > qualityScore(best) ? cur : best,
+      );
+      setSelectedIds(new Set([bestTrack.id]));
+    } else {
+      setSelectedIds(new Set());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeGroup?.groupKey, groupTrackIdsKey]);
+
+  // For 2-track A/B mode, resolve the active pair (respecting dismissedPairs)
+  const pairTracks = useMemo<[AudioTrackItem | null, AudioTrackItem | null]>(() => {
+    if (groupTracks.length < 2) return [null, null];
     for (let i = 0; i < groupTracks.length; i += 1) {
       for (let j = i + 1; j < groupTracks.length; j += 1) {
         if (
@@ -275,11 +363,10 @@ export function DuplicateComparatorView({
         }
       }
     }
-
     return [groupTracks[0], groupTracks[1]];
-  }, [groupTracks, manualPairIds, dismissedPairs]);
+  }, [groupTracks, dismissedPairs]);
 
-  if (!activeGroup || !trackA || !trackB) {
+  if (!activeGroup || groupTracks.length < 2) {
     return (
       <section className="content-surface flex min-h-0 flex-1 flex-col items-center justify-center gap-4 rounded-[24px] p-8 text-center">
         <div className="badge-success flex h-14 w-14 items-center justify-center rounded-[18px] border">
@@ -287,7 +374,7 @@ export function DuplicateComparatorView({
         </div>
         <div>
           <h3 className="text-[17px] font-semibold text-primary">
-            Aucun doublon en attente
+            Aucun doublon ou multiple en attente
           </h3>
           <p className="mt-1 text-[13px] text-secondary">
             Toutes les pistes de la file ont été arbitrées.
@@ -304,88 +391,76 @@ export function DuplicateComparatorView({
     );
   }
 
-  const scoreA = qualityScore(trackA);
-  const scoreB = qualityScore(trackB);
-  const recommendA = scoreA > scoreB;
-  const recommendB = scoreB > scoreA;
-
-  const stopBothPlayers = () => {
-    setPauseSignalA((n) => n + 1);
-    setPauseSignalB((n) => n + 1);
+  const pauseAllExcept = (playingId: string) => {
+    setPauseSignals((prev) => {
+      const next = { ...prev };
+      for (const t of groupTracks) {
+        if (t.id !== playingId) {
+          next[t.id] = (next[t.id] ?? 0) + 1;
+        }
+      }
+      return next;
+    });
   };
+
+  const stopAllPlayers = () => {
+    setPauseSignals((prev) => {
+      const next = { ...prev };
+      for (const t of groupTracks) {
+        next[t.id] = (next[t.id] ?? 0) + 1;
+      }
+      return next;
+    });
+  };
+
+  const toggleTrackSelection = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const [trackA, trackB] = pairTracks;
+  const allGroupIds = groupTracks.map((t) => t.id);
 
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-3.5">
       {/* Compact Group Navigator Bar */}
-      <div className="liquid-glass flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[20px] px-4 py-3">
-        <div className="relative z-10 flex min-w-0 items-center gap-3">
+      <div className="liquid-glass flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-[20px] px-3.5 py-2.5 sm:px-4 sm:py-3">
+        <div className="relative z-10 flex min-w-0 flex-1 items-center gap-3">
           <div className="badge-duplicate flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border">
             <Copy className="h-4 w-4" />
           </div>
-          <div className="min-w-0">
-            <h3 className="truncate text-[14.5px] font-semibold text-primary">
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-[14px] font-semibold text-primary sm:text-[14.5px]">
               {activeGroup.displayLabel}
             </h3>
-            <p className="truncate text-[12px] text-secondary">
+            <p className="truncate text-[11.5px] text-secondary sm:text-[12px]">
               {groupTracks.length} fichiers · Groupe {activeGroupIndex + 1}/
               {groups.length}
+              {isMultiMode && (
+                <span>
+                  {" "}
+                  · Cochez les pistes à conserver ou choisissez-en une directement
+                </span>
+              )}
             </p>
           </div>
         </div>
 
-        {/* Pair selector (if 3+) + Prev / Next Group Switcher */}
-        <div className="relative z-10 flex items-center gap-2">
-          {groupTracks.length > 2 && (
-            <div className="modal-subcard flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] text-secondary">
-              <select
-                value={trackA.id}
-                onChange={(e) => {
-                  const nextA = e.target.value;
-                  const fallbackB =
-                    trackB.id !== nextA
-                      ? trackB.id
-                      : (groupTracks.find((t) => t.id !== nextA)?.id ??
-                        trackB.id);
-                  setManualPairIds([nextA, fallbackB]);
-                }}
-                aria-label="Sélectionner la piste A"
-                className="max-w-[140px] cursor-pointer truncate bg-transparent font-semibold text-primary focus:outline-none"
-              >
-                {groupTracks.map((t, idx) => (
-                  <option key={t.id} value={t.id} className="text-slate-900">
-                    #{idx + 1} {t.extension} ({formatFileSize(t.sizeBytes)})
-                  </option>
-                ))}
-              </select>
-              <span>vs</span>
-              <select
-                value={trackB.id}
-                onChange={(e) => {
-                  const nextB = e.target.value;
-                  const fallbackA =
-                    trackA.id !== nextB
-                      ? trackA.id
-                      : (groupTracks.find((t) => t.id !== nextB)?.id ??
-                        trackA.id);
-                  setManualPairIds([fallbackA, nextB]);
-                }}
-                aria-label="Sélectionner la piste B"
-                className="max-w-[140px] cursor-pointer truncate bg-transparent font-semibold text-primary focus:outline-none"
-              >
-                {groupTracks.map((t, idx) => (
-                  <option key={t.id} value={t.id} className="text-slate-900">
-                    #{idx + 1} {t.extension} ({formatFileSize(t.sizeBytes)})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
+        {/* Prev / Next Group Switcher */}
+        <div className="relative z-10 flex shrink-0 items-center gap-2">
           {groups.length > 1 && (
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
+                  stopAllPlayers();
                   const prevIdx =
                     (activeGroupIndex - 1 + groups.length) % groups.length;
                   onSelectGroup(groups[prevIdx].groupKey);
@@ -398,6 +473,7 @@ export function DuplicateComparatorView({
               <button
                 type="button"
                 onClick={() => {
+                  stopAllPlayers();
                   const nextIdx = (activeGroupIndex + 1) % groups.length;
                   onSelectGroup(groups[nextIdx].groupKey);
                 }}
@@ -411,78 +487,167 @@ export function DuplicateComparatorView({
         </div>
       </div>
 
-      {/* Side-by-Side A / B Comparison Area */}
-      <div className="custom-scrollbar grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto pr-0.5 lg:grid-cols-2">
-        <TrackSideCard
-          sideLabel="A"
-          accentClass="badge-info"
-          track={trackA}
-          isRecommended={recommendA}
-          externalPauseSignal={pauseSignalA}
-          onPlayStart={() => setPauseSignalB((n) => n + 1)}
-        />
+      {/* Scrollable Comparison Cards Grid: natural card heights (auto-rows-max), never crushed */}
+      <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
+        {isMultiMode ? (
+          <div className="grid grid-cols-1 auto-rows-max content-start gap-3 pb-4 sm:gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {groupTracks.map((track, idx) => {
+              const isRecommended =
+                hasDistinctWinner && qualityScore(track) === bestScore;
+              return (
+                <TrackCompareCard
+                  key={track.id}
+                  badgeLabel={`PISTE ${idx + 1}`}
+                  accentClass={
+                    MULTI_BADGE_CLASSES[idx % MULTI_BADGE_CLASSES.length]
+                  }
+                  track={track}
+                  isRecommended={isRecommended}
+                  isMultiMode
+                  isSelected={selectedIds.has(track.id)}
+                  onToggleSelect={() => toggleTrackSelection(track.id)}
+                  onKeepOnlyThis={() => {
+                    stopAllPlayers();
+                    const dropIds = allGroupIds.filter((id) => id !== track.id);
+                    onKeepSelected([track.id], dropIds);
+                  }}
+                  externalPauseSignal={pauseSignals[track.id] ?? 0}
+                  onPlayStart={() => pauseAllExcept(track.id)}
+                />
+              );
+            })}
+          </div>
+        ) : (
+          trackA &&
+          trackB && (
+            <div className="grid grid-cols-1 auto-rows-max content-start gap-3 pb-4 sm:gap-4 md:grid-cols-2">
+              <TrackCompareCard
+                badgeLabel="PISTE A"
+                accentClass="badge-info"
+                track={trackA}
+                isRecommended={qualityScore(trackA) > qualityScore(trackB)}
+                isMultiMode={false}
+                externalPauseSignal={pauseSignals[trackA.id] ?? 0}
+                onPlayStart={() => pauseAllExcept(trackA.id)}
+              />
 
-        <TrackSideCard
-          sideLabel="B"
-          accentClass="badge-duplicate"
-          track={trackB}
-          isRecommended={recommendB}
-          externalPauseSignal={pauseSignalB}
-          onPlayStart={() => setPauseSignalA((n) => n + 1)}
-        />
+              <TrackCompareCard
+                badgeLabel="PISTE B"
+                accentClass="badge-duplicate"
+                track={trackB}
+                isRecommended={qualityScore(trackB) > qualityScore(trackA)}
+                isMultiMode={false}
+                externalPauseSignal={pauseSignals[trackB.id] ?? 0}
+                onPlayStart={() => pauseAllExcept(trackB.id)}
+              />
+            </div>
+          )
+        )}
       </div>
 
-      {/* Clean Centered 4-Action Floating Decision Bar */}
-      <footer className="liquid-glass flex shrink-0 items-center justify-center rounded-[22px] px-5 py-3.5">
-        <div className="relative z-10 flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              stopBothPlayers();
-              onKeepTrack(trackA.id, trackB.id, "Piste A");
-            }}
-            className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-5 py-2 text-[12.5px] font-semibold"
-          >
-            <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
-            <span>Garder A</span>
-          </button>
+      {/* Floating Decision Bar */}
+      <footer className="liquid-glass flex shrink-0 items-center justify-center rounded-[20px] px-3.5 py-2.5 sm:rounded-[22px] sm:px-5 sm:py-3.5">
+        {isMultiMode ? (
+          <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              disabled={selectedIds.size === 0}
+              onClick={() => {
+                stopAllPlayers();
+                const keepIds = allGroupIds.filter((id) => selectedIds.has(id));
+                const dropIds = allGroupIds.filter(
+                  (id) => !selectedIds.has(id),
+                );
+                if (dropIds.length === 0) {
+                  onKeepAll(keepIds);
+                } else {
+                  onKeepSelected(keepIds, dropIds);
+                }
+              }}
+              className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 sm:px-5 sm:py-2 sm:text-[12.5px]"
+            >
+              <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
+              <span>Conserver la sélection ({selectedIds.size})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              stopBothPlayers();
-              onKeepTrack(trackB.id, trackA.id, "Piste B");
-            }}
-            className="btn-semantic-accent flex cursor-pointer items-center gap-1.5 rounded-full px-5 py-2 text-[12.5px] font-semibold"
-          >
-            <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
-            <span>Garder B</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopAllPlayers();
+                onKeepAll(allGroupIds);
+              }}
+              className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary sm:px-4 sm:py-2 sm:text-[12.5px]"
+            >
+              <Users className="text-semantic-success h-3.5 w-3.5" />
+              <span>Tout garder</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              stopBothPlayers();
-              onKeepBoth(trackA.id, trackB.id);
-            }}
-            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium text-primary"
-          >
-            <Users className="text-semantic-success h-3.5 w-3.5" />
-            <span>Garder les deux</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopAllPlayers();
+                onDeleteAll(allGroupIds);
+              }}
+              className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold sm:px-4 sm:py-2 sm:text-[12.5px]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Tout supprimer</span>
+            </button>
+          </div>
+        ) : (
+          trackA &&
+          trackB && (
+            <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllPlayers();
+                  onKeepTrack(trackA.id, trackB.id, "Piste A");
+                }}
+                className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-semibold sm:px-5 sm:py-2 sm:text-[12.5px]"
+              >
+                <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
+                <span>Garder A</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              stopBothPlayers();
-              onDeleteBoth(trackA.id, trackB.id);
-            }}
-            className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Supprimer les deux</span>
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllPlayers();
+                  onKeepTrack(trackB.id, trackA.id, "Piste B");
+                }}
+                className="btn-semantic-accent flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-semibold sm:px-5 sm:py-2 sm:text-[12.5px]"
+              >
+                <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
+                <span>Garder B</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllPlayers();
+                  onKeepBoth(trackA.id, trackB.id);
+                }}
+                className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary sm:px-4 sm:py-2 sm:text-[12.5px]"
+              >
+                <Users className="text-semantic-success h-3.5 w-3.5" />
+                <span>Garder les deux</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllPlayers();
+                  onDeleteBoth(trackA.id, trackB.id);
+                }}
+                className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold sm:px-4 sm:py-2 sm:text-[12.5px]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Supprimer les deux</span>
+              </button>
+            </div>
+          )
+        )}
       </footer>
     </section>
   );

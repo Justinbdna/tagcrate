@@ -412,7 +412,7 @@ export function SettingsView({
             <ShieldCheck className="text-semantic-success h-4 w-4" />
             <h3>Type d&apos;export</h3>
           </div>
-          <div className="flex min-w-0 max-w-full items-center gap-1.5">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={onOpenExportFolder}

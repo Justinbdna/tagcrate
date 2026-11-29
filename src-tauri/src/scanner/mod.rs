@@ -27,13 +27,23 @@ fn read_audio_properties(path: &Path) -> (Option<u64>, Option<u32>, Option<u32>)
         return (None, None, None);
     };
     let props = tagged_file.properties();
-    let duration_secs = {
+    let mut duration_secs = {
         let secs = props.duration().as_secs();
         if secs > 0 { Some(secs) } else { None }
     };
+    if duration_secs.is_none() {
+        duration_secs = crate::ffmpeg::probe_audio_duration_secs(path);
+    }
     let bitrate_kbps = props.audio_bitrate().filter(|&b| b > 0);
     let sample_rate_hz = props.sample_rate().filter(|&s| s > 0);
     (duration_secs, bitrate_kbps, sample_rate_hz)
+}
+
+/// Mesure la durée en secondes d'un fichier audio (lecture rapide `lofty`, puis fallback `ffmpeg`
+/// si l'en-tête renvoie `0`, ex. FLAC sans `total_samples`).
+pub fn probe_audio_duration_secs(path: &Path) -> Option<u64> {
+    let (duration_secs, _, _) = read_audio_properties(path);
+    duration_secs
 }
 
 fn is_hidden_or_resource_fork(path: &Path) -> bool {

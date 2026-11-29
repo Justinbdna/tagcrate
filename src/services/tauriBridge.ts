@@ -121,6 +121,13 @@ export async function readTrackTags(
   return invoke<ExistingTrackTags>("read_track_tags", { sourcePath });
 }
 
+export async function probeAudioDuration(
+  sourcePath: string,
+): Promise<number | null> {
+  if (!isTauri()) return null;
+  return invoke<number | null>("probe_audio_duration", { sourcePath });
+}
+
 export async function lookupTrackMetadata(
   sourcePath: string,
 ): Promise<MetadataLookupResult> {

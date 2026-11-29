@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play, Volume2, VolumeX } from "lucide-react";
-import { isTauriEnvironment, toLocalAssetUrl } from "../../services/tauriBridge";
+import {
+  isTauriEnvironment,
+  probeAudioDuration,
+  toLocalAssetUrl,
+} from "../../services/tauriBridge";
 
 interface LocalAudioPlayerProps {
   sourcePath: string;
@@ -34,6 +38,7 @@ export function LocalAudioPlayer({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [probedDuration, setProbedDuration] = useState(0);
   const [volume, setVolume] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -41,17 +46,22 @@ export function LocalAudioPlayer({
   const isNative = isTauriEnvironment();
   const assetUrl = isNative ? toLocalAssetUrl(sourcePath) : "";
   const hasRealDuration = Number.isFinite(duration) && duration > 0;
-  const displayDuration = hasRealDuration
-    ? duration
-    : Number.isFinite(fallbackDurationSecs) && (fallbackDurationSecs ?? 0) > 0
+  const validFallback =
+    Number.isFinite(fallbackDurationSecs) && (fallbackDurationSecs ?? 0) > 0
       ? (fallbackDurationSecs as number)
       : 0;
+  const displayDuration = hasRealDuration
+    ? duration
+    : validFallback > 0
+      ? validFallback
+      : probedDuration;
 
   useEffect(() => {
     const audio = audioRef.current;
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
+    setProbedDuration(0);
     setLoadError(null);
     if (audio) {
       audio.pause();
@@ -62,6 +72,26 @@ export function LocalAudioPlayer({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourcePath]);
+
+  // Fallback léger côté backend (lofty -> ffmpeg) pour les sessions restaurées sans durationSecs
+  // ou les fichiers FLAC dont l'en-tête STREAMINFO a total_samples = 0.
+  useEffect(() => {
+    if (!isNative || hasRealDuration || validFallback > 0 || !sourcePath) return;
+    let active = true;
+    void probeAudioDuration(sourcePath)
+      .then((secs) => {
+        if (active && secs && Number.isFinite(secs) && secs > 0) {
+          setProbedDuration(secs);
+          onDurationDetected?.(Math.round(secs));
+        }
+      })
+      .catch(() => {
+        // Non-bloquant
+      });
+    return () => {
+      active = false;
+    };
+  }, [isNative, hasRealDuration, validFallback, sourcePath, onDurationDetected]);
 
   useEffect(() => {
     if (externalPauseSignal === undefined || externalPauseSignal === 0) return;

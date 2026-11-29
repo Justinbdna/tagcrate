@@ -595,6 +595,66 @@ pub fn prepare_artwork_for_profile(
     }
 }
 
+/// Extrait la durée en secondes depuis la dernière occurrence `time=HH:MM:SS.xx`
+/// produite par `ffmpeg -v error -stats -i <file> -f null -`.
+pub fn parse_ffmpeg_stats_duration_secs(stderr: &str) -> Option<u64> {
+    let mut last_secs: Option<u64> = None;
+
+    for token in stderr.split_whitespace() {
+        let Some(raw_time) = token.strip_prefix("time=") else {
+            continue;
+        };
+        if raw_time.starts_with('-') || raw_time.eq_ignore_ascii_case("N/A") {
+            continue;
+        }
+        let mut parts = raw_time.split(':');
+        let (Some(h_str), Some(m_str), Some(s_str)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if parts.next().is_some() {
+            continue;
+        }
+        let (Ok(hours), Ok(mins), Ok(secs)) = (
+            h_str.parse::<u64>(),
+            m_str.parse::<u64>(),
+            s_str.parse::<f64>(),
+        ) else {
+            continue;
+        };
+        if !secs.is_finite() || secs < 0.0 {
+            continue;
+        }
+        let total = hours
+            .saturating_mul(3600)
+            .saturating_add(mins.saturating_mul(60))
+            .saturating_add(secs.floor() as u64);
+        if total > 0 {
+            last_secs = Some(total);
+        }
+    }
+
+    last_secs
+}
+
+/// Fallback léger de mesure de durée pour les fichiers sans durée en en-tête
+/// (ex. `.flac` encodés en flux avec `STREAMINFO.total_samples = 0`).
+/// Utilise `process_util::std_command` (`CREATE_NO_WINDOW` sous Windows).
+pub fn probe_audio_duration_secs(path: &Path) -> Option<u64> {
+    let ffmpeg_bin = resolve_ffmpeg_binary()?;
+    let output = std_command(&ffmpeg_bin)
+        .args(["-v", "error", "-stats", "-i"])
+        .arg(path)
+        .args(["-f", "null", "-"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    parse_ffmpeg_stats_duration_secs(&stderr)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -809,5 +869,24 @@ mod tests {
         assert!(filter.contains("measured_thresh=-22.12"));
         assert!(filter.contains("offset=0.02"));
         assert!(filter.contains("linear=true"));
+    }
+
+    #[test]
+    fn parses_ffmpeg_stats_duration_for_headerless_flac() {
+        let stderr = "size=N/A time=00:00:12.40 bitrate=N/A speed=120x\rsize=N/A time=00:00:35.57 bitrate=N/A speed= 156x elapsed=0:00:00.22\n";
+        assert_eq!(parse_ffmpeg_stats_duration_secs(stderr), Some(35));
+
+        let long_track = "size=N/A time=01:02:05.89 bitrate=N/A";
+        assert_eq!(parse_ffmpeg_stats_duration_secs(long_track), Some(3725));
+
+        assert_eq!(
+            parse_ffmpeg_stats_duration_secs("size=N/A time=N/A bitrate=N/A"),
+            None
+        );
+        assert_eq!(
+            parse_ffmpeg_stats_duration_secs("size=N/A time=-00:00:01.00"),
+            None
+        );
+        assert_eq!(parse_ffmpeg_stats_duration_secs("time=00:00:00.00"), None);
     }
 }

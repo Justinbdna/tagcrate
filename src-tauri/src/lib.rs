@@ -144,6 +144,17 @@ async fn read_track_tags(source_path: String) -> Result<ExistingTrackTags, Strin
 }
 
 #[tauri::command]
+async fn probe_audio_duration(source_path: String) -> Option<u64> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(&source_path);
+        scanner::probe_audio_duration_secs(&path)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
 async fn lookup_track_metadata(
     app: tauri::AppHandle,
     source_path: String,
@@ -1277,6 +1288,7 @@ pub fn run() {
             remove_managed_dependency,
             scan_audio_paths,
             read_track_tags,
+            probe_audio_duration,
             lookup_track_metadata,
             get_default_export_directory,
             open_export_directory,

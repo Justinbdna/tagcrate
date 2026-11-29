@@ -238,6 +238,19 @@
     --content-card-hover: rgba(15, 23, 42, 0.075);
   }
 
+  /* Windows DWM Acrylic / Mica calibration (strictement scopé à Windows — macOS intact) */
+  html[data-platform="windows"].dark[data-glass-tint="clear"] {
+    --canvas-base: rgba(10, 12, 16, 0.14);
+    --glass-bg: rgba(16, 18, 24, 0.28);
+    --content-bg: rgba(14, 15, 20, 0.54);
+  }
+
+  html[data-platform="windows"].light[data-glass-tint="clear"] {
+    --canvas-base: rgba(244, 247, 252, 0.14);
+    --glass-bg: rgba(255, 255, 255, 0.34);
+    --content-bg: rgba(255, 255, 255, 0.48);
+  }
+
   * {
     box-sizing: border-box;
   }

@@ -3,11 +3,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::api::apple_music::DownloadedArtwork;
 use crate::models::{ExportFormatMode, FfmpegStatus, HardwareProfile};
+use crate::process_util::std_command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FfmpegError {
@@ -74,7 +75,7 @@ pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
 
 fn resolve_ffmpeg_from_candidates(candidates: &[&str]) -> Option<PathBuf> {
     for candidate in candidates {
-        let status = Command::new(candidate)
+        let status = std_command(candidate)
             .arg("-version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -98,7 +99,7 @@ pub fn check_ffmpeg_status() -> FfmpegStatus {
         };
     };
 
-    let version = Command::new(&bin)
+    let version = std_command(&bin)
         .arg("-version")
         .output()
         .ok()
@@ -207,7 +208,7 @@ pub fn transcode_to_mp3_320_with_binary(
     source_path: &Path,
     dest_path: &Path,
 ) -> Result<(), FfmpegError> {
-    let output = Command::new(ffmpeg_bin)
+    let output = std_command(ffmpeg_bin)
         .args(["-y", "-v", "error", "-i"])
         .arg(source_path)
         .args([
@@ -292,7 +293,7 @@ pub fn resize_artwork_to_baseline_jpeg_with_binary(
         "crop=min(iw\\,ih):min(iw\\,ih),scale='min(iw,{max_size_px})':'min(ih,{max_size_px})'"
     );
 
-    let output = Command::new(ffmpeg_bin)
+    let output = std_command(ffmpeg_bin)
         .args(["-y", "-v", "error", "-i"])
         .arg(&input_path)
         .args([
@@ -489,7 +490,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let src_png = std::env::temp_dir().join(format!("tagmaster_art_src_{nanos}.png"));
-        let gen_status = Command::new(&ffmpeg_bin)
+        let gen_status = std_command(&ffmpeg_bin)
             .args([
                 "-y",
                 "-v",

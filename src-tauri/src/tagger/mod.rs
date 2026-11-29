@@ -1012,7 +1012,7 @@ mod tests {
             nanos
         ));
 
-        let status = std::process::Command::new(&ffmpeg_bin)
+        let status = crate::process_util::std_command(&ffmpeg_bin)
             .args([
                 "-y",
                 "-f",

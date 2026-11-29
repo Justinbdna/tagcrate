@@ -6,8 +6,8 @@ Only the latest stable release series receives security and stability updates:
 
 | Version | Supported |
 | :--- | :--- |
-| `v0.3.x` | ✅ Supported |
-| `< v0.3.0` | ❌ Unsupported (please update to the [latest release](https://github.com/Justinbdna/tagmaster-dj/releases/latest)) |
+| `v0.4.x` | ✅ Supported |
+| `< v0.4.0` | ❌ Unsupported (please update to the [latest release](https://github.com/Justinbdna/tagmaster-dj/releases/latest)) |
 
 ## Reporting a Vulnerability
 

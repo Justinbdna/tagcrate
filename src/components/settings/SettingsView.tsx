@@ -4,11 +4,13 @@ import {
   ChevronDown,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
   FolderTree,
   HelpCircle,
+  Info,
   KeyRound,
   Layers,
   Loader2,
@@ -72,6 +74,7 @@ interface SettingsViewProps {
   onInstallDependency: (tool: DependencyTool) => void;
   onCheckDepsUpdates: () => void;
   onRemoveManagedDependency: (tool: DependencyTool) => void;
+  appVersion: string;
 }
 
 const HARDWARE_PROFILE_INFO: Record<
@@ -134,6 +137,7 @@ export function SettingsView({
   onInstallDependency,
   onCheckDepsUpdates,
   onRemoveManagedDependency,
+  appVersion,
 }: SettingsViewProps) {
   const [geniusKey, setGeniusKey] = useState("");
   const [hasGeniusKey, setHasGeniusKey] = useState(false);
@@ -1049,6 +1053,41 @@ export function SettingsView({
           </div>
         )}
       </form>
+
+      {/* Discreet About Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] px-4 py-3 text-[12px] text-secondary">
+        <div className="flex flex-wrap items-center gap-2">
+          <Info className="h-3.5 w-3.5 shrink-0 text-muted" />
+          <span className="font-medium text-primary">
+            Tagmaster DJ v{appVersion}
+          </span>
+          <span className="text-muted">·</span>
+          <span>
+            {depsStatus?.platform === "macos"
+              ? "macOS"
+              : depsStatus?.platform === "windows"
+                ? "Windows"
+                : depsStatus?.platform === "linux"
+                  ? "Linux"
+                  : typeof navigator !== "undefined" &&
+                      navigator.userAgent.includes("Mac")
+                    ? "macOS"
+                    : "Windows"}
+          </span>
+          <span className="text-muted">·</span>
+          <span className="text-muted">Open-source (MIT)</span>
+        </div>
+
+        <a
+          href="https://github.com/Justinbdna/tagmaster-dj/releases"
+          target="_blank"
+          rel="noreferrer"
+          className="text-semantic-info inline-flex items-center gap-1.5 text-[11.5px] font-medium hover:underline"
+        >
+          <span>Releases GitHub</span>
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      </div>
     </section>
   );
 }

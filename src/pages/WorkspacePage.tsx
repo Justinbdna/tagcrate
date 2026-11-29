@@ -780,6 +780,7 @@ export function WorkspacePage() {
             onRemoveManagedDependency={(tool) =>
               void handleRemoveManagedDependency(tool)
             }
+            appVersion={health?.version ?? "0.4.1"}
           />
         )}
       </main>

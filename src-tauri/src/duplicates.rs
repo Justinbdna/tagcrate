@@ -191,6 +191,7 @@ mod tests {
                 lyrics: None,
                 synced_lyrics: None,
                 bpm: None,
+                initial_key: None,
             }),
             exported_path: None,
             local_artwork_path: None,

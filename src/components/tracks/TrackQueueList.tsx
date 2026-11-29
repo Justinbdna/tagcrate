@@ -21,12 +21,14 @@ import { toLocalAssetUrl } from "../../services/tauriBridge";
 import type {
   AudioTrackItem,
   DuplicateGroup,
+  KeyFormat,
   TrackStatus,
 } from "../../types/track";
 import {
   formatDuplicateBadgeLabel,
   formatFileSize,
 } from "../../utils/format";
+import { formatKeyBadge } from "../../utils/musicalKey";
 
 interface TrackQueueListProps {
   tracks: AudioTrackItem[];
@@ -44,6 +46,7 @@ interface TrackQueueListProps {
   isRunningBatch: boolean;
   batchAction: "lookup" | "export" | null;
   isResumedSession?: boolean;
+  keyFormat?: KeyFormat;
 }
 
 const STATUS_BADGE: Record<
@@ -82,6 +85,7 @@ interface TrackQueueRowProps {
   isRunningBatch: boolean;
   isProcessingExport: boolean;
   isResumedSession: boolean;
+  keyFormat: KeyFormat;
   artworkSrc?: string;
   isArtworkBroken: boolean;
   onArtworkError: (src: string) => void;
@@ -101,6 +105,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
   isRunningBatch,
   isProcessingExport,
   isResumedSession,
+  keyFormat,
   artworkSrc,
   isArtworkBroken,
   onArtworkError,
@@ -124,6 +129,10 @@ const TrackQueueRow = memo(function TrackQueueRow({
   const isExported =
     track.status === "completed" && Boolean(track.exportedPath);
   const meta = track.metadata;
+  const keyBadge = formatKeyBadge(
+    meta?.initialKey ?? meta?.camelotKey ?? meta?.musicalKey,
+    keyFormat,
+  );
   const showGreenCheck =
     track.status === "completed" &&
     (Boolean(track.exportedPath) || isResumedSession);
@@ -192,6 +201,8 @@ const TrackQueueRow = memo(function TrackQueueRow({
               {meta.album}
               {meta.year ? ` (${meta.year})` : ""}
               {meta.genre ? ` · ${meta.genre}` : ""}
+              {meta.bpm ? ` · ${meta.bpm} BPM` : ""}
+              {keyBadge ? ` · ${keyBadge}` : ""}
               {` · Album Artist : ${meta.albumArtist}`}
               {meta.discTotal && meta.discTotal > 1
                 ? ` · Disque ${meta.discNumber ?? 1}/${meta.discTotal}`
@@ -317,6 +328,7 @@ export function TrackQueueList({
   isRunningBatch,
   batchAction,
   isResumedSession = false,
+  keyFormat = "camelot",
 }: TrackQueueListProps) {
   const isBusy = isScanning || isRunningBatch;
   const [query, setQuery] = useState("");
@@ -616,6 +628,7 @@ export function TrackQueueList({
                     batchAction === "export" && track.status === "processing"
                   }
                   isResumedSession={isResumedSession}
+                  keyFormat={keyFormat}
                   artworkSrc={artworkSrc}
                   isArtworkBroken={
                     Boolean(artworkSrc) &&

@@ -6,6 +6,13 @@ export type HardwareProfile = "standard" | "ipod" | "psp";
 
 export type AudioNormalizationMode = "off" | "replay_gain" | "loudnorm";
 
+export type KeyFormat = "camelot" | "classic";
+
+export interface DetectedKeyResult {
+  standard: string;
+  camelot: string;
+}
+
 export type ThemeMode = "dark" | "light";
 
 export type GlassTint = "clear" | "tinted";
@@ -45,6 +52,9 @@ export interface TrackMetadata {
   lyrics?: string;
   syncedLyrics?: string;
   bpm?: number;
+  initialKey?: string;
+  musicalKey?: string;
+  camelotKey?: string;
 }
 
 export interface AudioTrackItem {
@@ -83,6 +93,7 @@ export interface ExistingTrackTags {
   hasDirtyTags: boolean;
   embeddedArtworkPath?: string;
   bpm?: number;
+  initialKey?: string;
 }
 
 export type LookupStatus = "matched" | "protected_version" | "not_found";
@@ -174,6 +185,7 @@ export interface ManualExportInput {
   formatMode?: ExportFormatMode;
   hardwareProfile?: HardwareProfile;
   normalizationMode?: AudioNormalizationMode;
+  keyFormat?: KeyFormat;
   exportDir?: string;
   title: string;
   artist: string;
@@ -182,6 +194,7 @@ export interface ManualExportInput {
   year?: number;
   genre?: string;
   bpm?: number;
+  initialKey?: string;
   trackNumber?: number;
   trackTotal?: number;
   discNumber?: number;

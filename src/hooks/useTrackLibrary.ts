@@ -33,6 +33,7 @@ import type {
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
+  KeyFormat,
   ManualExportResult,
   NetworkInterruptionState,
   PipelineProgressEvent,
@@ -204,6 +205,7 @@ export function useTrackLibrary(
   customExportDir: string | null = null,
   onRestoreExportDir?: (dir: string | null) => void,
   normalizationMode: AudioNormalizationMode = "off",
+  keyFormat: KeyFormat = "camelot",
 ) {
   const [tracks, setTracks] = useState<AudioTrackItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
@@ -232,6 +234,8 @@ export function useTrackLibrary(
   hardwareProfileRef.current = hardwareProfile;
   const normalizationModeRef = useRef<AudioNormalizationMode>(normalizationMode);
   normalizationModeRef.current = normalizationMode;
+  const keyFormatRef = useRef<KeyFormat>(keyFormat);
+  keyFormatRef.current = keyFormat;
   const customExportDirRef = useRef<string | null>(customExportDir);
   customExportDirRef.current = customExportDir;
   const batchActionRef = useRef<"lookup" | "export" | null>(batchAction);
@@ -1063,6 +1067,7 @@ export function useTrackLibrary(
           hardwareProfileRef.current,
           customExportDirRef.current,
           normalizationModeRef.current,
+          keyFormatRef.current,
         );
         await persistSessionNow(tracksRef.current, mode);
 

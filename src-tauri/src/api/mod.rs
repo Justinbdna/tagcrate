@@ -501,6 +501,7 @@ mod tests {
                 lyrics: None,
                 synced_lyrics: None,
                 bpm: None,
+                initial_key: None,
             }),
             candidates: Vec::new(),
             reason: None,

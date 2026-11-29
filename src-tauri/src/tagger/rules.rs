@@ -774,6 +774,7 @@ pub fn normalize_track_metadata(raw: RawMetadataInput) -> TrackMetadata {
         lyrics: None,
         synced_lyrics: None,
         bpm: None,
+        initial_key: None,
     }
 }
 

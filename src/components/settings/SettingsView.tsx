@@ -40,6 +40,7 @@ import type {
   FfmpegStatus,
   GlassTint,
   HardwareProfile,
+  KeyFormat,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
   ThemeMode,
@@ -68,6 +69,8 @@ interface SettingsViewProps {
   onSelectHardwareProfile: (profile: HardwareProfile) => void;
   normalizationMode: AudioNormalizationMode;
   onSelectNormalizationMode: (mode: AudioNormalizationMode) => void;
+  keyFormat: KeyFormat;
+  onSelectKeyFormat: (format: KeyFormat) => void;
   depsStatus: RuntimeDependenciesStatus | null;
   depsUpdates: RuntimeDependencyUpdates | null;
   isCheckingDepsUpdates: boolean;
@@ -157,6 +160,8 @@ export function SettingsView({
   onSelectHardwareProfile,
   normalizationMode,
   onSelectNormalizationMode,
+  keyFormat,
+  onSelectKeyFormat,
   depsStatus,
   depsUpdates,
   isCheckingDepsUpdates,
@@ -672,6 +677,54 @@ export function SettingsView({
                 FFmpeg requis pour mesurer la sonie EBU R128 et appliquer la normalisation.
               </p>
             )}
+        </div>
+
+        {/* Musical Key Notation Preference: Camelot (8A) vs Classic (Am) */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Notation tonalité (Key)
+            </span>
+            <span className="text-[11px] text-secondary">
+              Tag TKEY / INITIALKEY à l&apos;export
+            </span>
+          </div>
+          <div className="relative grid grid-cols-2 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5">
+            <span
+              aria-hidden="true"
+              className="liquid-glass-active pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full transition-transform duration-200 ease-out"
+              style={{
+                transform:
+                  keyFormat === "classic"
+                    ? "translateX(100%)"
+                    : "translateX(0%)",
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => onSelectKeyFormat("camelot")}
+              title="Notation roue Camelot (ex. 8A, 8B) pour mix harmonique DJ"
+              className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+                keyFormat === "camelot"
+                  ? "text-primary"
+                  : "text-secondary hover:text-primary"
+              }`}
+            >
+              Camelot (8A)
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectKeyFormat("classic")}
+              title="Notation musicale standard (ex. Am, C, F#m)"
+              className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+                keyFormat === "classic"
+                  ? "text-primary"
+                  : "text-secondary hover:text-primary"
+              }`}
+            >
+              Classique (Am)
+            </button>
+          </div>
         </div>
       </div>
 

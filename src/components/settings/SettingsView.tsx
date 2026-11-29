@@ -31,6 +31,7 @@ import {
   saveGeniusApiKey,
 } from "../../services/tauriBridge";
 import type {
+  AudioNormalizationMode,
   BinaryDependencyStatus,
   DependencyProgressEvent,
   DependencyTool,
@@ -65,6 +66,8 @@ interface SettingsViewProps {
   onSelectFormatMode: (mode: ExportFormatMode) => void;
   hardwareProfile: HardwareProfile;
   onSelectHardwareProfile: (profile: HardwareProfile) => void;
+  normalizationMode: AudioNormalizationMode;
+  onSelectNormalizationMode: (mode: AudioNormalizationMode) => void;
   depsStatus: RuntimeDependenciesStatus | null;
   depsUpdates: RuntimeDependencyUpdates | null;
   isCheckingDepsUpdates: boolean;
@@ -112,6 +115,30 @@ const HARDWARE_PROFILE_INFO: Record<
 
 const PROFILE_ORDER: HardwareProfile[] = ["standard", "ipod", "psp"];
 
+const NORMALIZATION_OPTIONS: ReadonlyArray<{
+  id: AudioNormalizationMode;
+  label: string;
+  title: string;
+}> = [
+  {
+    id: "off",
+    label: "Désactivée",
+    title: "Aucune analyse ni modification du volume à l'export (vitesse maximale)",
+  },
+  {
+    id: "replay_gain",
+    label: "ReplayGain (Tags)",
+    title:
+      "Mesure EBU R128 non destructive et écriture des tags REPLAYGAIN_TRACK_GAIN / PEAK sans ré-encodage",
+  },
+  {
+    id: "loudnorm",
+    label: "Normaliser (LUFS)",
+    title:
+      "Normalisation 2 passes FFmpeg loudnorm (MP3 320k / iPod / PSP) ; bascule en tags ReplayGain en mode Original",
+  },
+];
+
 export function SettingsView({
   theme,
   onSelectTheme,
@@ -128,6 +155,8 @@ export function SettingsView({
   onSelectFormatMode,
   hardwareProfile,
   onSelectHardwareProfile,
+  normalizationMode,
+  onSelectNormalizationMode,
   depsStatus,
   depsUpdates,
   isCheckingDepsUpdates,
@@ -596,6 +625,53 @@ export function SettingsView({
               MP3 320k
             </button>
           </div>
+        </div>
+
+        {/* Audio Normalization Selector: Off / ReplayGain (Tags) / Loudnorm (LUFS) */}
+        <div className="mt-3 flex flex-col gap-2 border-t border-[var(--content-divider)] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                Normalisation audio
+              </span>
+              <span className="text-[11px] text-secondary">
+                -14 LUFS Standard · -16 LUFS iPod/PSP
+              </span>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Mode de normalisation audio à l'export"
+              className="flex flex-wrap items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
+            >
+              {NORMALIZATION_OPTIONS.map((option) => {
+                const isSelected = normalizationMode === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => onSelectNormalizationMode(option.id)}
+                    title={option.title}
+                    className={`cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-all ${
+                      isSelected
+                        ? "liquid-glass-active text-primary"
+                        : "text-secondary hover:text-primary"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {activeFfmpegStatus &&
+            !activeFfmpegStatus.available &&
+            normalizationMode !== "off" && (
+              <p className="text-semantic-warning text-[11px] font-medium">
+                FFmpeg requis pour mesurer la sonie EBU R128 et appliquer la normalisation.
+              </p>
+            )}
         </div>
       </div>
 

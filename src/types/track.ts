@@ -4,6 +4,8 @@ export type ExportFormatMode = "passthrough" | "force_mp3";
 
 export type HardwareProfile = "standard" | "ipod" | "psp";
 
+export type AudioNormalizationMode = "off" | "replay_gain" | "loudnorm";
+
 export type ThemeMode = "dark" | "light";
 
 export type GlassTint = "clear" | "tinted";
@@ -171,6 +173,7 @@ export interface ManualExportInput {
   exportMode: ExportMode;
   formatMode?: ExportFormatMode;
   hardwareProfile?: HardwareProfile;
+  normalizationMode?: AudioNormalizationMode;
   exportDir?: string;
   title: string;
   artist: string;

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use lofty::TextEncoding;
 use lofty::config::{ParseOptions, WriteOptions};
 use lofty::id3::v2::{
-    BinaryFrame, Frame, FrameId, Id3v2Tag, SyncTextContentType, SynchronizedTextFrame,
-    TimestampFormat,
+    BinaryFrame, ExtendedTextFrame, Frame, FrameId, Id3v2Tag, SyncTextContentType,
+    SynchronizedTextFrame, TimestampFormat,
 };
 use lofty::mp4::{Atom, AtomData, AtomIdent, Ilst};
 use lofty::picture::{MimeType, Picture, PictureType};
@@ -25,6 +25,7 @@ use lofty::tag::{Tag, TagType};
 
 use crate::api::apple_music::DownloadedArtwork;
 use crate::api::genius::{parse_lrc_lines, strip_lrc_timestamps};
+use crate::ffmpeg::ReplayGainValues;
 use crate::models::{ExistingTrackTags, HardwareProfile, TrackMetadata};
 use crate::tagger::rules::looks_like_dirty_tag;
 
@@ -387,6 +388,18 @@ pub fn write_clean_tags_for_profile(
     artwork: Option<&DownloadedArtwork>,
     profile: &HardwareProfile,
 ) -> Result<(), String> {
+    write_clean_tags_for_profile_with_replaygain(target_path, metadata, artwork, profile, None)
+}
+
+/// Phase 2 complète : Table Rase + tags propres selon profil matériel + tags ReplayGain optionnels
+/// (`TXXX` en ID3v2 MP3, atomes freeform `com.apple.iTunes` en MP4/M4A, Vorbis Comments en FLAC).
+pub fn write_clean_tags_for_profile_with_replaygain(
+    target_path: &Path,
+    metadata: &TrackMetadata,
+    artwork: Option<&DownloadedArtwork>,
+    profile: &HardwareProfile,
+    replaygain: Option<&ReplayGainValues>,
+) -> Result<(), String> {
     let primary_type = wipe_all_tags(target_path)?;
     let mut tag = Tag::new(primary_type);
     let write_opts = match profile {
@@ -459,6 +472,8 @@ pub fn write_clean_tags_for_profile(
     let allow_lyrics = *profile != HardwareProfile::Psp;
     let allow_sylt = *profile == HardwareProfile::Standard;
 
+    let mut sylt_bytes_for_id3v2: Option<Vec<u8>> = None;
+
     if allow_lyrics {
         let plain_lyrics = metadata
             .lyrics
@@ -490,7 +505,6 @@ pub fn write_clean_tags_for_profile(
             {
                 let sylt_entries = parse_lrc_lines(lrc);
                 if !sylt_entries.is_empty() {
-                    let mut id3v2: Id3v2Tag = tag.into();
                     let sylt = SynchronizedTextFrame::new(
                         TextEncoding::UTF8,
                         *b"XXX",
@@ -505,21 +519,40 @@ pub fn write_clean_tags_for_profile(
                             target_path.display()
                         )
                     })?;
-                    id3v2.insert(Frame::Binary(BinaryFrame::new(
-                        FrameId::Valid(Cow::Borrowed("SYLT")),
-                        bytes,
-                    )));
-                    return id3v2.save_to_path(target_path, write_opts).map_err(|err| {
-                        format!(
-                            "Impossible d'écrire les nouveaux tags ID3v2 (+SYLT) sur {} : {err}",
-                            target_path.display()
-                        )
-                    });
+                    sylt_bytes_for_id3v2 = Some(bytes);
                 }
             }
         } else if let Some(best_lyrics) = synced_raw.map(str::to_string).or(plain_lyrics) {
             tag.insert_text(ItemKey::Lyrics, best_lyrics);
         }
+    }
+
+    if primary_type == TagType::Id3v2 && (sylt_bytes_for_id3v2.is_some() || replaygain.is_some()) {
+        let mut id3v2: Id3v2Tag = tag.into();
+        if let Some(bytes) = sylt_bytes_for_id3v2 {
+            id3v2.insert(Frame::Binary(BinaryFrame::new(
+                FrameId::Valid(Cow::Borrowed("SYLT")),
+                bytes,
+            )));
+        }
+        if let Some(rg) = replaygain {
+            id3v2.insert(Frame::UserText(ExtendedTextFrame::new(
+                TextEncoding::UTF8,
+                "REPLAYGAIN_TRACK_GAIN".to_string(),
+                rg.track_gain.clone(),
+            )));
+            id3v2.insert(Frame::UserText(ExtendedTextFrame::new(
+                TextEncoding::UTF8,
+                "REPLAYGAIN_TRACK_PEAK".to_string(),
+                rg.track_peak.clone(),
+            )));
+        }
+        return id3v2.save_to_path(target_path, write_opts).map_err(|err| {
+            format!(
+                "Impossible d'écrire les nouveaux tags ID3v2 sur {} : {err}",
+                target_path.display()
+            )
+        });
     }
 
     if primary_type == TagType::Mp4Ilst {
@@ -534,12 +567,33 @@ pub fn write_clean_tags_for_profile(
                 AtomData::SignedInteger(i32::from(bpm)),
             ));
         }
+        if let Some(rg) = replaygain {
+            ilst.insert(Atom::new(
+                AtomIdent::Freeform {
+                    mean: Cow::Borrowed("com.apple.iTunes"),
+                    name: Cow::Borrowed("replaygain_track_gain"),
+                },
+                AtomData::UTF8(rg.track_gain.clone()),
+            ));
+            ilst.insert(Atom::new(
+                AtomIdent::Freeform {
+                    mean: Cow::Borrowed("com.apple.iTunes"),
+                    name: Cow::Borrowed("replaygain_track_peak"),
+                },
+                AtomData::UTF8(rg.track_peak.clone()),
+            ));
+        }
         return ilst.save_to_path(target_path, write_opts).map_err(|err| {
             format!(
                 "Impossible d'écrire les nouveaux tags MP4/M4A sur {} : {err}",
                 target_path.display()
             )
         });
+    }
+
+    if let Some(rg) = replaygain {
+        tag.insert_text(ItemKey::ReplayGainTrackGain, rg.track_gain.clone());
+        tag.insert_text(ItemKey::ReplayGainTrackPeak, rg.track_peak.clone());
     }
 
     tag.save_to_path(target_path, write_opts).map_err(|err| {
@@ -1071,6 +1125,131 @@ mod tests {
         assert_eq!(existing.bpm, Some(128));
         assert_eq!(existing.title.as_deref(), Some("Coconuts"));
         assert_eq!(existing.artist.as_deref(), Some("Kim Petras"));
+
+        let _ = fs::remove_file(&m4a_path);
+    }
+
+    #[test]
+    fn writes_and_reads_replaygain_tags_on_mp3_and_m4a() {
+        let rg = ReplayGainValues {
+            track_gain: "-2.35 dB".to_string(),
+            track_peak: "0.988553".to_string(),
+        };
+
+        let meta = TrackMetadata {
+            title: "One More Time".to_string(),
+            artist: "Daft Punk".to_string(),
+            album_artist: "Daft Punk".to_string(),
+            album: "Discovery".to_string(),
+            track_number: Some(1),
+            track_total: Some(14),
+            disc_number: Some(1),
+            disc_total: Some(1),
+            year: Some(2001),
+            genre: Some("Electronic".to_string()),
+            artwork_url: None,
+            is_compilation: false,
+            source: Some(MetadataSource::AppleMusic),
+            lyrics: None,
+            synced_lyrics: None,
+            bpm: Some(123),
+        };
+
+        // 1. MP3 (ID3v2 TXXX REPLAYGAIN_TRACK_GAIN & REPLAYGAIN_TRACK_PEAK)
+        let mp3_path = create_minimal_valid_mp3();
+        write_clean_tags_for_profile_with_replaygain(
+            &mp3_path,
+            &meta,
+            None,
+            &HardwareProfile::Standard,
+            Some(&rg),
+        )
+        .expect("write ReplayGain tags on MP3 should succeed");
+
+        let reread_mp3 = Probe::open(&mp3_path)
+            .expect("open MP3")
+            .guess_file_type()
+            .expect("guess MP3 type")
+            .read()
+            .expect("read MP3 tags");
+        let primary_mp3 = reread_mp3.primary_tag().expect("primary ID3v2 tag");
+        assert_eq!(
+            primary_mp3.get_string(ItemKey::ReplayGainTrackGain),
+            Some("-2.35 dB")
+        );
+        assert_eq!(
+            primary_mp3.get_string(ItemKey::ReplayGainTrackPeak),
+            Some("0.988553")
+        );
+        let _ = fs::remove_file(&mp3_path);
+
+        // 2. M4A (atomes freeform com.apple.iTunes:replaygain_track_gain & replaygain_track_peak)
+        let Some(ffmpeg_bin) = crate::ffmpeg::resolve_ffmpeg_binary() else {
+            return;
+        };
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock error")
+            .as_nanos();
+        let m4a_path = std::env::temp_dir().join(format!(
+            "tagmaster_dj_m4a_rg_test_{}_{}.m4a",
+            std::process::id(),
+            nanos
+        ));
+
+        let status = crate::process_util::std_command(&ffmpeg_bin)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=44100:cl=stereo",
+                "-t",
+                "0.2",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+            ])
+            .arg(&m4a_path)
+            .output()
+            .expect("generate synthetic m4a with ffmpeg");
+        assert!(status.status.success());
+
+        write_clean_tags_for_profile_with_replaygain(
+            &m4a_path,
+            &meta,
+            None,
+            &HardwareProfile::Standard,
+            Some(&rg),
+        )
+        .expect("write ReplayGain tags on M4A should succeed");
+
+        let mut file = fs::File::open(&m4a_path).expect("open tagged m4a");
+        let mp4 = lofty::mp4::Mp4File::read_from(&mut file, ParseOptions::new())
+            .expect("parse tagged m4a");
+        let ilst = mp4.ilst().expect("MP4 ilst tag expected");
+        let gain_atom = ilst
+            .get(&AtomIdent::Freeform {
+                mean: Cow::Borrowed("com.apple.iTunes"),
+                name: Cow::Borrowed("replaygain_track_gain"),
+            })
+            .expect("replaygain_track_gain freeform atom expected");
+        assert_eq!(
+            gain_atom.data().next(),
+            Some(&AtomData::UTF8("-2.35 dB".to_string()))
+        );
+        let peak_atom = ilst
+            .get(&AtomIdent::Freeform {
+                mean: Cow::Borrowed("com.apple.iTunes"),
+                name: Cow::Borrowed("replaygain_track_peak"),
+            })
+            .expect("replaygain_track_peak freeform atom expected");
+        assert_eq!(
+            peak_atom.data().next(),
+            Some(&AtomData::UTF8("0.988553".to_string()))
+        );
 
         let _ = fs::remove_file(&m4a_path);
     }

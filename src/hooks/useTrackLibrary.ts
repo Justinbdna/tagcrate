@@ -19,6 +19,7 @@ import {
   saveSessionCache,
   scanAudioPaths,
   subscribeToPipelineProgress,
+  subscribeToPipelineProgressBatch,
   subscribeToTrackArtworks,
   subscribeToWindowDragDrop,
 } from "../services/tauriBridge";
@@ -886,6 +887,7 @@ export function useTrackLibrary(
     const inputs: BatchTrackInput[] = targetTracks.map((t) => ({
       id: t.id,
       sourcePath: t.sourcePath,
+      cachedMetadata: t.metadata,
     }));
 
     setErrorMessage(null);
@@ -1208,19 +1210,33 @@ export function useTrackLibrary(
     };
   }, []);
 
-  // Listen to real-time pipeline progress events from Rust + coalesced cache.json persistence
+  // Listen to real-time pipeline progress events (single + batched) from Rust + coalesced cache.json persistence
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenSingle: (() => void) | undefined;
+    let unlistenBatch: (() => void) | undefined;
     let active = true;
 
-    subscribeToPipelineProgress((event) => {
-      if (!active) return;
-      setBatchProgress(event);
+    const applyProgressBatch = (events: PipelineProgressEvent[]) => {
+      if (!active || events.length === 0) return;
+
+      const latestProgress = events[events.length - 1];
+      setBatchProgress(latestProgress);
+
+      const updatesById = new Map<string, PipelineProgressEvent>();
+      let hasPersistableUpdate = false;
+      for (const ev of events) {
+        updatesById.set(ev.trackId, ev);
+        if (ev.trackStatus !== "processing") {
+          hasPersistableUpdate = true;
+        }
+      }
+
       setTracks((prev) => {
         if (prev.length === 0) return prev;
         let changed = false;
         const next = prev.map((item) => {
-          if (item.id !== event.trackId) return item;
+          const event = updatesById.get(item.id);
+          if (!event) return item;
           changed = true;
           const clearReview =
             event.trackStatus === "processing" ||
@@ -1250,14 +1266,28 @@ export function useTrackLibrary(
         });
         if (!changed) return prev;
         tracksRef.current = next;
-        if (event.trackStatus !== "processing" && sessionReadyRef.current) {
+        if (hasPersistableUpdate && sessionReadyRef.current) {
           scheduleBatchPersist();
         }
         return next;
       });
+    };
+
+    subscribeToPipelineProgress((event) => {
+      applyProgressBatch([event]);
     }).then((fn) => {
       if (active) {
-        unlisten = fn;
+        unlistenSingle = fn;
+      } else {
+        fn();
+      }
+    });
+
+    subscribeToPipelineProgressBatch((events) => {
+      applyProgressBatch(events);
+    }).then((fn) => {
+      if (active) {
+        unlistenBatch = fn;
       } else {
         fn();
       }
@@ -1265,7 +1295,8 @@ export function useTrackLibrary(
 
     return () => {
       active = false;
-      if (unlisten) unlisten();
+      if (unlistenSingle) unlistenSingle();
+      if (unlistenBatch) unlistenBatch();
     };
   }, [scheduleBatchPersist]);
 

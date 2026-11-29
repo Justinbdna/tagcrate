@@ -743,6 +743,7 @@ export function WorkspacePage() {
                   batchAction={library.batchAction}
                   batchProgress={library.batchProgress}
                   onRunLookup={() => void library.startBatchLookup()}
+                  onStopLookup={() => void library.stopBatchLookup()}
                   onRunBatch={() => void handleRunBatchExport()}
                   onForceRunBatch={() =>
                     void handleRunBatchExport({ forceAll: true })

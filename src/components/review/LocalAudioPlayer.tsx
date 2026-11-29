@@ -8,6 +8,8 @@ interface LocalAudioPlayerProps {
   externalPauseSignal?: number;
   onPlayStart?: () => void;
   onDurationDetected?: (durationSecs: number) => void;
+  /** Durée (secondes) lue côté Rust (`lofty`), utilisée tant que `<audio>` ne fournit pas de durée valide (ex. `.flac` WebView2). */
+  fallbackDurationSecs?: number;
   compact?: boolean;
 }
 
@@ -25,6 +27,7 @@ export function LocalAudioPlayer({
   externalPauseSignal,
   onPlayStart,
   onDurationDetected,
+  fallbackDurationSecs,
   compact = false,
 }: LocalAudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -37,6 +40,12 @@ export function LocalAudioPlayer({
 
   const isNative = isTauriEnvironment();
   const assetUrl = isNative ? toLocalAssetUrl(sourcePath) : "";
+  const hasRealDuration = Number.isFinite(duration) && duration > 0;
+  const displayDuration = hasRealDuration
+    ? duration
+    : Number.isFinite(fallbackDurationSecs) && (fallbackDurationSecs ?? 0) > 0
+      ? (fallbackDurationSecs as number)
+      : 0;
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -137,9 +146,10 @@ export function LocalAudioPlayer({
           src={assetUrl}
           preload="metadata"
           onLoadedMetadata={(e) => {
-            const dur = e.currentTarget.duration || 0;
+            const rawDur = e.currentTarget.duration;
+            const dur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 0;
             setDuration(dur);
-            if (dur > 0 && Number.isFinite(dur)) {
+            if (dur > 0) {
               onDurationDetected?.(Math.round(dur));
             }
           }}
@@ -213,7 +223,7 @@ export function LocalAudioPlayer({
               compact ? "w-8 text-[10.5px]" : "w-9 text-[11px]"
             }`}
           >
-            {formatSeconds(duration)}
+            {formatSeconds(displayDuration)}
           </span>
         </div>
 

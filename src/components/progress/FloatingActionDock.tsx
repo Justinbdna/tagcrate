@@ -5,6 +5,7 @@ import {
   Loader2,
   RotateCcw,
   Sparkles,
+  Square,
   Upload,
 } from "lucide-react";
 import type {
@@ -29,6 +30,7 @@ interface FloatingActionDockProps {
   batchAction: "lookup" | "export" | null;
   batchProgress: PipelineProgressEvent | null;
   onRunLookup: () => void;
+  onStopLookup: () => void;
   onRunBatch: () => void;
   onForceRunBatch: () => void;
   onSelectHardwareProfile: (profile: HardwareProfile) => void;
@@ -48,6 +50,7 @@ export function FloatingActionDock({
   batchAction,
   batchProgress,
   onRunLookup,
+  onStopLookup,
   onRunBatch,
   onForceRunBatch,
   onSelectHardwareProfile,
@@ -267,6 +270,19 @@ export function FloatingActionDock({
             className="liquid-glass-pill flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-secondary hover:text-primary"
           >
             <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.9} />
+          </button>
+        )}
+
+        {isRunningBatch && batchAction === "lookup" && (
+          <button
+            type="button"
+            onClick={onStopLookup}
+            title="Arrêter l'identification (les pistes déjà identifiées sont conservées)"
+            aria-label="Arrêter l'identification"
+            className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-semibold"
+          >
+            <Square className="h-3 w-3 fill-current" strokeWidth={2} />
+            <span>Arrêter</span>
           </button>
         )}
 

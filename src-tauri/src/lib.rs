@@ -5,6 +5,7 @@ pub mod duplicates;
 pub mod exporter;
 pub mod ffmpeg;
 pub mod models;
+pub mod pipeline;
 pub mod process_util;
 pub mod scanner;
 pub mod tagger;
@@ -32,6 +33,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex as AsyncMutex;
 
 pub const PIPELINE_PROGRESS_EVENT: &str = "pipeline://progress";
+pub const PIPELINE_PROGRESS_BATCH_EVENT: &str = "pipeline://progress-batch";
 pub const TRACK_ARTWORKS_EVENT: &str = "tracks://artworks";
 pub const LOOKUP_CONCURRENCY_LIMIT: usize = 3;
 const ARTWORK_BATCH_SIZE: usize = 24;
@@ -689,219 +691,50 @@ async fn export_manual_track(
     })
 }
 
-/// Identification multi-sources en lot en lecture seule (pool borné à 4 pistes simultanées).
+/// Identification multi-sources en lot via le pipeline asynchrone à 2 files (Issue #42) :
+/// - **Tier 1 (rapide)** : cache local + `Apple Music` → `Deezer` (haute concurrence contrôlée).
+/// - **Tier 2 (lente)** : `MusicBrainz` (≤ 1 req/s), `Discogs`, `yt-dlp` (parallélisme borné).
+/// Les événements de progression sont cadencés et regroupés sur `pipeline://progress-batch`.
 #[tauri::command]
 async fn run_batch_lookup(
     app: tauri::AppHandle,
     tracks: Vec<BatchTrackInput>,
 ) -> Result<BatchSummary, String> {
-    let total = tracks.len();
-    if total == 0 {
-        return Ok(BatchSummary {
-            total: 0,
-            completed_count: 0,
-            needs_review_count: 0,
-            failed_count: 0,
-            export_directory: String::new(),
-            interrupted_by_network: false,
-            network_error_message: None,
-            remaining_count: 0,
-            last_exported_path: None,
-        });
-    }
-
-    let worker_count = LOOKUP_CONCURRENCY_LIMIT.min(total);
-    let queue = Arc::new(AsyncMutex::new(VecDeque::from(tracks)));
-    let state = Arc::new(AsyncMutex::new(BatchSharedState::default()));
-    let stop_flag = Arc::new(AtomicBool::new(false));
-
-    let mut handles = Vec::with_capacity(worker_count);
-    for _ in 0..worker_count {
-        let app = app.clone();
-        let queue = Arc::clone(&queue);
-        let state = Arc::clone(&state);
-        let stop_flag = Arc::clone(&stop_flag);
-
-        handles.push(tauri::async_runtime::spawn(async move {
-            loop {
-                if stop_flag.load(Ordering::SeqCst) {
-                    break;
-                }
-
-                let item = {
-                    let mut q = queue.lock().await;
-                    q.pop_front()
-                };
-                let Some(item) = item else {
-                    break;
-                };
-
-                let source_path = PathBuf::from(&item.source_path);
-                let current_file_name = source_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| item.source_path.clone());
-
-                let (start_index, start_percent) = {
-                    let st = state.lock().await;
-                    let idx = (st.finished_count + 1).min(total);
-                    let pct = ((st.finished_count * 100) / total.max(1)) as u8;
-                    (idx, pct)
-                };
-
-                let _ = app.emit(
-                    PIPELINE_PROGRESS_EVENT,
-                    &PipelineProgressEvent {
-                        track_id: item.id.clone(),
-                        current_index: start_index,
-                        total_tracks: total,
-                        percent: start_percent,
-                        current_file_name: current_file_name.clone(),
-                        track_status: TrackStatus::Processing,
-                        metadata: item.cached_metadata.clone(),
-                        exported_path: None,
-                        review_reason: None,
-                        query_used: None,
-                        candidates: Vec::new(),
-                    },
-                );
-
-                let path_for_read = source_path.clone();
-                let existing = tauri::async_runtime::spawn_blocking(move || {
-                    tagger::read_existing_tags(&path_for_read).unwrap_or_default()
-                })
-                .await
-                .unwrap_or_default();
-
-                match api::resolve_track_metadata(&source_path, &existing, Some(&app)).await {
-                    Ok(lookup)
-                        if lookup.status == LookupStatus::Matched && lookup.metadata.is_some() =>
-                    {
-                        let (done_index, done_percent) = {
-                            let mut st = state.lock().await;
-                            st.consecutive_network_errors = 0;
-                            st.finished_count += 1;
-                            st.completed_count += 1;
-                            let idx = st.finished_count;
-                            let pct = ((idx * 100) / total.max(1)) as u8;
-                            (idx, pct)
-                        };
-                        let _ = app.emit(
-                            PIPELINE_PROGRESS_EVENT,
-                            &PipelineProgressEvent {
-                                track_id: item.id,
-                                current_index: done_index,
-                                total_tracks: total,
-                                percent: done_percent,
-                                current_file_name,
-                                track_status: TrackStatus::Completed,
-                                metadata: lookup.metadata,
-                                exported_path: None,
-                                review_reason: None,
-                                query_used: Some(lookup.query_used),
-                                candidates: Vec::new(),
-                            },
-                        );
-                    }
-                    Ok(lookup) => {
-                        let (done_index, done_percent) = {
-                            let mut st = state.lock().await;
-                            st.consecutive_network_errors = 0;
-                            st.finished_count += 1;
-                            st.needs_review_count += 1;
-                            let idx = st.finished_count;
-                            let pct = ((idx * 100) / total.max(1)) as u8;
-                            (idx, pct)
-                        };
-                        let _ = app.emit(
-                            PIPELINE_PROGRESS_EVENT,
-                            &PipelineProgressEvent {
-                                track_id: item.id,
-                                current_index: done_index,
-                                total_tracks: total,
-                                percent: done_percent,
-                                current_file_name,
-                                track_status: TrackStatus::NeedsReview,
-                                metadata: None,
-                                exported_path: None,
-                                review_reason: lookup.reason,
-                                query_used: Some(lookup.query_used),
-                                candidates: lookup.candidates,
-                            },
-                        );
-                    }
-                    Err(err) => {
-                        let is_net_err = is_network_or_rate_limit_error(&err);
-                        let (done_index, done_percent, should_stop) = {
-                            let mut st = state.lock().await;
-                            st.finished_count += 1;
-                            st.failed_count += 1;
-                            let idx = st.finished_count;
-                            let pct = ((idx * 100) / total.max(1)) as u8;
-                            let mut trip = false;
-                            if is_net_err {
-                                st.consecutive_network_errors += 1;
-                                if st.consecutive_network_errors >= NETWORK_FAILURE_THRESHOLD
-                                    || idx == total
-                                {
-                                    st.interrupted_by_network = true;
-                                    st.network_error_message = Some(err.clone());
-                                    trip = true;
-                                }
-                            } else {
-                                st.consecutive_network_errors = 0;
-                            }
-                            (idx, pct, trip)
-                        };
-                        let _ = app.emit(
-                            PIPELINE_PROGRESS_EVENT,
-                            &PipelineProgressEvent {
-                                track_id: item.id,
-                                current_index: done_index,
-                                total_tracks: total,
-                                percent: done_percent,
-                                current_file_name,
-                                track_status: TrackStatus::Failed,
-                                metadata: None,
-                                exported_path: None,
-                                review_reason: Some(err),
-                                query_used: None,
-                                candidates: Vec::new(),
-                            },
-                        );
-                        if should_stop {
-                            stop_flag.store(true, Ordering::SeqCst);
-                            break;
-                        }
-                    }
-                }
-            }
-        }));
-    }
-
-    for handle in handles {
-        let _ = handle.await;
-    }
-
-    let unstarted = queue.lock().await.len();
-    let st = state.lock().await;
-    let remaining_count = if st.interrupted_by_network {
-        unstarted + st.consecutive_network_errors
-    } else {
-        0
+    let config = pipeline::TwoTierLookupConfig {
+        network_failure_threshold: NETWORK_FAILURE_THRESHOLD,
+        ..pipeline::TwoTierLookupConfig::default()
     };
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let app_for_tier2 = app.clone();
+    let app_for_emit = app.clone();
 
-    Ok(BatchSummary {
-        total,
-        completed_count: st.completed_count,
-        needs_review_count: st.needs_review_count,
-        failed_count: st.failed_count,
-        export_directory: String::new(),
-        interrupted_by_network: st.interrupted_by_network,
-        network_error_message: st.network_error_message.clone(),
-        remaining_count,
-        last_exported_path: None,
-    })
+    let summary = pipeline::execute_two_tier_lookup(
+        tracks,
+        config,
+        stop_flag,
+        |item| async move {
+            let source_path = PathBuf::from(&item.source_path);
+            let path_for_read = source_path.clone();
+            let existing = tauri::async_runtime::spawn_blocking(move || {
+                tagger::read_existing_tags(&path_for_read).unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default();
+
+            api::resolve_track_metadata_tier1(&source_path, &existing).await
+        },
+        move |pending| {
+            let app = app_for_tier2.clone();
+            async move { api::resolve_track_metadata_tier2(pending, Some(&app)).await }
+        },
+        is_network_or_rate_limit_error,
+        move |batch| {
+            let _ = app_for_emit.emit(PIPELINE_PROGRESS_BATCH_EVENT, &batch);
+        },
+    )
+    .await;
+
+    Ok(summary)
 }
 
 /// Extrait en arrière-plan les pochettes embarquées des pistes importées par lots

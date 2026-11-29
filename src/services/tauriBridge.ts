@@ -38,6 +38,7 @@ import type {
 const AUDIO_EXTENSIONS = ["mp3", "m4a", "aac", "flac", "wav"];
 const ARTWORK_EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
 const PIPELINE_PROGRESS_EVENT = "pipeline://progress";
+const PIPELINE_PROGRESS_BATCH_EVENT = "pipeline://progress-batch";
 const TRACK_ARTWORKS_EVENT = "tracks://artworks";
 const DEPS_PROGRESS_EVENT = "deps://progress";
 
@@ -309,6 +310,25 @@ export async function subscribeToPipelineProgress(
     PIPELINE_PROGRESS_EVENT,
     (event) => {
       onProgress(event.payload);
+    },
+  );
+
+  return unlisten;
+}
+
+export async function subscribeToPipelineProgressBatch(
+  onBatch: (events: PipelineProgressEvent[]) => void,
+): Promise<() => void> {
+  if (!isTauri()) {
+    return () => {};
+  }
+
+  const unlisten = await listen<PipelineProgressEvent[]>(
+    PIPELINE_PROGRESS_BATCH_EVENT,
+    (event) => {
+      if (Array.isArray(event.payload) && event.payload.length > 0) {
+        onBatch(event.payload);
+      }
     },
   );
 

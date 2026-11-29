@@ -283,9 +283,14 @@ export interface FfmpegStatus {
   binaryPath?: string;
 }
 
+export type DependencySource = "managed" | "system" | "missing";
+
+export type DependencyTool = "ffmpeg" | "yt-dlp";
+
 export interface BinaryDependencyStatus {
   name: string;
   available: boolean;
+  source: DependencySource;
   version?: string;
   binaryPath?: string;
 }
@@ -296,4 +301,11 @@ export interface RuntimeDependenciesStatus {
   ytdlp: BinaryDependencyStatus;
   allAvailable: boolean;
   installCommand?: string;
+}
+
+export interface DependencyProgressEvent {
+  tool: DependencyTool;
+  stage: "downloading" | "verifying" | "extracting" | "completed" | "error";
+  percent: number;
+  message: string;
 }

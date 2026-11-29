@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  Download,
   Eye,
   EyeOff,
   FolderOpen,
@@ -12,11 +13,13 @@ import {
   Layers,
   Loader2,
   Moon,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Sun,
   Trash2,
+  Wrench,
 } from "lucide-react";
 import {
   checkFfmpegStatus,
@@ -26,17 +29,22 @@ import {
   saveGeniusApiKey,
 } from "../../services/tauriBridge";
 import type {
+  BinaryDependencyStatus,
+  DependencyProgressEvent,
+  DependencyTool,
   ExportFormatMode,
   ExportMode,
   FfmpegStatus,
   GlassTint,
   HardwareProfile,
+  RuntimeDependenciesStatus,
   ThemeMode,
 } from "../../types/track";
 import {
   HARDWARE_PROFILE_LABELS,
   HardwareProfileIcon,
 } from "../ui/HardwareIcons";
+import { ESSENTIAL_TOOLS_META } from "../modals/WelcomeDepsModal";
 
 interface SettingsViewProps {
   theme: ThemeMode;
@@ -54,6 +62,11 @@ interface SettingsViewProps {
   onSelectFormatMode: (mode: ExportFormatMode) => void;
   hardwareProfile: HardwareProfile;
   onSelectHardwareProfile: (profile: HardwareProfile) => void;
+  depsStatus: RuntimeDependenciesStatus | null;
+  depsProgress: Partial<Record<DependencyTool, DependencyProgressEvent>>;
+  installingTools: Partial<Record<DependencyTool, boolean>>;
+  depsError: string | null;
+  onInstallDependency: (tool: DependencyTool) => void;
 }
 
 const HARDWARE_PROFILE_INFO: Record<
@@ -107,6 +120,11 @@ export function SettingsView({
   onSelectFormatMode,
   hardwareProfile,
   onSelectHardwareProfile,
+  depsStatus,
+  depsProgress,
+  installingTools,
+  depsError,
+  onInstallDependency,
 }: SettingsViewProps) {
   const [geniusKey, setGeniusKey] = useState("");
   const [hasGeniusKey, setHasGeniusKey] = useState(false);
@@ -124,6 +142,13 @@ export function SettingsView({
   const [hoveredProfile, setHoveredProfile] = useState<HardwareProfile | null>(
     null,
   );
+  const activeFfmpegStatus: FfmpegStatus | null = depsStatus
+    ? {
+        available: depsStatus.ffmpeg.available,
+        version: depsStatus.ffmpeg.version,
+        binaryPath: depsStatus.ffmpeg.binaryPath,
+      }
+    : ffmpegStatus;
   const hoverTimerRef = useRef<number | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<{
     kind: "success" | "error";
@@ -452,14 +477,14 @@ export function SettingsView({
             <Cpu className="h-4 w-4 text-sky-400" />
             <h3>Profil matériel &amp; Audio</h3>
           </div>
-          {ffmpegStatus && (
+          {activeFfmpegStatus && (
             <span
-              title={ffmpegStatus.version ?? "FFmpeg absent du PATH"}
+              title={activeFfmpegStatus.version ?? "FFmpeg absent du PATH"}
               className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
-                ffmpegStatus.available ? "badge-success" : "badge-warning"
+                activeFfmpegStatus.available ? "badge-success" : "badge-warning"
               }`}
             >
-              {ffmpegStatus.available ? "FFmpeg prêt" : "FFmpeg absent"}
+              {activeFfmpegStatus.available ? "FFmpeg prêt" : "FFmpeg absent"}
             </span>
           )}
         </div>
@@ -559,6 +584,114 @@ export function SettingsView({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Essential Components Section (Minimalist: 2 clean rows — FFmpeg & yt-dlp) */}
+      <div className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
+        <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
+          <Wrench className="text-semantic-info h-4 w-4" />
+          <h3>Composants essentiels</h3>
+        </div>
+
+        <div className="mt-3 divide-y divide-[var(--content-divider)]">
+          {ESSENTIAL_TOOLS_META.map(({ tool, label, subtitle }) => {
+            const status: BinaryDependencyStatus | undefined =
+              tool === "ffmpeg" ? depsStatus?.ffmpeg : depsStatus?.ytdlp;
+            const isBusy = Boolean(installingTools[tool]);
+            const progress = depsProgress[tool];
+            const showProgress =
+              isBusy && progress && progress.stage !== "error";
+
+            const source = status?.source ?? "missing";
+            const versionSuffix = status?.version ? ` · v${status.version}` : "";
+            const badgeText =
+              source === "managed"
+                ? `Intégré${versionSuffix}`
+                : source === "system"
+                  ? `Système${versionSuffix}`
+                  : "Absent";
+            const badgeClass =
+              source === "managed"
+                ? "badge-success"
+                : source === "system"
+                  ? "badge-info"
+                  : "badge-warning";
+
+            return (
+              <div
+                key={tool}
+                className="flex flex-col gap-2 py-2.5 first:pt-0 last:pb-0"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-semibold text-primary">
+                        {label}
+                      </span>
+                      <span
+                        title={status?.binaryPath ?? undefined}
+                        className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${badgeClass}`}
+                      >
+                        {badgeText}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
+                      {subtitle}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isBusy || !isTauriEnvironment()}
+                    onClick={() => onInstallDependency(tool)}
+                    className="liquid-glass-pill inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    {isBusy ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>
+                          {progress ? `${progress.percent}%` : "En cours…"}
+                        </span>
+                      </>
+                    ) : source === "missing" ? (
+                      <>
+                        <Download className="h-3 w-3" />
+                        <span>Installer</span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="h-3 w-3" />
+                        <span>Mettre à jour</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {showProgress && (
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--content-bg)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent-primary)] transition-all duration-200"
+                        style={{
+                          width: `${Math.max(4, Math.min(100, progress.percent))}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="shrink-0 text-[10.5px] text-muted">
+                      {progress.message}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {depsError && (
+          <div className="badge-danger mt-2.5 rounded-[12px] border px-3 py-2 text-[11.5px]">
+            {depsError}
+          </div>
+        )}
       </div>
 
       {/* API Keys & Lyrics Section (Clean & Minimalist) */}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { DragOverlay } from "../components/dropzone/DragOverlay";
 import { DropZoneCard } from "../components/dropzone/DropZoneCard";
@@ -8,6 +8,7 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { TopBar } from "../components/layout/TopBar";
 import { NetworkResilienceModal } from "../components/modals/NetworkResilienceModal";
 import { SessionResumeModal } from "../components/modals/SessionResumeModal";
+import { WelcomeDepsModal } from "../components/modals/WelcomeDepsModal";
 import { FloatingActionDock } from "../components/progress/FloatingActionDock";
 import { ReviewQueueView } from "../components/review/ReviewQueueView";
 import { SettingsView } from "../components/settings/SettingsView";
@@ -23,11 +24,15 @@ import { useTrackLibrary } from "../hooks/useTrackLibrary";
 import {
   checkRuntimeDependencies,
   getDefaultExportDirectory,
+  installOrUpdateDependency,
   isTauriEnvironment,
   openExportDirectoryDialog,
+  subscribeToDependencyProgress,
 } from "../services/tauriBridge";
 import type {
   AppView,
+  DependencyProgressEvent,
+  DependencyTool,
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
@@ -39,6 +44,7 @@ import type {
 const FORMAT_STORAGE_KEY = "tagmaster_dj_format_mode";
 const PROFILE_STORAGE_KEY = "tagmaster_dj_hardware_profile";
 const EXPORT_DIR_STORAGE_KEY = "tagmaster_dj_export_dir";
+const WELCOME_DEPS_DISMISSED_KEY = "tagmaster_dj_welcome_deps_dismissed";
 
 export function WorkspacePage() {
   const [activeView, setActiveView] = useState<AppView>("library");
@@ -73,17 +79,65 @@ export function WorkspacePage() {
   const [depsStatus, setDepsStatus] =
     useState<RuntimeDependenciesStatus | null>(null);
   const [depsBannerDismissed, setDepsBannerDismissed] = useState(false);
+  const [welcomeDepsDismissed, setWelcomeDepsDismissed] = useState<boolean>(
+    () => window.localStorage.getItem(WELCOME_DEPS_DISMISSED_KEY) === "1",
+  );
+  const [depsProgress, setDepsProgress] = useState<
+    Partial<Record<DependencyTool, DependencyProgressEvent>>
+  >({});
+  const [installingTools, setInstallingTools] = useState<
+    Partial<Record<DependencyTool, boolean>>
+  >({});
+  const installingToolsRef = useRef<Partial<Record<DependencyTool, boolean>>>(
+    {},
+  );
+  const [depsError, setDepsError] = useState<string | null>(null);
+
+  const setToolInstalling = useCallback(
+    (tool: DependencyTool, value: boolean) => {
+      installingToolsRef.current[tool] = value;
+      setInstallingTools((prev) => ({ ...prev, [tool]: value }));
+    },
+    [],
+  );
+
+  const refreshRuntimeDependencies = useCallback(async () => {
+    if (!isTauriEnvironment()) return null;
+    try {
+      const res = await checkRuntimeDependencies();
+      setDepsStatus(res);
+      return res;
+    } catch {
+      // Non-blocking startup diagnostic
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!isTauriEnvironment()) return;
     let active = true;
-    checkRuntimeDependencies()
-      .then((res) => {
-        if (active) setDepsStatus(res);
+    let unlistenDeps: (() => void) | null = null;
+
+    void refreshRuntimeDependencies();
+
+    subscribeToDependencyProgress((event) => {
+      if (!active) return;
+      setDepsProgress((prev) => ({
+        ...prev,
+        [event.tool]: event,
+      }));
+    })
+      .then((unlisten) => {
+        if (!active) {
+          unlisten();
+        } else {
+          unlistenDeps = unlisten;
+        }
       })
       .catch(() => {
-        // Non-blocking startup diagnostic
+        // Ignore if event bridge unavailable
       });
+
     getDefaultExportDirectory()
       .then((dir) => {
         if (active && dir.trim()) setDefaultExportDir(dir);
@@ -91,9 +145,87 @@ export function WorkspacePage() {
       .catch(() => {
         // Fallback label already set
       });
+
     return () => {
       active = false;
+      if (unlistenDeps) unlistenDeps();
     };
+  }, [refreshRuntimeDependencies]);
+
+  const handleInstallDependency = useCallback(
+    async (
+      tool: DependencyTool,
+      options?: { silentToast?: boolean },
+    ): Promise<boolean> => {
+      if (!isTauriEnvironment()) return false;
+      if (installingToolsRef.current[tool]) return false;
+
+      setDepsError(null);
+      setToolInstalling(tool, true);
+      try {
+        const updated = await installOrUpdateDependency(tool);
+        await refreshRuntimeDependencies();
+        if (!options?.silentToast) {
+          const label = tool === "ffmpeg" ? "FFmpeg" : "yt-dlp";
+          const versionText = updated.version ? ` v${updated.version}` : "";
+          setToast({
+            id: Date.now(),
+            message: `${label}${versionText} installé localement`,
+          });
+        }
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof err === "string"
+              ? err
+              : `Échec de l'installation de ${tool}.`;
+        setDepsError(msg);
+        return false;
+      } finally {
+        setToolInstalling(tool, false);
+      }
+    },
+    [refreshRuntimeDependencies, setToolInstalling],
+  );
+
+  const handleInstallMissingDependencies = useCallback(async () => {
+    if (!depsStatus) return;
+    const toInstall: DependencyTool[] = [];
+    if (!depsStatus.ffmpeg.available && !installingToolsRef.current.ffmpeg) {
+      toInstall.push("ffmpeg");
+    }
+    if (
+      !depsStatus.ytdlp.available &&
+      !installingToolsRef.current["yt-dlp"]
+    ) {
+      toInstall.push("yt-dlp");
+    }
+    if (toInstall.length === 0) return;
+
+    setDepsError(null);
+    const results = await Promise.all(
+      toInstall.map((tool) =>
+        handleInstallDependency(tool, { silentToast: true }),
+      ),
+    );
+    const latest = await refreshRuntimeDependencies();
+
+    if (results.every(Boolean) && latest?.allAvailable) {
+      setToast({
+        id: Date.now(),
+        message:
+          toInstall.length > 1
+            ? "FFmpeg et yt-dlp installés — Tagmaster DJ est prêt"
+            : `${toInstall[0] === "ffmpeg" ? "FFmpeg" : "yt-dlp"} installé localement`,
+      });
+    }
+  }, [depsStatus, handleInstallDependency, refreshRuntimeDependencies]);
+
+  const handleDismissWelcomeDepsLater = useCallback(() => {
+    setWelcomeDepsDismissed(true);
+    window.localStorage.setItem(WELCOME_DEPS_DISMISSED_KEY, "1");
   }, []);
 
   const setCustomExportDir = useCallback((dir: string | null) => {
@@ -379,6 +511,19 @@ export function WorkspacePage() {
     [library.removeTracks, showToast],
   );
 
+  const hasMissingEssentialDep =
+    depsStatus !== null &&
+    (depsStatus.ffmpeg.source === "missing" ||
+      depsStatus.ytdlp.source === "missing");
+
+  const isWelcomeDepsOpen =
+    hasMissingEssentialDep &&
+    !welcomeDepsDismissed &&
+    !(
+      library.pendingSessionSummary?.hasSession &&
+      library.pendingSessionSummary.isUnfinished
+    );
+
   return (
     <GlassShell>
       {/* Hidden browser-only fallback inputs (inactive in Tauri desktop runtime) */}
@@ -437,9 +582,14 @@ export function WorkspacePage() {
           }}
         />
 
-        {!depsBannerDismissed && (
+        {!depsBannerDismissed && !isWelcomeDepsOpen && (
           <DependencyBanner
             status={depsStatus}
+            progress={depsProgress}
+            isInstalling={Boolean(
+              installingTools.ffmpeg || installingTools["yt-dlp"],
+            )}
+            onAutoInstall={() => void handleInstallMissingDependencies()}
             onDismiss={() => setDepsBannerDismissed(true)}
           />
         )}
@@ -564,9 +714,25 @@ export function WorkspacePage() {
             onSelectFormatMode={setFormatMode}
             hardwareProfile={hardwareProfile}
             onSelectHardwareProfile={setHardwareProfile}
+            depsStatus={depsStatus}
+            depsProgress={depsProgress}
+            installingTools={installingTools}
+            depsError={depsError}
+            onInstallDependency={(tool) => void handleInstallDependency(tool)}
           />
         )}
       </main>
+
+      {/* Welcome Essential Components Modal (First Launch, Non-Blocking) */}
+      <WelcomeDepsModal
+        open={isWelcomeDepsOpen}
+        status={depsStatus}
+        progress={depsProgress}
+        installingTools={installingTools}
+        errorMessage={depsError}
+        onInstallAll={() => void handleInstallMissingDependencies()}
+        onDismissLater={handleDismissWelcomeDepsLater}
+      />
 
       {/* Session Resume Modal (#13) */}
       <SessionResumeModal

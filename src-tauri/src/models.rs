@@ -355,11 +355,20 @@ pub struct FfmpegStatus {
     pub binary_path: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencySource {
+    Managed,
+    System,
+    Missing,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BinaryDependencyStatus {
     pub name: String,
     pub available: bool,
+    pub source: DependencySource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -375,4 +384,13 @@ pub struct RuntimeDependenciesStatus {
     pub all_available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DependencyProgressEvent {
+    pub tool: String,
+    pub stage: String,
+    pub percent: u8,
+    pub message: String,
 }

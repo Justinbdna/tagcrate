@@ -18,7 +18,8 @@ use std::sync::{
 };
 
 use models::{
-    ApiKeysSettings, ArtworkCandidate, ArtworkExtractInput, AudioTrackItem, BatchSummary,
+    ApiKeysSettings, ArtworkCandidate, ArtworkExtractInput, AudioNormalizationMode, AudioTrackItem,
+    BatchSummary,
     BatchTrackInput, BinaryDependencyStatus, DuplicateGroup, ExistingTrackTags, ExportFormatMode,
     ExportMode, FfmpegStatus, HardwareProfile, HealthStatus, LookupStatus, ManualExportInput,
     ManualExportResult, MetadataLookupResult, MetadataSource, PipelineProgressEvent,
@@ -202,10 +203,12 @@ async fn run_batch_pipeline(
     export_mode: ExportMode,
     format_mode: Option<ExportFormatMode>,
     hardware_profile: Option<HardwareProfile>,
+    normalization_mode: Option<AudioNormalizationMode>,
     export_dir: Option<String>,
 ) -> Result<BatchSummary, String> {
     let format_mode = format_mode.unwrap_or_default();
     let hardware_profile = hardware_profile.unwrap_or_default();
+    let normalization_mode = normalization_mode.unwrap_or_default();
     let export_root = resolve_export_root(&app, export_dir.as_deref())?;
     let export_root = exporter::validate_writable_export_dir(&export_root)?;
 
@@ -433,12 +436,13 @@ async fn run_batch_pipeline(
                 let meta_clone = metadata.clone();
 
                 let export_result = tauri::async_runtime::spawn_blocking(move || {
-                    exporter::export_single_track_with_profile(
+                    exporter::export_single_track_with_options(
                         &source_for_export,
                         &export_root_clone,
                         mode_clone,
                         format_clone,
                         profile_clone,
+                        normalization_mode,
                         &meta_clone,
                         artwork.as_ref(),
                     )
@@ -671,13 +675,15 @@ async fn export_manual_track(
     let meta_clone = metadata.clone();
     let format_mode = input.format_mode;
     let hardware_profile = input.hardware_profile;
+    let normalization_mode = input.normalization_mode;
     let exported_path = tauri::async_runtime::spawn_blocking(move || {
-        exporter::export_single_track_with_profile(
+        exporter::export_single_track_with_options(
             &source_path,
             &export_root,
             input.export_mode,
             format_mode,
             hardware_profile,
+            normalization_mode,
             &meta_clone,
             artwork.as_ref(),
         )

@@ -24,6 +24,15 @@ pub enum HardwareProfile {
     Psp,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioNormalizationMode {
+    #[default]
+    Off,
+    ReplayGain,
+    Loudnorm,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackStatus {
@@ -219,6 +228,8 @@ pub struct ManualExportInput {
     pub format_mode: ExportFormatMode,
     #[serde(default)]
     pub hardware_profile: HardwareProfile,
+    #[serde(default)]
+    pub normalization_mode: AudioNormalizationMode,
     #[serde(default)]
     pub export_dir: Option<String>,
     pub title: String,

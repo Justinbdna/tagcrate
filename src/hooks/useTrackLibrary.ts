@@ -25,6 +25,7 @@ import {
   subscribeToWindowDragDrop,
 } from "../services/tauriBridge";
 import type {
+  AudioNormalizationMode,
   AudioTrackItem,
   BatchSummary,
   BatchTrackInput,
@@ -202,6 +203,7 @@ export function useTrackLibrary(
   hardwareProfile: HardwareProfile = "standard",
   customExportDir: string | null = null,
   onRestoreExportDir?: (dir: string | null) => void,
+  normalizationMode: AudioNormalizationMode = "off",
 ) {
   const [tracks, setTracks] = useState<AudioTrackItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
@@ -228,6 +230,8 @@ export function useTrackLibrary(
   formatModeRef.current = formatMode;
   const hardwareProfileRef = useRef<HardwareProfile>(hardwareProfile);
   hardwareProfileRef.current = hardwareProfile;
+  const normalizationModeRef = useRef<AudioNormalizationMode>(normalizationMode);
+  normalizationModeRef.current = normalizationMode;
   const customExportDirRef = useRef<string | null>(customExportDir);
   customExportDirRef.current = customExportDir;
   const batchActionRef = useRef<"lookup" | "export" | null>(batchAction);
@@ -1058,6 +1062,7 @@ export function useTrackLibrary(
           formatModeRef.current,
           hardwareProfileRef.current,
           customExportDirRef.current,
+          normalizationModeRef.current,
         );
         await persistSessionNow(tracksRef.current, mode);
 

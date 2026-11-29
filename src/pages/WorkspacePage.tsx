@@ -33,6 +33,7 @@ import {
 } from "../services/tauriBridge";
 import type {
   AppView,
+  AudioNormalizationMode,
   DependencyProgressEvent,
   DependencyTool,
   ExportFormatMode,
@@ -46,6 +47,7 @@ import type {
 
 const FORMAT_STORAGE_KEY = "tagmaster_dj_format_mode";
 const PROFILE_STORAGE_KEY = "tagmaster_dj_hardware_profile";
+const NORMALIZATION_STORAGE_KEY = "tagmaster_dj_normalization_mode";
 const EXPORT_DIR_STORAGE_KEY = "tagmaster_dj_export_dir";
 const WELCOME_DEPS_DISMISSED_KEY = "tagmaster_dj_welcome_deps_dismissed";
 
@@ -72,6 +74,12 @@ export function WorkspacePage() {
       return "standard";
     },
   );
+  const [normalizationMode, setNormalizationModeState] =
+    useState<AudioNormalizationMode>(() => {
+      const saved = window.localStorage.getItem(NORMALIZATION_STORAGE_KEY);
+      if (saved === "replay_gain" || saved === "loudnorm") return saved;
+      return "off";
+    });
   const [selectedReviewTrackId, setSelectedReviewTrackId] = useState<
     string | null
   >(null);
@@ -303,6 +311,11 @@ export function WorkspacePage() {
     window.localStorage.setItem(PROFILE_STORAGE_KEY, profile);
   }, []);
 
+  const setNormalizationMode = useCallback((mode: AudioNormalizationMode) => {
+    setNormalizationModeState(mode);
+    window.localStorage.setItem(NORMALIZATION_STORAGE_KEY, mode);
+  }, []);
+
   const activeExportDir = customExportDir ?? defaultExportDir;
 
   const { health } = useAppHealth();
@@ -314,6 +327,7 @@ export function WorkspacePage() {
     hardwareProfile,
     customExportDir,
     setCustomExportDir,
+    normalizationMode,
   );
 
   const isFocusMode = activeView === "review" || activeView === "duplicates";
@@ -764,6 +778,7 @@ export function WorkspacePage() {
             exportMode={exportMode}
             formatMode={formatMode}
             hardwareProfile={hardwareProfile}
+            normalizationMode={normalizationMode}
             exportDir={customExportDir}
             onTrackValidated={handleTrackValidatedFromReview}
             onTrackResolved={handleTrackResolvedFromReview}
@@ -811,6 +826,8 @@ export function WorkspacePage() {
             onSelectFormatMode={setFormatMode}
             hardwareProfile={hardwareProfile}
             onSelectHardwareProfile={setHardwareProfile}
+            normalizationMode={normalizationMode}
+            onSelectNormalizationMode={setNormalizationMode}
             depsStatus={depsStatus}
             depsUpdates={depsUpdates}
             isCheckingDepsUpdates={isCheckingDepsUpdates}

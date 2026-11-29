@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use crate::api::apple_music::DownloadedArtwork;
 use crate::ffmpeg;
-use crate::models::{ExportFormatMode, ExportMode, HardwareProfile, TrackMetadata};
+use crate::models::{
+    AudioNormalizationMode, ExportFormatMode, ExportMode, HardwareProfile, TrackMetadata,
+};
 use crate::tagger;
 use crate::tagger::sanitizer::sanitize_metadata_for_profile;
 
@@ -81,13 +83,38 @@ pub fn export_single_track(
 }
 
 /// Exporte une piste selon le mode d'arborescence, le format audio (Passthrough / Force MP3 320k)
-/// et le profil matériel (`Standard`, `iPod`, `PSP`).
+/// et le profil matériel (`Standard`, `iPod`, `PSP`), sans normalisation audio.
 pub fn export_single_track_with_profile(
     source_path: &Path,
     export_root: &Path,
     mode: ExportMode,
     format_mode: ExportFormatMode,
     hardware_profile: HardwareProfile,
+    metadata: &TrackMetadata,
+    artwork: Option<&DownloadedArtwork>,
+) -> Result<PathBuf, String> {
+    export_single_track_with_options(
+        source_path,
+        export_root,
+        mode,
+        format_mode,
+        hardware_profile,
+        AudioNormalizationMode::Off,
+        metadata,
+        artwork,
+    )
+}
+
+/// Exporte une piste selon le mode d'arborescence, le format audio, le profil matériel
+/// et le mode de normalisation audio (`Off` / `ReplayGain` / `Loudnorm`).
+#[allow(clippy::too_many_arguments)]
+pub fn export_single_track_with_options(
+    source_path: &Path,
+    export_root: &Path,
+    mode: ExportMode,
+    format_mode: ExportFormatMode,
+    hardware_profile: HardwareProfile,
+    normalization_mode: AudioNormalizationMode,
     metadata: &TrackMetadata,
     artwork: Option<&DownloadedArtwork>,
 ) -> Result<PathBuf, String> {
@@ -143,11 +170,31 @@ pub fn export_single_track_with_profile(
         )
     })?;
 
+    // Passe 1 EBU R128 (`loudnorm`) si la normalisation est activée (ReplayGain ou Loudnorm).
+    // Si la piste est silencieuse/inmesurable (`-inf` / `NaN`), `measurement` vaut `None`
+    // et l'export continue proprement sans échouer.
+    let loudnorm_measurement = match normalization_mode {
+        AudioNormalizationMode::Off => None,
+        AudioNormalizationMode::ReplayGain | AudioNormalizationMode::Loudnorm => {
+            let target_lufs = ffmpeg::target_lufs_for_profile(&hardware_profile);
+            ffmpeg::measure_loudnorm(source_path, target_lufs).map_err(|err| err.to_string())?
+        }
+    };
+
+    let apply_loudnorm_pass2 =
+        normalization_mode == AudioNormalizationMode::Loudnorm && needs_mp3_transcode;
+
     if needs_mp3_transcode {
-        ffmpeg::transcode_to_mp3_320(source_path, &dest_path).map_err(|err| {
-            let _ = fs::remove_file(&dest_path);
-            err.to_string()
-        })?;
+        let pass2_measurement = if apply_loudnorm_pass2 {
+            loudnorm_measurement.as_ref()
+        } else {
+            None
+        };
+        ffmpeg::transcode_to_mp3_320_with_loudnorm(source_path, &dest_path, pass2_measurement)
+            .map_err(|err| {
+                let _ = fs::remove_file(&dest_path);
+                err.to_string()
+            })?;
     } else {
         fs::copy(source_path, &dest_path).map_err(|err| {
             format!(
@@ -158,13 +205,25 @@ pub fn export_single_track_with_profile(
         })?;
     }
 
+    // Tags ReplayGain :
+    // - Si passe 2 `loudnorm` appliquée sur le fichier transcodé : écrit +0.00 dB / peak -1 dBTP
+    //   pour que les lecteurs compatibles n'appliquent pas le gain deux fois.
+    // - Sinon (mode ReplayGain ou repli silencieux Loudnorm sur Standard + Original) :
+    //   écrit le gain mesuré non destructif.
+    let replaygain_tags = match (&loudnorm_measurement, apply_loudnorm_pass2) {
+        (Some(_), true) => Some(ffmpeg::normalized_replaygain_values()),
+        (Some(measurement), false) => ffmpeg::compute_replaygain_values(measurement),
+        (None, _) => None,
+    };
+
     let prepared_artwork = ffmpeg::prepare_artwork_for_profile(artwork, &hardware_profile);
 
-    if let Err(err) = tagger::write_clean_tags_for_profile(
+    if let Err(err) = tagger::write_clean_tags_for_profile_with_replaygain(
         &dest_path,
         &clean_metadata,
         prepared_artwork.as_ref(),
         &hardware_profile,
+        replaygain_tags.as_ref(),
     ) {
         let _ = fs::remove_file(&dest_path);
         return Err(err);

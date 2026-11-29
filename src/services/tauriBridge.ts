@@ -6,6 +6,7 @@ import type {
   ApiKeysSettings,
   ArtworkCandidate,
   ArtworkExtractInput,
+  AudioNormalizationMode,
   AudioTrackItem,
   BatchSummary,
   BatchTrackInput,
@@ -141,12 +142,14 @@ export async function runBatchPipeline(
   formatMode?: ExportFormatMode,
   hardwareProfile?: HardwareProfile,
   exportDir?: string | null,
+  normalizationMode?: AudioNormalizationMode,
 ): Promise<BatchSummary> {
   return invoke<BatchSummary>("run_batch_pipeline", {
     tracks,
     exportMode,
     formatMode,
     hardwareProfile,
+    normalizationMode,
     exportDir: exportDir || undefined,
   });
 }

@@ -29,6 +29,7 @@ import {
 } from "../../services/tauriBridge";
 import type {
   ArtworkCandidate,
+  AudioNormalizationMode,
   AudioTrackItem,
   ExportFormatMode,
   ExportMode,
@@ -48,6 +49,7 @@ interface ReviewQueueViewProps {
   exportMode: ExportMode;
   formatMode: ExportFormatMode;
   hardwareProfile: HardwareProfile;
+  normalizationMode?: AudioNormalizationMode;
   exportDir?: string | null;
   onTrackValidated: (
     trackId: string,
@@ -284,6 +286,7 @@ export function ReviewQueueView({
   exportMode,
   formatMode,
   hardwareProfile,
+  normalizationMode = "off",
   exportDir,
   onTrackValidated,
   onTrackResolved,
@@ -606,6 +609,7 @@ export function ReviewQueueView({
         exportMode,
         formatMode,
         hardwareProfile,
+        normalizationMode,
         exportDir: exportDir || undefined,
         title: candidate.title,
         artist: candidate.artist,
@@ -876,6 +880,7 @@ export function ReviewQueueView({
         exportMode,
         formatMode,
         hardwareProfile,
+        normalizationMode,
         exportDir: exportDir || undefined,
         title,
         artist,

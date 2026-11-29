@@ -1,15 +1,16 @@
 pub mod api;
 pub mod cache;
+pub mod deps;
 pub mod duplicates;
 pub mod exporter;
 pub mod ffmpeg;
 pub mod models;
+pub mod process_util;
 pub mod scanner;
 pub mod tagger;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -25,6 +26,7 @@ use models::{
 };
 use tagger::rules::{RawMetadataInput, normalize_track_metadata};
 use tauri::{Emitter, Manager};
+#[cfg(not(target_os = "windows"))]
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -165,12 +167,29 @@ async fn open_export_directory(
         )
     })?;
 
-    let export_str = export_root.to_string_lossy().into_owned();
-    app.opener()
-        .open_path(export_str.clone(), None::<&str>)
-        .map_err(|err| format!("Impossible d'ouvrir le dossier d'export : {err}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
 
-    Ok(export_str)
+        let canonical =
+            std::fs::canonicalize(&export_root).unwrap_or_else(|_| export_root.clone());
+        let normalized = normalize_windows_explorer_path(&canonical);
+        process_util::std_command("explorer")
+            .raw_arg(format!("\"{normalized}\""))
+            .spawn()
+            .map_err(|err| format!("Impossible d'ouvrir le dossier d'export : {err}"))?;
+        Ok(normalized)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let export_str = export_root.to_string_lossy().into_owned();
+        app.opener()
+            .open_path(export_str.clone(), None::<&str>)
+            .map_err(|err| format!("Impossible d'ouvrir le dossier d'export : {err}"))?;
+
+        Ok(export_str)
+    }
 }
 
 #[tauri::command]
@@ -1013,6 +1032,29 @@ pub fn validate_reveal_path(raw: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Normalise un chemin pour `explorer.exe` sous Windows :
+/// - supprime les préfixes étendus `\\?\UNC\` (-> `\\`) et `\\?\` (non supportés par `explorer.exe`),
+/// - convertit tous les séparateurs `/` en `\`,
+/// - retire les guillemets superflus.
+pub fn normalize_windows_explorer_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim().trim_matches('"');
+    let without_verbatim = if let Some(unc) = trimmed.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(stripped) = trimmed.strip_prefix(r"\\?\") {
+        stripped.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    without_verbatim.replace('/', r"\")
+}
+
+/// Construit l'argument brut `/select,"<chemin>"` attendu par `explorer.exe` via `raw_arg`.
+pub fn build_windows_explorer_select_arg(path: &Path) -> String {
+    let normalized = normalize_windows_explorer_path(path);
+    format!("/select,\"{normalized}\"")
+}
+
 /// Révèle et sélectionne un fichier exporté dans le gestionnaire de fichiers natif.
 #[tauri::command]
 fn reveal_in_file_manager(path: String) -> Result<(), String> {
@@ -1020,7 +1062,7 @@ fn reveal_in_file_manager(path: String) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     {
-        let status = Command::new("open")
+        let status = process_util::std_command("open")
             .arg("-R")
             .arg(&target)
             .status()
@@ -1035,17 +1077,20 @@ fn reveal_in_file_manager(path: String) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer")
-            .arg("/select,")
-            .arg(&target)
-            .status()
+        use std::os::windows::process::CommandExt;
+
+        let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+        let select_arg = build_windows_explorer_select_arg(&canonical);
+        process_util::std_command("explorer")
+            .raw_arg(select_arg)
+            .spawn()
             .map_err(|err| format!("Impossible d'ouvrir l'Explorateur Windows : {err}"))?;
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let dir = target.parent().unwrap_or(&target);
-        let status = Command::new("xdg-open")
+        let status = process_util::std_command("xdg-open")
             .arg(dir)
             .status()
             .map_err(|err| format!("Impossible d'ouvrir le gestionnaire de fichiers : {err}"))?;
@@ -1139,15 +1184,15 @@ fn check_ffmpeg_status() -> FfmpegStatus {
 }
 
 #[tauri::command]
-async fn check_runtime_dependencies() -> Result<RuntimeDependenciesStatus, String> {
+async fn check_runtime_dependencies(
+    app: tauri::AppHandle,
+) -> Result<RuntimeDependenciesStatus, String> {
+    if let Ok(app_data_dir) = app.path().app_data_dir() {
+        deps::init_managed_bin_dir(app_data_dir);
+    }
+
     tauri::async_runtime::spawn_blocking(|| {
-        let ffmpeg_raw = ffmpeg::check_ffmpeg_status();
-        let ffmpeg_dep = BinaryDependencyStatus {
-            name: "ffmpeg".to_string(),
-            available: ffmpeg_raw.available,
-            version: ffmpeg_raw.version,
-            binary_path: ffmpeg_raw.binary_path,
-        };
+        let ffmpeg_dep = ffmpeg::check_ffmpeg_dependency_status();
         let ytdlp_dep = api::ytdlp::check_ytdlp_status();
 
         let platform = if cfg!(target_os = "macos") {
@@ -1175,6 +1220,82 @@ async fn check_runtime_dependencies() -> Result<RuntimeDependenciesStatus, Strin
 }
 
 #[tauri::command]
+async fn install_or_update_dependency(
+    app: tauri::AppHandle,
+    tool: String,
+) -> Result<BinaryDependencyStatus, String> {
+    deps::install_or_update_dependency(&app, &tool).await
+}
+
+/// Synchronise le thème DWM et le matériau de transparence natif sous Windows
+/// (Acrylic en mode Translucide, Mica en mode Teinté) avec le thème de l'app.
+/// Strictement no-op sur macOS/Linux afin de préserver intégralement le rendu macOS validé.
+#[tauri::command]
+fn sync_window_appearance(
+    window: tauri::WebviewWindow,
+    theme: String,
+    glass_tint: String,
+) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::window::{Color, Effect, EffectsBuilder};
+
+        let is_light = theme.eq_ignore_ascii_case("light");
+        let is_tinted = glass_tint.eq_ignore_ascii_case("tinted");
+
+        let native_theme = if is_light {
+            tauri::Theme::Light
+        } else {
+            tauri::Theme::Dark
+        };
+        let _ = window.set_theme(Some(native_theme));
+
+        // Réinitialise l'attribut DWM précédent pour éviter tout artefact lors du basculement Acrylic <-> Mica.
+        let _ = window.set_effects(None);
+
+        let effects = match (is_light, is_tinted) {
+            // Mode Translucide (Clear) : véritable verre dépoli Acrylic (floute le bureau & fenêtres derrière)
+            (false, false) => EffectsBuilder::new()
+                .effects([Effect::Acrylic, Effect::MicaDark, Effect::Blur])
+                .color(Color(12, 14, 20, 128))
+                .build(),
+            (true, false) => EffectsBuilder::new()
+                .effects([Effect::Acrylic, Effect::MicaLight, Effect::Blur])
+                .color(Color(244, 247, 252, 136))
+                .build(),
+            // Mode Teinté (Tinted) : Mica natif Windows 11 (ou Acrylic dense sous Windows 10)
+            (false, true) => EffectsBuilder::new()
+                .effects([Effect::MicaDark, Effect::Acrylic])
+                .color(Color(14, 15, 20, 224))
+                .build(),
+            (true, true) => EffectsBuilder::new()
+                .effects([Effect::MicaLight, Effect::Acrylic])
+                .color(Color(242, 246, 252, 230))
+                .build(),
+        };
+
+        window
+            .set_effects(effects)
+            .map_err(|err| format!("Impossible d'appliquer l'effet DWM Windows : {err}"))?;
+
+        Ok("windows".to_string())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, theme, glass_tint);
+        #[cfg(target_os = "macos")]
+        {
+            Ok("macos".to_string())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok("linux".to_string())
+        }
+    }
+}
+
+#[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
@@ -1185,6 +1306,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Ok(app_data_dir) = app.path().app_data_dir() {
+                deps::init_managed_bin_dir(app_data_dir);
+            }
+
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -1211,6 +1336,7 @@ pub fn run() {
             health_check,
             check_ffmpeg_status,
             check_runtime_dependencies,
+            install_or_update_dependency,
             scan_audio_paths,
             read_track_tags,
             lookup_track_metadata,
@@ -1235,6 +1361,7 @@ pub fn run() {
             save_session_cache,
             clear_session_cache,
             detect_duplicate_groups,
+            sync_window_appearance,
             exit_app
         ])
         .run(tauri::generate_context!())
@@ -1244,8 +1371,9 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        LOOKUP_CONCURRENCY_LIMIT, build_dependency_install_command, compute_export_concurrency,
-        is_network_or_rate_limit_error, validate_reveal_path,
+        LOOKUP_CONCURRENCY_LIMIT, build_dependency_install_command,
+        build_windows_explorer_select_arg, compute_export_concurrency,
+        is_network_or_rate_limit_error, normalize_windows_explorer_path, validate_reveal_path,
     };
 
     #[test]
@@ -1317,5 +1445,35 @@ mod tests {
         assert!(!is_network_or_rate_limit_error(
             "Format audio non reconnu pour demo.mp3"
         ));
+    }
+
+    #[test]
+    fn normalizes_windows_explorer_paths_with_verbatim_spaces_and_accents() {
+        use std::path::Path;
+
+        assert_eq!(
+            normalize_windows_explorer_path(Path::new(
+                r"\\?\C:\Users\Jusju\Documents\Tagmaster_DJ_Export\Été 2026\01 - Café (Live).mp3"
+            )),
+            r"C:\Users\Jusju\Documents\Tagmaster_DJ_Export\Été 2026\01 - Café (Live).mp3"
+        );
+        assert_eq!(
+            normalize_windows_explorer_path(Path::new(
+                r"\\?\UNC\server\Music Share\Beyoncé\02 - Déjà Vu.m4a"
+            )),
+            r"\\server\Music Share\Beyoncé\02 - Déjà Vu.m4a"
+        );
+        assert_eq!(
+            normalize_windows_explorer_path(Path::new(
+                "C:/Users/Jusju/Documents/Tagmaster_DJ_Export/Artiste Éclair/03 - Coeur.mp3"
+            )),
+            r"C:\Users\Jusju\Documents\Tagmaster_DJ_Export\Artiste Éclair\03 - Coeur.mp3"
+        );
+        assert_eq!(
+            build_windows_explorer_select_arg(Path::new(
+                r"\\?\C:/Users/Jusju/Documents/Été 2026/01 - Café (Remix).mp3"
+            )),
+            r#"/select,"C:\Users\Jusju\Documents\Été 2026\01 - Café (Remix).mp3""#
+        );
     }
 }

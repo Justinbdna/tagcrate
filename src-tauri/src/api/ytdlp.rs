@@ -16,10 +16,11 @@ use std::time::{Duration, Instant};
 
 use rand::RngExt;
 use serde::Deserialize;
-use tokio::process::Command;
 use tokio::sync::Mutex;
 
-use crate::models::{BinaryDependencyStatus, MetadataSource, TrackCandidate};
+use crate::deps;
+use crate::models::{BinaryDependencyStatus, DependencySource, MetadataSource, TrackCandidate};
+use crate::process_util::{std_command, tokio_command};
 use crate::tagger::rules::{
     RawMetadataInput, clean_track_label, detect_protected_keyword, normalize_apostrophes,
     normalize_for_match, normalize_track_metadata, split_artist_title,
@@ -141,7 +142,7 @@ pub fn resolve_ytdlp_binary_from(
 
 /// Localise `yt-dlp` dans le `PATH` système ou dans les emplacements Homebrew (macOS)
 /// et Winget/Chocolatey/Scoop (Windows).
-pub fn resolve_ytdlp_binary() -> Option<PathBuf> {
+fn resolve_system_ytdlp_binary() -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH");
     if let Some(found) = resolve_ytdlp_binary_from(path_var.as_deref(), FALLBACK_YTDLP_PATHS) {
         return Some(found);
@@ -185,28 +186,45 @@ pub fn resolve_ytdlp_binary() -> Option<PathBuf> {
     None
 }
 
-/// Retourne l'état de disponibilité de `yt-dlp` pour le diagnostic au démarrage.
+/// Localise `yt-dlp` avec priorité au binaire géré dans `app_data_dir()/bin/`,
+/// puis repli automatique sur le binaire système.
+pub fn resolve_ytdlp_binary_with_source() -> Option<(PathBuf, DependencySource)> {
+    deps::resolve_binary_with_priority(
+        deps::get_managed_bin_dir().map(PathBuf::as_path),
+        "yt-dlp",
+        resolve_system_ytdlp_binary,
+    )
+}
+
+/// Localise le binaire `yt-dlp` actif (`managed` prioritaire, sinon `system`).
+pub fn resolve_ytdlp_binary() -> Option<PathBuf> {
+    resolve_ytdlp_binary_with_source().map(|(path, _)| path)
+}
+
+/// Retourne l'état enrichi (`managed` / `system` / `missing`) de `yt-dlp`.
 pub fn check_ytdlp_status() -> BinaryDependencyStatus {
-    let Some(bin) = resolve_ytdlp_binary() else {
+    let Some((bin, source)) = resolve_ytdlp_binary_with_source() else {
         return BinaryDependencyStatus {
             name: "yt-dlp".to_string(),
             available: false,
+            source: DependencySource::Missing,
             version: None,
             binary_path: None,
         };
     };
 
-    let version = std::process::Command::new(&bin)
+    let version = std_command(&bin)
         .arg("--version")
         .output()
         .ok()
         .filter(|out| out.status.success())
         .and_then(|out| String::from_utf8(out.stdout).ok())
-        .and_then(|stdout| stdout.lines().next().map(str::trim).map(str::to_string));
+        .and_then(|stdout| deps::parse_ytdlp_version(&stdout));
 
     BinaryDependencyStatus {
         name: "yt-dlp".to_string(),
         available: true,
+        source,
         version,
         binary_path: Some(bin.to_string_lossy().into_owned()),
     }
@@ -475,7 +493,7 @@ async fn run_ytdlp_platform_search(
 ) -> Result<Vec<TrackCandidate>, YtDlpError> {
     enforce_rate_limit().await;
 
-    let mut cmd = Command::new(binary);
+    let mut cmd = tokio_command(binary);
     cmd.args([
         "--dump-json",
         "--no-playlist",

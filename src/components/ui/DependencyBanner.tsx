@@ -1,14 +1,24 @@
 import { useState } from "react";
-import { AlertTriangle, Check, Copy, X } from "lucide-react";
-import type { RuntimeDependenciesStatus } from "../../types/track";
+import { AlertTriangle, Check, Copy, Download, Loader2, X } from "lucide-react";
+import type {
+  DependencyProgressEvent,
+  DependencyTool,
+  RuntimeDependenciesStatus,
+} from "../../types/track";
 
 interface DependencyBannerProps {
   status: RuntimeDependenciesStatus | null;
+  progress?: Partial<Record<DependencyTool, DependencyProgressEvent>>;
+  isInstalling?: boolean;
+  onAutoInstall: () => void;
   onDismiss: () => void;
 }
 
 export function DependencyBanner({
   status,
+  progress,
+  isInstalling = false,
+  onAutoInstall,
   onDismiss,
 }: DependencyBannerProps) {
   const [copied, setCopied] = useState(false);
@@ -22,6 +32,13 @@ export function DependencyBanner({
   if (missing.length === 0) return null;
 
   const installCmd = status.installCommand ?? "";
+  const activeProgress =
+    (progress?.ffmpeg && progress.ffmpeg.stage !== "completed"
+      ? progress.ffmpeg
+      : null) ??
+    (progress?.["yt-dlp"] && progress["yt-dlp"].stage !== "completed"
+      ? progress["yt-dlp"]
+      : null);
 
   const handleCopy = async () => {
     if (!installCmd) return;
@@ -46,6 +63,28 @@ export function DependencyBanner({
             ? `Outils optionnels manquants : ${missing.join(" et ")}`
             : `Outil optionnel manquant : ${missing[0]}`}
         </span>
+        <button
+          type="button"
+          disabled={isInstalling}
+          onClick={onAutoInstall}
+          className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-wait disabled:opacity-70"
+        >
+          {isInstalling ? (
+            <>
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>
+                {activeProgress
+                  ? `${activeProgress.tool} · ${activeProgress.percent}%`
+                  : "Installation…"}
+              </span>
+            </>
+          ) : (
+            <>
+              <Download className="h-3 w-3" />
+              <span>Installer automatiquement</span>
+            </>
+          )}
+        </button>
         {installCmd && (
           <div className="modal-subcard inline-flex items-center gap-1.5 rounded-full px-3 py-1">
             <code className="font-mono text-[11px] font-medium text-primary">

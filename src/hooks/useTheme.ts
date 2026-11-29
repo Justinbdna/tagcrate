@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { syncWindowAppearance } from "../services/tauriBridge";
 import type { GlassTint, ThemeMode } from "../types/track";
 
 const THEME_STORAGE_KEY = "tagmaster_dj_theme";
@@ -26,6 +27,22 @@ export function useTheme() {
     document.documentElement.dataset.glassTint = glassTint;
     window.localStorage.setItem(TINT_STORAGE_KEY, glassTint);
   }, [glassTint]);
+
+  useEffect(() => {
+    let active = true;
+    void syncWindowAppearance(theme, glassTint)
+      .then((platform) => {
+        if (active && platform) {
+          document.documentElement.dataset.platform = platform;
+        }
+      })
+      .catch(() => {
+        // Ignore en mode aperçu navigateur ou si DWM n'est pas disponible
+      });
+    return () => {
+      active = false;
+    };
+  }, [theme, glassTint]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));

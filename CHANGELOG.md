@@ -4,6 +4,27 @@ Toutes les évolutions notables de **Tagmaster DJ** sont documentées dans ce fi
 
 ---
 
+## [0.4.0] — 2026-11-29
+
+### Ajouté
+- **Gestionnaire intégré `Composants essentiels` (`FFmpeg` / `ffprobe` & `yt-dlp`)** :
+  - Installation et mise à jour en 1 clic directement depuis **Paramètres → Composants essentiels** (2 lignes sobres avec sous-titres, badges `Intégré · v…` / `Système · v…` / `Absent` et barres de progression temps réel `deps://progress`), tout en gardant les installeurs légers (~3–4 Mo).
+  - **Modale de bienvenue non bloquante** au premier lancement (`Bienvenue dans Tagmaster DJ`) lorsqu'au moins un composant est absent, avec bouton **`Tout installer`** (parallèle, anti double-clic, fermeture automatique + toast) et **`Plus tard`** persisté dans `localStorage`.
+  - Bouton **`Installer automatiquement`** ajouté dans la bannière de dépendance à côté de la commande manuelle (`brew` / `winget` / `apt`).
+  - **Sécurité & intégrité SHA-256** : stockage isolé dans `app_data_dir()/bin/` avec priorité stricte `managed > system`, vérification SHA-256 obligatoire avant remplacement atomique (`yt-dlp/yt-dlp` `SHA2-256SUMS`, Gyan.dev Windows x64, Martin Riedl macOS arm64/amd64 avec résolution de redirection versionnée + `.sha256` et `chmod 0o755`), extraction ciblée (`ffmpeg` + `ffprobe`) et purge systématique des archives temporaires.
+
+### Corrigé (Windows)
+- **Zéro flash de fenêtre CMD (`CREATE_NO_WINDOW`)** : module centralisé `process_util` appliquant `0x0800_0000` sur 100 % des sous-processus `std::process::Command` et `tokio::process::Command` (`ffmpeg`, `yt-dlp`, `explorer`), sans aucun impact macOS/Linux.
+- **Vraie transparence Liquid Glass sous Windows (DWM Acrylic & Mica)** : commande `sync_window_appearance` synchronisant dynamiquement le thème natif DWM (`Dark`/`Light`) et le matériau (`Effect::Acrylic` en mode **Translucide**, `Effect::MicaDark`/`MicaLight` en mode **Teinté**) avec calibration CSS scopée `html[data-platform="windows"]` (rendu macOS strictement intact).
+- **Fiabilisation de l'Explorateur Windows** : normalisation des chemins (`\\?\` et `\\?\UNC\` retirés, `/` → `\`) et lancement non-bloquant via `raw_arg("/select,\"...\"")` dans `reveal_in_file_manager` et `open_export_directory` (espaces et accents pleinement supportés).
+
+### Qualité & Sécurité
+- **72 tests unitaires Rust** couvrant également la priorité `managed > system`, la vérification SHA-256 valide/invalide, la résolution de redirection + `.sha256` Martin Riedl macOS, le parsing des versions `ffmpeg`/`yt-dlp`, l'extraction ZIP ciblée et la normalisation des chemins Explorateur Windows.
+- User-Agents HTTP unifiés sur `env!("CARGO_PKG_VERSION")`.
+- `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npx tsc --noEmit` et `npm run build` validés à **0 erreur, 0 warning**.
+
+---
+
 ## [0.3.0] — 2026-11-28
 
 ### Ajouté

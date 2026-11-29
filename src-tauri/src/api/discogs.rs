@@ -18,7 +18,7 @@ use crate::tagger::rules::{
 };
 
 const DISCOGS_SEARCH_URL: &str = "https://api.discogs.com/database/search";
-const DISCOGS_USER_AGENT: &str = "TagmasterDJ/0.3.0 +https://github.com/Justinbdna/tagmaster-dj";
+const DISCOGS_USER_AGENT: &str = concat!("TagmasterDJ/", env!("CARGO_PKG_VERSION"), " +https://github.com/Justinbdna/tagmaster-dj");
 const DISCOGS_TIMEOUT_SECS: u64 = 12;
 const DISCOGS_RATE_LIMIT_MS: u64 = 1000;
 const MAX_DISCOGS_CANDIDATES: usize = 6;

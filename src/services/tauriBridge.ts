@@ -9,11 +9,15 @@ import type {
   AudioTrackItem,
   BatchSummary,
   BatchTrackInput,
+  BinaryDependencyStatus,
+  DependencyProgressEvent,
+  DependencyTool,
   DuplicateGroup,
   ExistingTrackTags,
   ExportFormatMode,
   ExportMode,
   FfmpegStatus,
+  GlassTint,
   HardwareProfile,
   HealthStatus,
   ManualExportInput,
@@ -25,6 +29,7 @@ import type {
   ScanResult,
   SessionCache,
   SessionCacheSummary,
+  ThemeMode,
   TrackCandidate,
   TrackEmbeddedArtwork,
 } from "../types/track";
@@ -33,6 +38,7 @@ const AUDIO_EXTENSIONS = ["mp3", "m4a", "aac", "flac", "wav"];
 const ARTWORK_EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
 const PIPELINE_PROGRESS_EVENT = "pipeline://progress";
 const TRACK_ARTWORKS_EVENT = "tracks://artworks";
+const DEPS_PROGRESS_EVENT = "deps://progress";
 
 export function isTauriEnvironment(): boolean {
   return isTauri();
@@ -46,12 +52,46 @@ export async function checkBackendHealth(): Promise<HealthStatus> {
   return invoke<HealthStatus>("health_check");
 }
 
+export async function syncWindowAppearance(
+  theme: ThemeMode,
+  glassTint: GlassTint,
+): Promise<string | null> {
+  if (!isTauri()) return null;
+  return invoke<string>("sync_window_appearance", { theme, glassTint });
+}
+
 export async function checkFfmpegStatus(): Promise<FfmpegStatus> {
   return invoke<FfmpegStatus>("check_ffmpeg_status");
 }
 
 export async function checkRuntimeDependencies(): Promise<RuntimeDependenciesStatus> {
   return invoke<RuntimeDependenciesStatus>("check_runtime_dependencies");
+}
+
+export async function installOrUpdateDependency(
+  tool: DependencyTool,
+): Promise<BinaryDependencyStatus> {
+  return invoke<BinaryDependencyStatus>("install_or_update_dependency", {
+    tool,
+  });
+}
+
+export async function subscribeToDependencyProgress(
+  onProgress: (event: DependencyProgressEvent) => void,
+): Promise<() => void> {
+  if (!isTauri()) {
+    return () => {};
+  }
+
+  const unlisten = await listen<DependencyProgressEvent>(
+    DEPS_PROGRESS_EVENT,
+    (event) => {
+      if (event.payload) {
+        onProgress(event.payload);
+      }
+    },
+  );
+  return unlisten;
 }
 
 export async function scanAudioPaths(paths: string[]): Promise<ScanResult> {

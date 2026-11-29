@@ -15,6 +15,7 @@ import {
   removeEmbeddedArtworkFiles,
   revealInFileManager,
   runBatchLookup,
+  cancelBatchLookup,
   runBatchPipeline,
   saveSessionCache,
   scanAudioPaths,
@@ -231,6 +232,7 @@ export function useTrackLibrary(
   customExportDirRef.current = customExportDir;
   const batchActionRef = useRef<"lookup" | "export" | null>(batchAction);
   batchActionRef.current = batchAction;
+  const stopRequestedRef = useRef(false);
   const isPersistingRef = useRef(false);
   const pendingPersistRef = useRef<{
     tracks: AudioTrackItem[];
@@ -896,8 +898,39 @@ export function useTrackLibrary(
     setBatchProgress(null);
 
     try {
+      stopRequestedRef.current = false;
       const summary = await runBatchLookup(inputs);
+
+      // Toute piste restée en "processing" (Tier 2 non démarré après arrêt) repasse "En attente".
+      let revertedCount = 0;
+      const reverted = tracksRef.current.map((item) => {
+        if (item.status !== "processing") return item;
+        revertedCount += 1;
+        return { ...item, status: "pending" as const };
+      });
+      if (revertedCount > 0) {
+        tracksRef.current = reverted;
+        setTracks(reverted);
+      }
       await persistSessionNow(tracksRef.current, exportModeRef.current);
+
+      if (stopRequestedRef.current && !summary.interruptedByNetwork) {
+        const stoppedParts: string[] = [];
+        if (summary.completedCount > 0) {
+          stoppedParts.push(
+            `${summary.completedCount} identifiée${summary.completedCount > 1 ? "s" : ""}`,
+          );
+        }
+        if (summary.needsReviewCount > 0) {
+          stoppedParts.push(`${summary.needsReviewCount} à réviser`);
+        }
+        const pendingLeft = tracksRef.current.filter(
+          (t) => t.status === "pending",
+        ).length;
+        stoppedParts.push(`${pendingLeft} en attente`);
+        setNotice(`Identification arrêtée : ${stoppedParts.join(" · ")}`);
+        return summary;
+      }
 
       if (summary.interruptedByNetwork) {
         setNetworkInterruption(buildInterruptionState("lookup", summary));
@@ -936,6 +969,16 @@ export function useTrackLibrary(
       setBatchAction(null);
     }
   }, [buildInterruptionState, isRunningBatch, persistSessionNow]);
+
+  const stopBatchLookup = useCallback(async () => {
+    if (batchActionRef.current !== "lookup") return;
+    stopRequestedRef.current = true;
+    try {
+      await cancelBatchLookup();
+    } catch {
+      // Arrêt best-effort : le lot se termine de toute façon proprement.
+    }
+  }, []);
 
   const startBatchPipeline = useCallback(
     async (
@@ -1458,6 +1501,7 @@ export function useTrackLibrary(
     clearTracks,
     lookupTrack,
     startBatchLookup,
+    stopBatchLookup,
     startBatchPipeline,
     openExportFolder,
     revealExportedFile,

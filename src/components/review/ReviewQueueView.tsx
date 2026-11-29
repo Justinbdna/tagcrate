@@ -1013,6 +1013,7 @@ export function ReviewQueueView({
           <LocalAudioPlayer
             sourcePath={activeTrack.sourcePath}
             fileName={activeTrack.fileName}
+            fallbackDurationSecs={activeTrack.durationSecs}
           />
         </div>
 

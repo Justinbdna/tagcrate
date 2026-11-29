@@ -691,6 +691,44 @@ async fn export_manual_track(
     })
 }
 
+/// État partagé du `stop_flag` du lot d'identification actif (annulation explicite depuis l'UI).
+#[derive(Default)]
+pub struct LookupCancelState(std::sync::Mutex<Option<Arc<AtomicBool>>>);
+
+impl LookupCancelState {
+    fn register(&self, flag: Arc<AtomicBool>) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some(flag);
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = None;
+        }
+    }
+
+    /// Signale l'arrêt au lot actif ; retourne `true` si un lot était en cours.
+    fn cancel(&self) -> bool {
+        match self.0.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(flag) => {
+                    flag.store(true, Ordering::SeqCst);
+                    true
+                }
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+}
+
+/// Demande l'arrêt propre du lot d'identification en cours (Tier 1 + Tier 2).
+#[tauri::command]
+fn cancel_batch_lookup(state: tauri::State<'_, LookupCancelState>) -> bool {
+    state.cancel()
+}
+
 /// Identification multi-sources en lot via le pipeline asynchrone à 2 files (Issue #42) :
 /// - **Tier 1 (rapide)** : cache local + `Apple Music` → `Deezer` (haute concurrence contrôlée).
 /// - **Tier 2 (lente)** : `MusicBrainz` (≤ 1 req/s), `Discogs`, `yt-dlp` (parallélisme borné).
@@ -698,6 +736,7 @@ async fn export_manual_track(
 #[tauri::command]
 async fn run_batch_lookup(
     app: tauri::AppHandle,
+    cancel_state: tauri::State<'_, LookupCancelState>,
     tracks: Vec<BatchTrackInput>,
 ) -> Result<BatchSummary, String> {
     let config = pipeline::TwoTierLookupConfig {
@@ -705,6 +744,7 @@ async fn run_batch_lookup(
         ..pipeline::TwoTierLookupConfig::default()
     };
     let stop_flag = Arc::new(AtomicBool::new(false));
+    cancel_state.register(Arc::clone(&stop_flag));
     let app_for_tier2 = app.clone();
     let app_for_emit = app.clone();
 
@@ -734,6 +774,7 @@ async fn run_batch_lookup(
     )
     .await;
 
+    cancel_state.clear();
     Ok(summary)
 }
 
@@ -1158,6 +1199,7 @@ fn exit_app(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(LookupCancelState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -1204,6 +1246,7 @@ pub fn run() {
             clear_embedded_artwork_cache,
             remove_embedded_artwork_files,
             run_batch_lookup,
+            cancel_batch_lookup,
             run_batch_pipeline,
             search_apple_music_candidates,
             search_ytdlp_candidates,

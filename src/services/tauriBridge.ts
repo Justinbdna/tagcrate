@@ -130,6 +130,11 @@ export async function runBatchLookup(
   return invoke<BatchSummary>("run_batch_lookup", { tracks });
 }
 
+export async function cancelBatchLookup(): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke<boolean>("cancel_batch_lookup");
+}
+
 export async function runBatchPipeline(
   tracks: BatchTrackInput[],
   exportMode: ExportMode,

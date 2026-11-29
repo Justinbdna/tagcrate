@@ -88,7 +88,31 @@ pub const GENERIC_FOLDER_NAMES: &[&str] = &[
     "media",
     "itunes",
     "apple music",
+    "all music",
+    "musiques",
+    "download",
+    "m4a",
+    "vrac",
+    "unknown",
+    "unknown artist",
+    "unknown album",
+    "various",
+    "various artists",
+    "compilation",
+    "compilations",
 ];
+
+/// Préfixe (après normalisation) des dossiers générés par `MediaHuman` (ex. `MediaHuman_Download_juju`).
+const GENERIC_FOLDER_PREFIXES: &[&str] = &["mediahuman"];
+
+/// Indique si un nom de dossier (déjà normalisé via `normalize_for_match`) est générique / vrac
+/// et ne doit jamais être injecté dans une requête d'identification.
+pub fn is_generic_folder_name(normalized: &str) -> bool {
+    GENERIC_FOLDER_NAMES.contains(&normalized)
+        || GENERIC_FOLDER_PREFIXES
+            .iter()
+            .any(|prefix| normalized.starts_with(prefix))
+}
 
 const GENERIC_ARTIST_PLACEHOLDERS: &[&str] = &[
     "various artists",
@@ -386,7 +410,7 @@ pub fn extract_folder_hints(source_path: &Path) -> (Option<String>, Option<Strin
             .unwrap_or(false);
 
         let norm = normalize_for_match(trimmed);
-        if norm.is_empty() || parent_is_user_root || GENERIC_FOLDER_NAMES.contains(&norm.as_str()) {
+        if norm.is_empty() || parent_is_user_root || is_generic_folder_name(&norm) {
             break;
         }
 
@@ -980,6 +1004,54 @@ mod tests {
             assert_eq!(parsed.title_hint, "T mimi");
             assert_eq!(parsed.search_term, "T mimi");
         }
+    }
+
+    #[test]
+    fn never_injects_bulk_folder_names_into_search_query_but_keeps_real_artist_folders() {
+        let tags = ExistingTrackTags::default();
+
+        let all_music = build_search_query(Path::new("D:/all music/008 - Pause Menu.mp3"), &tags);
+        assert_eq!(all_music.artist_hint, None);
+        assert_eq!(all_music.album_hint, None);
+        assert!(
+            !normalize_for_match(&all_music.search_term).contains("all music"),
+            "folder leaked in query: {}",
+            all_music.search_term
+        );
+        assert_eq!(all_music.title_hint, "Pause Menu");
+        assert_eq!(all_music.search_term, "Pause Menu");
+
+        let mediahuman = build_search_query(
+            Path::new("MediaHuman_Download_juju/01 - Unity.mp3"),
+            &tags,
+        );
+        assert_eq!(mediahuman.artist_hint, None);
+        assert!(
+            !normalize_for_match(&mediahuman.search_term).contains("mediahuman"),
+            "folder leaked in query: {}",
+            mediahuman.search_term
+        );
+        assert_eq!(mediahuman.search_term, "Unity");
+
+        for bulk in [
+            "/x/Vrac/01 - Song.mp3",
+            "/x/Various Artists/01 - Song.mp3",
+            "/x/Unknown Album/01 - Song.mp3",
+            "/x/Compilations/01 - Song.mp3",
+            "/x/Nouveau dossier/01 - Song.mp3",
+        ] {
+            let parsed = build_search_query(Path::new(bulk), &tags);
+            assert_eq!(parsed.artist_hint, None, "bulk folder leaked on {bulk}");
+            assert_eq!(parsed.search_term, "Song");
+        }
+
+        let real_artist = build_search_query(
+            Path::new("/Users/jujutravail/Music/Lady Gaga/01 - Disease.mp3"),
+            &tags,
+        );
+        assert_eq!(real_artist.artist_hint.as_deref(), Some("Lady Gaga"));
+        assert_eq!(real_artist.title_hint, "Disease");
+        assert_eq!(real_artist.search_term, "Lady Gaga Disease");
     }
 
     #[test]

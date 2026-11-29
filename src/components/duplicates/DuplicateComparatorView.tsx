@@ -206,6 +206,7 @@ function TrackCompareCard({
           fileName={track.fileName}
           externalPauseSignal={externalPauseSignal}
           onPlayStart={onPlayStart}
+          fallbackDurationSecs={track.durationSecs}
           compact
         />
 

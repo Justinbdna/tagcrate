@@ -4,6 +4,22 @@ Toutes les évolutions notables de **Tagmaster DJ** sont documentées dans ce fi
 
 ---
 
+## [0.4.1] — 2026-11-29
+
+### Ajouté & Amélioré
+- **Détection des mises à jour & gestion fine `Composants essentiels`** :
+  - Commande `check_dependency_updates` (timeout 4 s, fallback silencieux hors-ligne) comparant les versions locales (`managed` / `system`) aux dernières releases officielles (`yt-dlp/yt-dlp`, Gyan.dev Windows, Martin Riedl macOS), avec états **`Installer`**, **`Mettre à jour · v…`**, **`À jour`** et bouton **`Vérifier`** dans **Paramètres → Composants essentiels**.
+  - Commande `remove_managed_dependency` permettant de supprimer proprement les binaires gérés dans `app_data_dir()/bin/` pour revenir sur les binaires système si présents.
+- **Harmonisation `Doublons` / `Multiples`** :
+  - Filtre dynamique **`Doublons (N)`** / **`Multiples (N)`** dans la file Bibliothèque dès qu'un groupe contient 3 pistes ou plus, et onglet latéral unifié en **`Multiples A/B`**.
+
+### Sécurité & CI
+- **Mise à jour sécurité `zip` → `9.9.0`** : migration vers `zip 9` et gestion propre de `entry.name()` dans `src-tauri/src/deps/mod.rs` (résout l'alerte Dependabot #45).
+- **CI Windows (`windows-latest`)** : ajout de `windows-latest` dans `.github/workflows/ci.yml` (`cargo clippy --all-targets -- -D warnings` + `cargo test`, **4/4 jobs CI**).
+- **74 tests unitaires Rust** validés à **0 erreur, 0 warning**.
+
+---
+
 ## [0.4.0] — 2026-11-29
 
 ### Ajouté

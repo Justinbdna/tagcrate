@@ -26,6 +26,7 @@ import type {
   PipelineProgressEvent,
   QuickSearchSource,
   RuntimeDependenciesStatus,
+  RuntimeDependencyUpdates,
   ScanResult,
   SessionCache,
   SessionCacheSummary,
@@ -72,6 +73,18 @@ export async function installOrUpdateDependency(
   tool: DependencyTool,
 ): Promise<BinaryDependencyStatus> {
   return invoke<BinaryDependencyStatus>("install_or_update_dependency", {
+    tool,
+  });
+}
+
+export async function checkDependencyUpdates(): Promise<RuntimeDependencyUpdates> {
+  return invoke<RuntimeDependencyUpdates>("check_dependency_updates");
+}
+
+export async function removeManagedDependency(
+  tool: DependencyTool,
+): Promise<BinaryDependencyStatus> {
+  return invoke<BinaryDependencyStatus>("remove_managed_dependency", {
     tool,
   });
 }

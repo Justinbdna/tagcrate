@@ -22,11 +22,13 @@ import { useAppHealth } from "../hooks/useAppHealth";
 import { useTheme } from "../hooks/useTheme";
 import { useTrackLibrary } from "../hooks/useTrackLibrary";
 import {
+  checkDependencyUpdates,
   checkRuntimeDependencies,
   getDefaultExportDirectory,
   installOrUpdateDependency,
   isTauriEnvironment,
   openExportDirectoryDialog,
+  removeManagedDependency,
   subscribeToDependencyProgress,
 } from "../services/tauriBridge";
 import type {
@@ -38,6 +40,7 @@ import type {
   HardwareProfile,
   ManualExportResult,
   RuntimeDependenciesStatus,
+  RuntimeDependencyUpdates,
   TrackMetadata,
 } from "../types/track";
 
@@ -78,6 +81,9 @@ export function WorkspacePage() {
   const [toast, setToast] = useState<ToastPayload | null>(null);
   const [depsStatus, setDepsStatus] =
     useState<RuntimeDependenciesStatus | null>(null);
+  const [depsUpdates, setDepsUpdates] =
+    useState<RuntimeDependencyUpdates | null>(null);
+  const [isCheckingDepsUpdates, setIsCheckingDepsUpdates] = useState(false);
   const [depsBannerDismissed, setDepsBannerDismissed] = useState(false);
   const [welcomeDepsDismissed, setWelcomeDepsDismissed] = useState<boolean>(
     () => window.localStorage.getItem(WELCOME_DEPS_DISMISSED_KEY) === "1",
@@ -113,12 +119,29 @@ export function WorkspacePage() {
     }
   }, []);
 
+  const refreshDependencyUpdates = useCallback(async () => {
+    if (!isTauriEnvironment()) return;
+    setIsCheckingDepsUpdates(true);
+    try {
+      const updates = await checkDependencyUpdates();
+      setDepsUpdates(updates);
+    } catch {
+      // Fallback silencieux si hors-ligne
+    } finally {
+      setIsCheckingDepsUpdates(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!isTauriEnvironment()) return;
     let active = true;
     let unlistenDeps: (() => void) | null = null;
 
-    void refreshRuntimeDependencies();
+    void refreshRuntimeDependencies().then(() => {
+      if (active) {
+        void refreshDependencyUpdates();
+      }
+    });
 
     subscribeToDependencyProgress((event) => {
       if (!active) return;
@@ -150,7 +173,7 @@ export function WorkspacePage() {
       active = false;
       if (unlistenDeps) unlistenDeps();
     };
-  }, [refreshRuntimeDependencies]);
+  }, [refreshRuntimeDependencies, refreshDependencyUpdates]);
 
   const handleInstallDependency = useCallback(
     async (
@@ -165,6 +188,7 @@ export function WorkspacePage() {
       try {
         const updated = await installOrUpdateDependency(tool);
         await refreshRuntimeDependencies();
+        void refreshDependencyUpdates();
         if (!options?.silentToast) {
           const label = tool === "ffmpeg" ? "FFmpeg" : "yt-dlp";
           const versionText = updated.version ? ` v${updated.version}` : "";
@@ -187,7 +211,38 @@ export function WorkspacePage() {
         setToolInstalling(tool, false);
       }
     },
-    [refreshRuntimeDependencies, setToolInstalling],
+    [refreshRuntimeDependencies, refreshDependencyUpdates, setToolInstalling],
+  );
+
+  const handleRemoveManagedDependency = useCallback(
+    async (tool: DependencyTool) => {
+      if (!isTauriEnvironment()) return;
+      if (installingToolsRef.current[tool]) return;
+
+      setDepsError(null);
+      try {
+        const nextStatus = await removeManagedDependency(tool);
+        await refreshRuntimeDependencies();
+        void refreshDependencyUpdates();
+        const label = tool === "ffmpeg" ? "FFmpeg" : "yt-dlp";
+        setToast({
+          id: Date.now(),
+          message:
+            nextStatus.source === "system"
+              ? `${label} intégré supprimé — retour sur la version système`
+              : `${label} intégré supprimé`,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof err === "string"
+              ? err
+              : `Impossible de supprimer ${tool}.`;
+        setDepsError(msg);
+      }
+    },
+    [refreshRuntimeDependencies, refreshDependencyUpdates],
   );
 
   const handleInstallMissingDependencies = useCallback(async () => {
@@ -715,10 +770,16 @@ export function WorkspacePage() {
             hardwareProfile={hardwareProfile}
             onSelectHardwareProfile={setHardwareProfile}
             depsStatus={depsStatus}
+            depsUpdates={depsUpdates}
+            isCheckingDepsUpdates={isCheckingDepsUpdates}
             depsProgress={depsProgress}
             installingTools={installingTools}
             depsError={depsError}
             onInstallDependency={(tool) => void handleInstallDependency(tool)}
+            onCheckDepsUpdates={() => void refreshDependencyUpdates()}
+            onRemoveManagedDependency={(tool) =>
+              void handleRemoveManagedDependency(tool)
+            }
           />
         )}
       </main>

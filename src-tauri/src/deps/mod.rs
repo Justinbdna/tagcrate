@@ -14,10 +14,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
-use crate::models::{BinaryDependencyStatus, DependencyProgressEvent, DependencySource};
+use crate::models::{
+    BinaryDependencyStatus, DependencyProgressEvent, DependencySource, DependencyUpdateInfo,
+    RuntimeDependencyUpdates,
+};
 
 pub const DEPS_PROGRESS_EVENT: &str = "deps://progress";
 
+const UPDATE_CHECK_TIMEOUT_SECS: u64 = 4;
+const YTDLP_LATEST_RELEASE_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest";
 const YTDLP_CHECKSUMS_URL: &str =
     "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
 const YTDLP_RELEASE_BASE_URL: &str =
@@ -29,6 +34,8 @@ const FFMPEG_WINDOWS_ZIP_URL: &str =
 #[cfg(target_os = "windows")]
 const FFMPEG_WINDOWS_SHA256_URL: &str =
     "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256";
+#[cfg(target_os = "windows")]
+const FFMPEG_WINDOWS_VERSION_URL: &str = "https://www.gyan.dev/ffmpeg/builds/release-version";
 
 #[cfg(target_os = "macos")]
 const FFMPEG_MACOS_ORIGIN: &str = "https://ffmpeg.martin-riedl.de";
@@ -432,7 +439,10 @@ pub fn extract_binaries_from_zip(
             continue;
         }
 
-        let entry_name = entry.name().to_string();
+        let entry_name = entry
+            .name()
+            .map_err(|err| format!("Nom d'entrée ZIP invalide : {err}"))?
+            .into_owned();
         let file_name = entry_name
             .rsplit(['/', '\\'])
             .next()
@@ -807,6 +817,222 @@ pub async fn install_or_update_dependency(
     result
 }
 
+/// Extrait le numéro de version d'un tag GitHub `.../releases/tag/2026.11.23`.
+pub fn parse_ytdlp_tag_from_redirect(location: &str) -> Option<String> {
+    let tag = location.trim().rsplit('/').next()?.trim();
+    let cleaned = tag.trim_start_matches(['v', 'V']);
+    if cleaned.is_empty() || !cleaned.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(cleaned.to_string())
+}
+
+/// Extrait la version depuis un chemin de redirection Martin Riedl
+/// (ex. `/download/macos/arm64/1795207104_9.1/ffmpeg.zip` → `"9.1"`).
+pub fn parse_martin_riedl_version_from_location(location: &str) -> Option<String> {
+    for segment in location.trim().split('/') {
+        if let Some((prefix, ver)) = segment.split_once('_')
+            && !prefix.is_empty()
+            && prefix.bytes().all(|b| b.is_ascii_digit())
+            && !ver.is_empty()
+            && ver.chars().next().is_some_and(|c| c.is_ascii_digit())
+        {
+            return Some(ver.trim().to_string());
+        }
+    }
+    None
+}
+
+fn parse_numeric_version_parts(raw: &str) -> Option<Vec<u64>> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches(['v', 'V', 'n', 'N']);
+    // Ignore les suffixes de build après '-' ou '+' (ex. `9.1-essentials_build`, `7.1.1+git`)
+    let core = trimmed.split(['-', '+', ' ']).next().unwrap_or("").trim();
+    if core.is_empty() {
+        return None;
+    }
+
+    let mut parts = Vec::new();
+    for seg in core.split('.') {
+        if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        parts.push(seg.parse::<u64>().ok()?);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts)
+    }
+}
+
+/// Retourne `true` uniquement si `latest` est strictement supérieure à `installed`.
+pub fn is_remote_version_newer(installed: Option<&str>, latest: Option<&str>) -> bool {
+    let (Some(inst_raw), Some(lat_raw)) = (installed, latest) else {
+        return false;
+    };
+
+    match (
+        parse_numeric_version_parts(inst_raw),
+        parse_numeric_version_parts(lat_raw),
+    ) {
+        (Some(a), Some(b)) => {
+            let max_len = a.len().max(b.len());
+            for i in 0..max_len {
+                let va = *a.get(i).unwrap_or(&0);
+                let vb = *b.get(i).unwrap_or(&0);
+                if vb > va {
+                    return true;
+                }
+                if vb < va {
+                    return false;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn build_update_check_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(format!("TagmasterDJ/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(UPDATE_CHECK_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(UPDATE_CHECK_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()
+}
+
+async fn fetch_latest_ytdlp_version(client: &reqwest::Client) -> Option<String> {
+    let resp = client.get(YTDLP_LATEST_RELEASE_URL).send().await.ok()?;
+    if resp.status().is_redirection() {
+        let loc = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+        return parse_ytdlp_tag_from_redirect(loc);
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+async fn fetch_latest_ffmpeg_version(client: &reqwest::Client) -> Option<String> {
+    let resp = client.get(FFMPEG_WINDOWS_VERSION_URL).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let text = resp.text().await.ok()?;
+    let trimmed = text.lines().next()?.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn fetch_latest_ffmpeg_version(client: &reqwest::Client) -> Option<String> {
+    let redirect_url = format!("{FFMPEG_MACOS_BASE_URL}/ffmpeg.zip");
+    let resp = client.get(&redirect_url).send().await.ok()?;
+    if resp.status().is_redirection() {
+        let loc = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+        return parse_martin_riedl_version_from_location(loc);
+    }
+    None
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+async fn fetch_latest_ffmpeg_version(_client: &reqwest::Client) -> Option<String> {
+    None
+}
+
+/// Vérifie silencieusement (timeout 4 s, fallback silencieux si hors-ligne) si une version
+/// plus récente de `FFmpeg` ou `yt-dlp` est disponible par rapport à la version active.
+pub async fn check_dependency_updates() -> RuntimeDependencyUpdates {
+    let (ffmpeg_installed, ytdlp_installed) = tauri::async_runtime::spawn_blocking(|| {
+        let ff = crate::ffmpeg::check_ffmpeg_dependency_status();
+        let yt = crate::api::ytdlp::check_ytdlp_status();
+        (ff.version, yt.version)
+    })
+    .await
+    .unwrap_or((None, None));
+
+    let (ffmpeg_latest, ytdlp_latest) = match build_update_check_client() {
+        Some(client) => tokio::join!(
+            fetch_latest_ffmpeg_version(&client),
+            fetch_latest_ytdlp_version(&client)
+        ),
+        None => (None, None),
+    };
+
+    RuntimeDependencyUpdates {
+        ffmpeg: DependencyUpdateInfo {
+            tool: "ffmpeg".to_string(),
+            update_available: is_remote_version_newer(
+                ffmpeg_installed.as_deref(),
+                ffmpeg_latest.as_deref(),
+            ),
+            installed_version: ffmpeg_installed,
+            latest_version: ffmpeg_latest,
+        },
+        ytdlp: DependencyUpdateInfo {
+            tool: "yt-dlp".to_string(),
+            update_available: is_remote_version_newer(
+                ytdlp_installed.as_deref(),
+                ytdlp_latest.as_deref(),
+            ),
+            installed_version: ytdlp_installed,
+            latest_version: ytdlp_latest,
+        },
+    }
+}
+
+/// Supprime uniquement les binaires gérés d'un outil dans `bin_dir` (sans jamais toucher au système).
+pub fn remove_managed_dependency_in_dir(bin_dir: &Path, tool: &str) -> Result<usize, String> {
+    let targets: &[&str] = match tool.trim().to_ascii_lowercase().as_str() {
+        "ffmpeg" => &["ffmpeg", "ffprobe"],
+        "yt-dlp" | "ytdlp" => &["yt-dlp"],
+        other => return Err(format!("Outil externe non reconnu : {other}")),
+    };
+
+    let mut removed = 0usize;
+    for name in targets {
+        let path = managed_binary_path_in_dir(bin_dir, name);
+        if path.is_file() {
+            fs::remove_file(&path).map_err(|err| {
+                format!(
+                    "Impossible de supprimer le binaire géré {} : {err}",
+                    path.display()
+                )
+            })?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Supprime les binaires gérés d'un outil dans `app_data_dir()/bin/` et retourne son nouvel état
+/// (bascule immédiatement vers `system` si un binaire système est présent, sinon `missing`).
+pub fn remove_managed_dependency(
+    app: &tauri::AppHandle,
+    tool: &str,
+) -> Result<BinaryDependencyStatus, String> {
+    let normalized = tool.trim().to_ascii_lowercase();
+    let canonical = match normalized.as_str() {
+        "ffmpeg" => "ffmpeg",
+        "yt-dlp" | "ytdlp" => "yt-dlp",
+        other => return Err(format!("Outil externe non reconnu : {other}")),
+    };
+
+    let bin_dir = ensure_managed_bin_dir(app)?;
+    let _ = remove_managed_dependency_in_dir(&bin_dir, canonical)?;
+
+    Ok(match canonical {
+        "ffmpeg" => crate::ffmpeg::check_ffmpeg_dependency_status(),
+        "yt-dlp" => crate::api::ytdlp::check_ytdlp_status(),
+        _ => unreachable!(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1025,5 +1251,75 @@ mod tests {
             Some("9.1")
         );
         assert_eq!(parse_ytdlp_version("2026.11.23\r\n").as_deref(), Some("2026.11.23"));
+    }
+
+    #[test]
+    fn parses_remote_versions_and_compares_semver_and_calver() {
+        assert_eq!(
+            parse_ytdlp_tag_from_redirect(
+                "https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23"
+            )
+            .as_deref(),
+            Some("2026.11.23")
+        );
+        assert_eq!(
+            parse_martin_riedl_version_from_location(
+                "/download/macos/arm64/1795207104_9.1/ffmpeg.zip"
+            )
+            .as_deref(),
+            Some("9.1")
+        );
+
+        assert!(is_remote_version_newer(Some("7.1"), Some("9.1")));
+        assert!(is_remote_version_newer(Some("9.1"), Some("9.1.1")));
+        assert!(is_remote_version_newer(
+            Some("2026.10.15"),
+            Some("2026.11.23")
+        ));
+        assert!(!is_remote_version_newer(Some("9.1"), Some("9.1")));
+        assert!(!is_remote_version_newer(Some("9.2"), Some("9.1")));
+        assert!(!is_remote_version_newer(
+            Some("2026.11.23"),
+            Some("2026.11.23")
+        ));
+        assert!(!is_remote_version_newer(None, Some("9.1")));
+        assert!(!is_remote_version_newer(Some("9.1"), None));
+    }
+
+    #[test]
+    fn removes_only_managed_binaries_in_app_bin_dir() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tagmaster_dj_remove_managed_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(&temp_dir).expect("create temp bin dir");
+
+        let ff = managed_binary_path_in_dir(&temp_dir, "ffmpeg");
+        let fp = managed_binary_path_in_dir(&temp_dir, "ffprobe");
+        let yt = managed_binary_path_in_dir(&temp_dir, "yt-dlp");
+        fs::write(&ff, b"ff").expect("write ffmpeg");
+        fs::write(&fp, b"fp").expect("write ffprobe");
+        fs::write(&yt, b"yt").expect("write yt-dlp");
+
+        let removed_ff =
+            remove_managed_dependency_in_dir(&temp_dir, "ffmpeg").expect("remove ffmpeg");
+        assert_eq!(removed_ff, 2);
+        assert!(!ff.exists());
+        assert!(!fp.exists());
+        assert!(yt.exists());
+
+        let removed_yt =
+            remove_managed_dependency_in_dir(&temp_dir, "yt-dlp").expect("remove yt-dlp");
+        assert_eq!(removed_yt, 1);
+        assert!(!yt.exists());
+
+        assert!(remove_managed_dependency_in_dir(&temp_dir, "unknown").is_err());
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "tagmaster-dj"
-version = "0.4.0"
+version = "0.4.1"
 description = "Application desktop open-source pour nettoyer, tagger, convertir et exporter des bibliothèques musicales locales"
 authors = ["Justin"]
 license = "MIT"
@@ -31,7 +31,7 @@ rand = "0.10.4"
 lofty = "0.25.5"
 regex = "1.13.2"
 sha2 = "0.10.9"
-zip = { version = "2.2.3", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

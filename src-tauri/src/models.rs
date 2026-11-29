@@ -394,3 +394,21 @@ pub struct DependencyProgressEvent {
     pub percent: u8,
     pub message: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DependencyUpdateInfo {
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeDependencyUpdates {
+    pub ffmpeg: DependencyUpdateInfo,
+    pub ytdlp: DependencyUpdateInfo,
+}

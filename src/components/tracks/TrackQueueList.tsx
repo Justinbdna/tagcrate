@@ -493,20 +493,30 @@ export function TrackQueueList({
 
         {/* Quick queue actions */}
         <div className="flex items-center gap-1.5">
-          {duplicateGroups.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onOpenDuplicates(duplicateGroups[0]?.groupKey)}
-              disabled={isBusy}
-              title="Ouvrir le Comparateur audio A/B pour arbitrer les doublons détectés"
-              className="badge-duplicate flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-semibold transition-transform hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              <span>
-                Doublons ({duplicateGroups.length})
-              </span>
-            </button>
-          )}
+          {duplicateGroups.length > 0 && (() => {
+            const hasMultiples = duplicateGroups.some(
+              (group) => group.trackIds.length >= 3,
+            );
+            return (
+              <button
+                type="button"
+                onClick={() => onOpenDuplicates(duplicateGroups[0]?.groupKey)}
+                disabled={isBusy}
+                title={
+                  hasMultiples
+                    ? "Ouvrir le Comparateur audio A/B pour arbitrer les doublons et multiples détectés"
+                    : "Ouvrir le Comparateur audio A/B pour arbitrer les doublons détectés"
+                }
+                className="badge-duplicate flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-semibold transition-transform hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>
+                  {hasMultiples ? "Multiples" : "Doublons"} (
+                  {duplicateGroups.length})
+                </span>
+              </button>
+            );
+          })()}
           <button
             type="button"
             onClick={onPickFolder}

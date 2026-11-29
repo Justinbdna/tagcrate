@@ -21,7 +21,8 @@ use models::{
     BatchTrackInput, BinaryDependencyStatus, DuplicateGroup, ExistingTrackTags, ExportFormatMode,
     ExportMode, FfmpegStatus, HardwareProfile, HealthStatus, LookupStatus, ManualExportInput,
     ManualExportResult, MetadataLookupResult, MetadataSource, PipelineProgressEvent,
-    RuntimeDependenciesStatus, ScanResult, SearchSource, SessionCache, SessionCacheSummary,
+    RuntimeDependenciesStatus, RuntimeDependencyUpdates, ScanResult, SearchSource, SessionCache,
+    SessionCacheSummary,
     TrackCandidate, TrackEmbeddedArtwork, TrackStatus,
 };
 use tagger::rules::{RawMetadataInput, normalize_track_metadata};
@@ -1227,6 +1228,21 @@ async fn install_or_update_dependency(
     deps::install_or_update_dependency(&app, &tool).await
 }
 
+#[tauri::command]
+async fn check_dependency_updates() -> RuntimeDependencyUpdates {
+    deps::check_dependency_updates().await
+}
+
+#[tauri::command]
+async fn remove_managed_dependency(
+    app: tauri::AppHandle,
+    tool: String,
+) -> Result<BinaryDependencyStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || deps::remove_managed_dependency(&app, &tool))
+        .await
+        .map_err(|err| format!("Erreur interne de suppression du composant : {err}"))?
+}
+
 /// Synchronise le thème DWM et le matériau de transparence natif sous Windows
 /// (Acrylic en mode Translucide, Mica en mode Teinté) avec le thème de l'app.
 /// Strictement no-op sur macOS/Linux afin de préserver intégralement le rendu macOS validé.
@@ -1337,6 +1353,8 @@ pub fn run() {
             check_ffmpeg_status,
             check_runtime_dependencies,
             install_or_update_dependency,
+            check_dependency_updates,
+            remove_managed_dependency,
             scan_audio_paths,
             read_track_tags,
             lookup_track_metadata,

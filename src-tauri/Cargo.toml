@@ -1,5 +1,5 @@
 [package]
-name = "tagmaster-dj"
+name = "tagcrate"
 version = "0.5.0"
 description = "Application desktop open-source pour nettoyer, tagger, convertir et exporter des bibliothèques musicales locales"
 authors = ["Justin"]
@@ -12,7 +12,7 @@ edition = "2024"
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "tagmaster_dj_lib"
+name = "tagcrate_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

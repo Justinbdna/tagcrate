@@ -46,12 +46,12 @@ import type {
   TrackMetadata,
 } from "../types/track";
 
-const FORMAT_STORAGE_KEY = "tagmaster_dj_format_mode";
-const PROFILE_STORAGE_KEY = "tagmaster_dj_hardware_profile";
-const NORMALIZATION_STORAGE_KEY = "tagmaster_dj_normalization_mode";
-const KEY_FORMAT_STORAGE_KEY = "tagmaster_dj_key_format";
-const EXPORT_DIR_STORAGE_KEY = "tagmaster_dj_export_dir";
-const WELCOME_DEPS_DISMISSED_KEY = "tagmaster_dj_welcome_deps_dismissed";
+const FORMAT_STORAGE_KEY = "tagcrate_format_mode";
+const PROFILE_STORAGE_KEY = "tagcrate_hardware_profile";
+const NORMALIZATION_STORAGE_KEY = "tagcrate_normalization_mode";
+const KEY_FORMAT_STORAGE_KEY = "tagcrate_key_format";
+const EXPORT_DIR_STORAGE_KEY = "TagCrate_Export_dir";
+const WELCOME_DEPS_DISMISSED_KEY = "tagcrate_welcome_deps_dismissed";
 
 export function WorkspacePage() {
   const [activeView, setActiveView] = useState<AppView>("library");
@@ -63,7 +63,7 @@ export function WorkspacePage() {
     },
   );
   const [defaultExportDir, setDefaultExportDir] = useState<string>(
-    "Documents/Tagmaster_DJ_Export",
+    "Documents/TagCrate_Export",
   );
   const [formatMode, setFormatModeState] = useState<ExportFormatMode>(() => {
     const saved = window.localStorage.getItem(FORMAT_STORAGE_KEY);
@@ -286,7 +286,7 @@ export function WorkspacePage() {
         id: Date.now(),
         message:
           toInstall.length > 1
-            ? "FFmpeg et yt-dlp installés — Tagmaster DJ est prêt"
+            ? "FFmpeg et yt-dlp installés — TagCrate est prêt"
             : `${toInstall[0] === "ffmpeg" ? "FFmpeg" : "yt-dlp"} installé localement`,
       });
     }

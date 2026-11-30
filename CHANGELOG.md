@@ -1,6 +1,6 @@
 # Changelog
 
-Toutes les évolutions notables de **Tagmaster DJ** sont documentées dans ce fichier.
+Toutes les évolutions notables de **TagCrate** (anciennement Tagmaster DJ) sont documentées dans ce fichier.
 
 ---
 

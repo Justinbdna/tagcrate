@@ -58,7 +58,7 @@ const PROTECTED_KEYWORDS = [
 ];
 
 const SUPPORTED_EXT_SET = new Set(["MP3", "M4A", "AAC", "FLAC", "WAV"]);
-const BROWSER_CACHE_KEY = "tagmaster_dj_session_cache_v1";
+const BROWSER_CACHE_KEY = "tagcrate_session_cache_v1";
 
 export function makeDuplicatePairKey(idA: string, idB: string): string {
   return idA < idB ? `${idA}|||${idB}` : `${idB}|||${idA}`;
@@ -1145,7 +1145,7 @@ export function useTrackLibrary(
       setErrorMessage(
         err instanceof Error
           ? err.message
-          : "Impossible d'ouvrir le dossier Tagmaster_DJ_Export.",
+          : "Impossible d'ouvrir le dossier TagCrate_Export.",
       );
     }
   }, []);

@@ -276,7 +276,7 @@ fn emit_progress(app: &tauri::AppHandle, tool: &str, stage: &str, percent: u8, m
 
 fn build_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(format!("TagmasterDJ/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("TagCrate/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(600))
         .build()
@@ -676,7 +676,7 @@ async fn resolve_macos_ffmpeg_component_urls(
     name: &str,
 ) -> Result<(String, String), String> {
     let no_redirect_client = reqwest::Client::builder()
-        .user_agent(format!("TagmasterDJ/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("TagCrate/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
@@ -907,7 +907,7 @@ pub fn is_remote_version_newer(installed: Option<&str>, latest: Option<&str>) ->
 
 fn build_update_check_client() -> Option<reqwest::Client> {
     reqwest::Client::builder()
-        .user_agent(format!("TagmasterDJ/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("TagCrate/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(UPDATE_CHECK_TIMEOUT_SECS))
         .timeout(Duration::from_secs(UPDATE_CHECK_TIMEOUT_SECS))
         .redirect(reqwest::redirect::Policy::none())
@@ -1054,7 +1054,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let temp_dir = std::env::temp_dir().join(format!(
-            "tagmaster_dj_deps_priority_{}_{}",
+            "tagcrate_deps_priority_{}_{}",
             std::process::id(),
             nanos
         ));
@@ -1117,7 +1117,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let empty_file = std::env::temp_dir().join(format!(
-            "tagmaster_dj_sha256_empty_{}_{}.tmp",
+            "tagcrate_sha256_empty_{}_{}.tmp",
             std::process::id(),
             nanos
         ));
@@ -1172,7 +1172,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let temp_dir = std::env::temp_dir().join(format!(
-            "tagmaster_dj_zip_extract_{}_{}",
+            "tagcrate_zip_extract_{}_{}",
             std::process::id(),
             nanos
         ));
@@ -1311,7 +1311,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let temp_dir = std::env::temp_dir().join(format!(
-            "tagmaster_dj_remove_managed_{}_{}",
+            "tagcrate_remove_managed_{}_{}",
             std::process::id(),
             nanos
         ));

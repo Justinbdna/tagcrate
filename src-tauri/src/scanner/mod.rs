@@ -199,7 +199,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock error")
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("tagmaster_dj_scan_test_{nanos}"));
+        let root = std::env::temp_dir().join(format!("tagcrate_scan_test_{nanos}"));
         let sub = root.join("Album Deluxe");
         fs::create_dir_all(&sub).expect("create temp dirs");
 

@@ -1,12 +1,12 @@
 NON-AFFILIATION & THIRD-PARTY TOOLS NOTICE
 
-Tagmaster DJ is a free, open-source, local-first desktop application distributed
+TagCrate is a free, open-source, local-first desktop application distributed
 under the MIT License (see LICENSE). It is designed for cleaning, standardizing,
 tagging, deduplicating, converting, and exporting personal local audio libraries.
 
 THIRD-PARTY TOOLS (NOT REDISTRIBUTED)
 
-Tagmaster DJ does not bundle or redistribute external media binaries. When
+TagCrate does not bundle or redistribute external media binaries. When
 installed separately by the user in the system PATH, the application can invoke:
 
 - FFmpeg (https://ffmpeg.org/) — optional, used for MP3 320 kbps transcoding
@@ -16,7 +16,7 @@ installed separately by the user in the system PATH, the application can invoke:
 
 THIRD-PARTY METADATA & LYRICS SERVICES
 
-Tagmaster DJ queries public or user-authenticated APIs strictly on user request
+TagCrate queries public or user-authenticated APIs strictly on user request
 without any intermediary server or telemetry:
 
 - Apple Music / iTunes Search API (Apple Inc.)
@@ -28,7 +28,7 @@ without any intermediary server or telemetry:
 
 NON-AFFILIATION
 
-Tagmaster DJ is an independent open-source project. It is not affiliated with,
+TagCrate is an independent open-source project. It is not affiliated with,
 endorsed by, or sponsored by Apple Inc., Sony Interactive Entertainment Inc.
 (PSP), Deezer S.A., Discogs, Genius Media Group, MetaBrainz Foundation, or the
 FFmpeg / yt-dlp projects. All trademarks and product names belong to their

@@ -492,7 +492,7 @@ pub fn resize_artwork_to_baseline_jpeg_with_binary(
         "jpg"
     };
 
-    let tmp_dir = std::env::temp_dir().join("tagmaster_dj_ffmpeg_artwork");
+    let tmp_dir = std::env::temp_dir().join("tagcrate_ffmpeg_artwork");
     fs::create_dir_all(&tmp_dir)
         .map_err(|err| FfmpegError::ExecutionFailed(format!("dossier temp impossible : {err}")))?;
 
@@ -738,7 +738,7 @@ mod tests {
 
     #[test]
     fn handles_missing_ffmpeg_binary_gracefully_without_crashing() {
-        let missing = Path::new("/nonexistent/tagmaster_missing_ffmpeg_bin");
+        let missing = Path::new("/nonexistent/tagcrate_missing_ffmpeg_bin");
         let err = transcode_to_mp3_320_with_binary(
             missing,
             Path::new("/tmp/in.wav"),
@@ -748,7 +748,7 @@ mod tests {
         assert_eq!(err, FfmpegError::NotInstalled);
         assert!(err.to_string().contains("FFmpeg introuvable"));
 
-        assert!(resolve_ffmpeg_from_candidates(&["/nonexistent/tagmaster_missing_ffmpeg"]).is_none());
+        assert!(resolve_ffmpeg_from_candidates(&["/nonexistent/tagcrate_missing_ffmpeg"]).is_none());
     }
 
     #[test]
@@ -762,7 +762,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let src_png = std::env::temp_dir().join(format!("tagmaster_art_src_{nanos}.png"));
+        let src_png = std::env::temp_dir().join(format!("tagcrate_art_src_{nanos}.png"));
         let gen_status = std_command(&ffmpeg_bin)
             .args([
                 "-y",

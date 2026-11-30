@@ -468,7 +468,7 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={onResetExportDir}
-                title="Réinitialiser vers Documents/Tagmaster_DJ_Export"
+                title="Réinitialiser vers Documents/TagCrate_Export"
                 className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] px-2.5 py-1 text-[11px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
               >
                 <RotateCcw className="h-3 w-3" />
@@ -1188,7 +1188,7 @@ export function SettingsView({
         <div className="flex flex-wrap items-center gap-2">
           <Info className="h-3.5 w-3.5 shrink-0 text-muted" />
           <span className="font-medium text-primary">
-            Tagmaster DJ v{appVersion}
+            TagCrate v{appVersion}
           </span>
           <span className="text-muted">·</span>
           <span>
@@ -1208,7 +1208,7 @@ export function SettingsView({
         </div>
 
         <a
-          href="https://github.com/Justinbdna/tagmaster-dj/releases"
+          href="https://github.com/Justinbdna/tagcrate/releases"
           target="_blank"
           rel="noreferrer"
           className="text-semantic-info inline-flex items-center gap-1.5 text-[11.5px] font-medium hover:underline"

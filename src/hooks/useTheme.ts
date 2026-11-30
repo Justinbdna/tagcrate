@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { syncWindowAppearance } from "../services/tauriBridge";
 import type { GlassTint, ThemeMode } from "../types/track";
 
-const THEME_STORAGE_KEY = "tagmaster_dj_theme";
-const TINT_STORAGE_KEY = "tagmaster_dj_glass_tint";
+const THEME_STORAGE_KEY = "tagcrate_theme";
+const TINT_STORAGE_KEY = "tagcrate_glass_tint";
 
 export function useTheme() {
   const [theme, setTheme] = useState<ThemeMode>(() => {

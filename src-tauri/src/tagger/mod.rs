@@ -2,7 +2,7 @@
 //! via `lofty` (SPECIFICATIONS.md §4.1 & §4.3).
 //!
 //! Règle de sécurité (§5.1) : `write_clean_tags` ne doit être appelé que sur les copies
-//! exportées dans `Documents/Tagmaster_DJ_Export`, jamais sur les fichiers originaux.
+//! exportées dans `Documents/TagCrate_Export`, jamais sur les fichiers originaux.
 
 pub mod rules;
 pub mod sanitizer;
@@ -49,8 +49,8 @@ fn fnv1a_64(data: &[u8]) -> u64 {
     hash
 }
 
-pub const EMBEDDED_ARTWORK_CACHE_DIR_NAME: &str = "tagmaster-dj-thumbs";
-const LEGACY_EMBEDDED_ARTWORK_CACHE_DIR_NAME: &str = "tagmaster_dj_embedded_covers";
+pub const EMBEDDED_ARTWORK_CACHE_DIR_NAME: &str = "tagcrate-thumbs";
+const LEGACY_EMBEDDED_ARTWORK_CACHE_DIR_NAME: &str = "tagcrate_embedded_covers";
 
 /// Retourne le sous-dossier temporaire dédié aux miniatures de pochettes embarquées.
 pub fn embedded_artwork_cache_dir() -> PathBuf {
@@ -713,7 +713,7 @@ mod tests {
             .expect("clock error")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "tagmaster_dj_tag_test_{}_{}_{}.mp3",
+            "tagcrate_tag_test_{}_{}_{}.mp3",
             std::process::id(),
             nanos,
             seq
@@ -978,12 +978,12 @@ mod tests {
             .expect("clock error")
             .as_nanos();
         let cache_dir = std::env::temp_dir().join(format!(
-            "tagmaster_dj_thumbs_test_{}_{}",
+            "tagcrate_thumbs_test_{}_{}",
             std::process::id(),
             nanos
         ));
         let outside_file = std::env::temp_dir().join(format!(
-            "tagmaster_dj_outside_cover_{}_{}.jpg",
+            "tagcrate_outside_cover_{}_{}.jpg",
             std::process::id(),
             nanos
         ));
@@ -1027,7 +1027,7 @@ mod tests {
             .expect("clock error")
             .as_nanos();
         let cache_dir = std::env::temp_dir().join(format!(
-            "tagmaster_dj_orphans_test_{}_{}",
+            "tagcrate_orphans_test_{}_{}",
             std::process::id(),
             nanos
         ));
@@ -1116,7 +1116,7 @@ mod tests {
             .expect("clock error")
             .as_nanos();
         let m4a_path = std::env::temp_dir().join(format!(
-            "tagmaster_dj_m4a_bpm_test_{}_{}.m4a",
+            "tagcrate_m4a_bpm_test_{}_{}.m4a",
             std::process::id(),
             nanos
         ));
@@ -1250,7 +1250,7 @@ mod tests {
             .expect("clock error")
             .as_nanos();
         let m4a_path = std::env::temp_dir().join(format!(
-            "tagmaster_dj_m4a_rg_test_{}_{}.m4a",
+            "tagcrate_m4a_rg_test_{}_{}.m4a",
             std::process::id(),
             nanos
         ));
@@ -1351,7 +1351,7 @@ mod tests {
             .expect("clock error")
             .as_nanos();
         let m4a_path = std::env::temp_dir().join(format!(
-            "tagmaster_dj_m4a_key_test_{}_{}.m4a",
+            "tagcrate_m4a_key_test_{}_{}.m4a",
             std::process::id(),
             nanos
         ));

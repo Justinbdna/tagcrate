@@ -50,8 +50,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "Tagmaster DJ ${{ github.ref_name }}"
-          releaseBody: "Installeurs autonomes macOS (Apple Silicon `.dmg`) et Windows (`.exe` NSIS & `.msi`) pour Tagmaster DJ."
+          releaseName: "TagCrate ${{ github.ref_name }}"
+          releaseBody: "Installeurs autonomes macOS (Apple Silicon `.dmg`) et Windows (`.exe` NSIS & `.msi`) pour TagCrate."
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

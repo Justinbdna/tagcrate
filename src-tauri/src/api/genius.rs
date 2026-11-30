@@ -72,7 +72,7 @@ fn http_client() -> Result<&'static Client, String> {
     CLIENT
         .get_or_init(|| {
             Client::builder()
-                .user_agent(concat!("TagmasterDJ/", env!("CARGO_PKG_VERSION"), " (Open Source Local Music Tagger)"))
+                .user_agent(concat!("TagCrate/", env!("CARGO_PKG_VERSION"), " (Open Source Local Music Tagger)"))
                 .timeout(Duration::from_secs(GENIUS_TIMEOUT_SECS))
                 .build()
                 .map_err(|err| format!("Impossible d'initialiser le client HTTP Genius : {err}"))
@@ -183,7 +183,7 @@ pub fn write_env_key_to_file(path: &Path, key: &str, value: &str) -> Result<(), 
             .collect()
     } else {
         vec![
-            "# Clés API optionnelles pour Tagmaster DJ (ne jamais commiter .env)".to_string(),
+            "# Clés API optionnelles pour TagCrate (ne jamais commiter .env)".to_string(),
         ]
     };
 
@@ -928,7 +928,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock error")
             .as_nanos();
-        let env_path = std::env::temp_dir().join(format!("tagmaster_dj_env_test_{nanos}.env"));
+        let env_path = std::env::temp_dir().join(format!("tagcrate_env_test_{nanos}.env"));
 
         std::fs::write(
             &env_path,

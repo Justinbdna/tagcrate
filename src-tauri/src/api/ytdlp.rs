@@ -689,8 +689,8 @@ mod tests {
     #[test]
     fn returns_not_installed_without_crashing_when_ytdlp_missing_from_path() {
         let missing = resolve_ytdlp_binary_from(
-            Some(OsStr::new("/nonexistent_tagmaster_dir")),
-            &["/nonexistent_tagmaster_dir/yt-dlp"],
+            Some(OsStr::new("/nonexistent_tagcrate_dir")),
+            &["/nonexistent_tagcrate_dir/yt-dlp"],
         );
         assert!(missing.is_none());
 

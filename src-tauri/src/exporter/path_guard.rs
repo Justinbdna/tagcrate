@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn builds_flat_and_dynamic_paths_correctly() {
-        let root = Path::new(r"C:\Users\Justin\Documents\Tagmaster_DJ_Export");
+        let root = Path::new(r"C:\Users\Justin\Documents\TagCrate_Export");
         let meta = sample_meta(
             "Bad Gyal",
             "Bad Gyal",
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn truncates_long_paths_under_windows_limit_with_ellipsis() {
-        let root = Path::new(r"C:\Users\Justin\Documents\Tagmaster_DJ_Export");
+        let root = Path::new(r"C:\Users\Justin\Documents\TagCrate_Export");
         let very_long_title = "Very Long Track Title ".repeat(16);
         let meta = sample_meta(
             "Artist With Long Name",
@@ -321,7 +321,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("tagmaster_dj_collision_test_{nanos}"));
+        let dir = std::env::temp_dir().join(format!("tagcrate_collision_test_{nanos}"));
         fs::create_dir_all(&dir).unwrap();
 
         let existing = dir.join("Daft Punk - Get Lucky.mp3");

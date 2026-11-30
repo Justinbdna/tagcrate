@@ -76,7 +76,7 @@ export function WelcomeDepsModal({
                 id="welcome-deps-title"
                 className="text-[17px] font-semibold tracking-tight text-primary"
               >
-                Bienvenue dans Tagmaster DJ
+                Bienvenue dans TagCrate
               </h2>
               <p className="mt-1 text-[12.5px] leading-relaxed text-secondary">
                 Installez FFmpeg et yt-dlp en 1 clic pour activer toutes les

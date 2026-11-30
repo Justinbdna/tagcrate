@@ -120,7 +120,7 @@ fn get_default_export_directory(app: tauri::AppHandle) -> Result<String, String>
 #[tauri::command]
 fn health_check() -> HealthStatus {
     HealthStatus {
-        app_name: "Tagmaster DJ".to_string(),
+        app_name: "TagCrate".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         status: "ok".to_string(),
     }
@@ -904,7 +904,7 @@ fn extract_embedded_artworks(app: tauri::AppHandle, tracks: Vec<ArtworkExtractIn
     });
 }
 
-/// Annule toute extraction en cours et purge intégralement le dossier temporaire `tagmaster-dj-thumbs`.
+/// Annule toute extraction en cours et purge intégralement le dossier temporaire `tagcrate-thumbs`.
 #[tauri::command]
 async fn clear_embedded_artwork_cache() -> Result<usize, String> {
     ARTWORK_EXTRACTION_GEN.fetch_add(1, Ordering::SeqCst);
@@ -1349,10 +1349,10 @@ mod tests {
     fn validates_reveal_path_for_empty_missing_and_special_char_files() {
         assert!(validate_reveal_path("").is_err());
         assert!(validate_reveal_path("   ").is_err());
-        assert!(validate_reveal_path("/nonexistent/tagmaster_dj_missing_file.mp3").is_err());
+        assert!(validate_reveal_path("/nonexistent/tagcrate_missing_file.mp3").is_err());
 
         let temp_file = std::env::temp_dir().join(format!(
-            "tagmaster_dj_reveal_Été d'amour (Live Remix) {}.tmp",
+            "tagcrate_reveal_Été d'amour (Live Remix) {}.tmp",
             std::process::id()
         ));
         std::fs::write(&temp_file, b"ok").expect("create temp file for test");
@@ -1405,9 +1405,9 @@ mod tests {
 
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
-                r"\\?\C:\Users\Jusju\Documents\Tagmaster_DJ_Export\Été 2026\01 - Café (Live).mp3"
+                r"\\?\C:\Users\Jusju\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
             )),
-            r"C:\Users\Jusju\Documents\Tagmaster_DJ_Export\Été 2026\01 - Café (Live).mp3"
+            r"C:\Users\Jusju\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
         );
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
@@ -1417,9 +1417,9 @@ mod tests {
         );
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
-                "C:/Users/Jusju/Documents/Tagmaster_DJ_Export/Artiste Éclair/03 - Coeur.mp3"
+                "C:/Users/Jusju/Documents/TagCrate_Export/Artiste Éclair/03 - Coeur.mp3"
             )),
-            r"C:\Users\Jusju\Documents\Tagmaster_DJ_Export\Artiste Éclair\03 - Coeur.mp3"
+            r"C:\Users\Jusju\Documents\TagCrate_Export\Artiste Éclair\03 - Coeur.mp3"
         );
         assert_eq!(
             build_windows_explorer_select_arg(Path::new(

@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    tagmaster_dj_lib::run()
+    tagcrate_lib::run()
 }

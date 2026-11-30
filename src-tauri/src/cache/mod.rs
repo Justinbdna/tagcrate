@@ -250,7 +250,7 @@ mod tests {
             .expect("clock error")
             .as_nanos();
         std::env::temp_dir()
-            .join(format!("tagmaster_dj_cache_{label}_{nanos}"))
+            .join(format!("tagcrate_cache_{label}_{nanos}"))
             .join(CACHE_FILENAME)
     }
 

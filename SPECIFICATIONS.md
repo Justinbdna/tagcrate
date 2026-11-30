@@ -1,7 +1,7 @@
-# SPECIFICATIONS.md — Tagmaster DJ
+# SPECIFICATIONS.md — TagCrate
 
 ## 1. Vision & Identité du Projet
-* **Nom :** Tagmaster DJ
+* **Nom :** TagCrate
 * **Type :** Application Desktop locale, 100 % Open Source (Licence MIT).
 * **Objectif :** Nettoyer, standardiser, tagger automatiquement (métadonnées + pochettes HD + paroles), convertir et exporter des bibliothèques musicales locales (téléchargements YouTube/SoundCloud, achats, et plus tard rips de CD physiques) pour une compatibilité parfaite sur macOS/Windows, iPod, PSP 3000 (CFW) et serveur Homelab (Jellyfin/Navidrome).
 * **Philosophie :** Local-first, aucune dépendance à un serveur distant propriétaire, résilience totale aux erreurs réseau, et contrôle humain final en cas de doute.
@@ -15,7 +15,7 @@
 * **Outils externes intégrés / pilotés par le backend :**
   * `FFmpeg` : Conversion audio (MP3 320 kbps) et redimensionnement/compression des pochettes.
   * `yt-dlp` : Extraction de métadonnées YouTube et SoundCloud sans clé API.
-* **Développement :** Initialisé sur Windows 11 (`C:\Users\<User>\Documents\tagmaster-dj`), synchronisé via GitHub pour reprise et compilation ultérieure sur macOS (Apple Silicon).
+* **Développement :** Initialisé sur Windows 11 (`C:\Users\<User>\Documents\tagcrate`), synchronisé via GitHub pour reprise et compilation ultérieure sur macOS (Apple Silicon).
 
 ---
 
@@ -58,7 +58,7 @@
 
 ## 5. Exports, Formats & Profils Matériels
 ### 5.1. Sécurité des Fichiers
-* **Ne jamais écraser les fichiers originaux.** Tous les fichiers traités sont copiés/exportés dans un dossier de sortie dédié (`Documents/Tagmaster_DJ_Export`).
+* **Ne jamais écraser les fichiers originaux.** Tous les fichiers traités sont copiés/exportés dans un dossier de sortie dédié (`Documents/TagCrate_Export`).
 
 ### 5.2. Mode d'Arborescence (Toggle dans l'UI)
 * **Mode Dynamique :** `Export / Artiste / Album / Artiste - Titre.mp3`

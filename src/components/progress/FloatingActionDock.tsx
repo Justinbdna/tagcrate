@@ -309,7 +309,7 @@ export function FloatingActionDock({
           type="button"
           onClick={onRunBatch}
           disabled={isRunningBatch || queueStats.exportableCount === 0}
-          title="Exporter les pistes identifiées (ou identifier puis exporter) vers Tagmaster_DJ_Export"
+          title="Exporter les pistes identifiées (ou identifier puis exporter) vers TagCrate_Export"
           className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
         >
           {isRunningBatch && batchAction === "export" ? (

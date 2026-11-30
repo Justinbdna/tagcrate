@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Tagmaster DJ",
+  "productName": "TagCrate",
   "version": "0.5.0",
-  "identifier": "com.justinbdna.tagmaster-dj",
+  "identifier": "com.justinbdna.tagcrate",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "title": "Tagmaster DJ",
+        "title": "TagCrate",
         "width": 1200,
         "height": 780,
         "minWidth": 960,

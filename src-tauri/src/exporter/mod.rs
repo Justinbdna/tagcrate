@@ -1,7 +1,7 @@
 //! Module d'export sécurisé non destructif (SPECIFICATIONS.md §5).
 //!
 //! Ne jamais écraser les fichiers originaux : tous les exports sont écrits dans
-//! `Documents/Tagmaster_DJ_Export` en mode Plat ou Dynamique après copie préalable.
+//! `Documents/TagCrate_Export` en mode Plat ou Dynamique après copie préalable.
 
 pub mod path_guard;
 
@@ -17,10 +17,10 @@ use crate::models::{
 use crate::tagger;
 use crate::tagger::sanitizer::sanitize_metadata_for_profile;
 
-pub const DEFAULT_EXPORT_DIR_NAME: &str = "Tagmaster_DJ_Export";
+pub const DEFAULT_EXPORT_DIR_NAME: &str = "TagCrate_Export";
 
 /// Résout le dossier d'export cible : utilise le chemin personnalisé s'il est renseigné,
-/// sinon se replie sur `<Documents>/Tagmaster_DJ_Export`.
+/// sinon se replie sur `<Documents>/TagCrate_Export`.
 pub fn resolve_export_root_path(
     default_documents_dir: &Path,
     custom_export_dir: Option<&str>,
@@ -52,7 +52,7 @@ pub fn validate_writable_export_dir(dir: &Path) -> Result<PathBuf, String> {
         )
     })?;
 
-    let probe_path = dir.join(format!(".tagmaster_write_probe_{}", std::process::id()));
+    let probe_path = dir.join(format!(".tagcrate_write_probe_{}", std::process::id()));
     fs::write(&probe_path, b"ok").map_err(|err| {
         format!(
             "Le dossier d'export {} n'est pas accessible en écriture : {err}",
@@ -292,9 +292,9 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock error")
             .as_nanos();
-        let base_dir = std::env::temp_dir().join(format!("tagmaster_dj_export_test_{nanos}"));
+        let base_dir = std::env::temp_dir().join(format!("TagCrate_Export_test_{nanos}"));
         let source_dir = base_dir.join("source");
-        let export_dir = base_dir.join("Tagmaster_DJ_Export");
+        let export_dir = base_dir.join("TagCrate_Export");
 
         let source_file = create_dirty_mp3_fixture(&source_dir, "01_dirty_rip.mp3");
         let original_bytes = fs::read(&source_file).expect("read original bytes");
@@ -376,9 +376,9 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock error")
             .as_nanos();
-        let base_dir = std::env::temp_dir().join(format!("tagmaster_dj_ipod_test_{nanos}"));
+        let base_dir = std::env::temp_dir().join(format!("tagcrate_ipod_test_{nanos}"));
         let source_dir = base_dir.join("source");
-        let export_dir = base_dir.join("Tagmaster_DJ_Export");
+        let export_dir = base_dir.join("TagCrate_Export");
 
         let source_file = create_dirty_mp3_fixture(&source_dir, "ipod_source.mp3");
         let meta = TrackMetadata {
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn resolves_custom_vs_default_export_dir_and_validates_writability() {
-        let default_docs = std::env::temp_dir().join("tagmaster_fake_docs");
+        let default_docs = std::env::temp_dir().join("tagcrate_fake_docs");
         assert_eq!(
             resolve_export_root_path(&default_docs, None),
             default_docs.join(DEFAULT_EXPORT_DIR_NAME)
@@ -450,7 +450,7 @@ mod tests {
             .expect("clock error")
             .as_nanos();
         let custom_dir = std::env::temp_dir().join(format!(
-            "tagmaster_dj_custom_export_{}_{}",
+            "tagcrate_custom_export_{}_{}",
             std::process::id(),
             nanos
         ));

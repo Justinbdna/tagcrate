@@ -22,7 +22,7 @@ interface SidebarProps {
 
 function getFolderDisplayName(fullPath: string): string {
   const trimmed = fullPath.trim().replace(/[\\/]+$/, "");
-  if (!trimmed) return "Tagmaster_DJ_Export";
+  if (!trimmed) return "TagCrate_Export";
   const parts = trimmed.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? trimmed;
 }
@@ -85,7 +85,7 @@ export function Sidebar({
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-[15px] font-semibold tracking-tight text-primary">
-              Tagmaster DJ
+              TagCrate
             </h1>
             <p className="truncate text-[11px] font-medium text-muted">
               Local-First · v{health?.version ?? "0.5.0"}
@@ -140,7 +140,7 @@ export function Sidebar({
       <button
         type="button"
         onClick={onOpenExportFolder}
-        title={`Ouvrir ${exportDirPath || "Documents/Tagmaster_DJ_Export"}`}
+        title={`Ouvrir ${exportDirPath || "Documents/TagCrate_Export"}`}
         className="liquid-glass-pill group relative z-10 flex w-full cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 py-2 text-[11.5px] font-medium text-secondary hover:text-primary"
       >
         <span className="flex min-w-0 items-center gap-2">

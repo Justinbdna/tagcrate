@@ -164,6 +164,14 @@ export function PlaylistsView({
   const transferPopoverRef = useRef<HTMLDivElement | null>(null);
   const newPlaylistInputRef = useRef<HTMLInputElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
 
   const selectedPlaylist = useMemo(
     () =>
@@ -246,7 +254,7 @@ export function PlaylistsView({
 
   useEffect(() => {
     if (!transferMenu) return;
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
         transferPopoverRef.current &&
@@ -259,13 +267,24 @@ export function PlaylistsView({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setTransferMenu(null);
     };
+    const onScroll = (event: Event) => {
+      if (
+        transferPopoverRef.current &&
+        transferPopoverRef.current.contains(event.target as Node)
+      ) {
+        return;
+      }
+      setTransferMenu(null);
+    };
     const onResize = () => setTransferMenu(null);
-    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
     return () => {
-      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
     };
   }, [transferMenu]);
@@ -306,9 +325,22 @@ export function PlaylistsView({
   ) => {
     if (event.button !== 0 || playlists.length < 2) return;
     event.stopPropagation();
+    activeDragCleanupRef.current?.();
     const startY = event.clientY;
     let active = false;
     let latestTargetId: string | null = null;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onCancel);
+      setDraggingPlaylistId(null);
+      setPlaylistDropTargetId(null);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
+    };
 
     const onMove = (moveEvent: PointerEvent) => {
       if (!active && Math.abs(moveEvent.clientY - startY) < 6) return;
@@ -326,12 +358,12 @@ export function PlaylistsView({
       setPlaylistDropTargetId(latestTargetId);
     };
 
+    const onCancel = () => {
+      cleanup();
+    };
+
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      setDraggingPlaylistId(null);
-      setPlaylistDropTargetId(null);
+      cleanup();
 
       if (active && latestTargetId && latestTargetId !== sourceId) {
         const fromIdx = playlists.findIndex((p) => p.id === sourceId);
@@ -343,9 +375,11 @@ export function PlaylistsView({
       }
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onCancel);
   };
 
   // Pointer-Events drag for reordering tracks OR moving a track onto a playlist in left column
@@ -355,11 +389,25 @@ export function PlaylistsView({
   ) => {
     if (event.button !== 0 || !selectedPlaylist) return;
     event.stopPropagation();
+    activeDragCleanupRef.current?.();
     const startX = event.clientX;
     const startY = event.clientY;
     let active = false;
     let latestTrackTarget: string | null = null;
     let latestPlaylistTarget: string | null = null;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onCancel);
+      setDraggingTrackId(null);
+      setTrackDropTargetId(null);
+      setTrackDropOntoPlaylistId(null);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
+    };
 
     const onMove = (moveEvent: PointerEvent) => {
       const dist = Math.hypot(
@@ -399,13 +447,12 @@ export function PlaylistsView({
       }
     };
 
+    const onCancel = () => {
+      cleanup();
+    };
+
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      setDraggingTrackId(null);
-      setTrackDropTargetId(null);
-      setTrackDropOntoPlaylistId(null);
+      cleanup();
 
       if (!active) return;
 
@@ -441,9 +488,11 @@ export function PlaylistsView({
       }
     };
 
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onCancel);
   };
 
   const otherPlaylists = selectedPlaylist
@@ -451,11 +500,18 @@ export function PlaylistsView({
     : [];
 
   const transferAnchorRect = transferMenu?.anchorEl.getBoundingClientRect();
+  const transferEstimatedHeight = Math.min(280, 118 + otherPlaylists.length * 36);
+  const transferOpenUp = transferAnchorRect
+    ? window.innerHeight - transferAnchorRect.bottom < transferEstimatedHeight + 8 &&
+      transferAnchorRect.top > transferEstimatedHeight
+    : false;
   const transferPopoverTop = transferAnchorRect
-    ? Math.min(
-        window.innerHeight - 280,
-        Math.max(8, transferAnchorRect.bottom + 6),
-      )
+    ? transferOpenUp
+      ? Math.max(8, transferAnchorRect.top - transferEstimatedHeight - 6)
+      : Math.min(
+          window.innerHeight - transferEstimatedHeight - 8,
+          Math.max(8, transferAnchorRect.bottom + 6),
+        )
     : 0;
   const transferPopoverLeft = transferAnchorRect
     ? Math.max(8, Math.min(window.innerWidth - 272, transferAnchorRect.right - 264))
@@ -1167,7 +1223,9 @@ export function PlaylistsView({
               left: transferPopoverLeft,
               width: "264px",
             }}
-            className="modal-surface origin-top-right fixed z-50 rounded-[16px] p-1.5"
+            className={`modal-surface fixed z-[60] rounded-[16px] p-1.5 ${
+              transferOpenUp ? "origin-bottom-right" : "origin-top-right"
+            }`}
           >
             <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted">
               Déplacer / copier vers

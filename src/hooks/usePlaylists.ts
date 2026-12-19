@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addTracksToPlaylist as addTracksToPlaylistApi,
   createPlaylist as createPlaylistApi,
@@ -81,12 +81,19 @@ function formatError(err: unknown, fallback: string): string {
 
 export function usePlaylists() {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const playlistsRef = useRef<Playlist[]>([]);
+  playlistsRef.current = playlists;
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
     null,
   );
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const commitPlaylists = useCallback((next: Playlist[]) => {
+    playlistsRef.current = next;
+    setPlaylists(next);
+  }, []);
 
   const syncSelection = useCallback((next: Playlist[]) => {
     setSelectedPlaylistId((prev) => {
@@ -101,7 +108,7 @@ export function usePlaylists() {
       const next = isTauriEnvironment()
         ? await listPlaylistsApi()
         : readBrowserPlaylists();
-      setPlaylists(next);
+      commitPlaylists(next);
       syncSelection(next);
       setError(null);
     } catch (err) {
@@ -109,7 +116,7 @@ export function usePlaylists() {
     } finally {
       setIsLoading(false);
     }
-  }, [syncSelection]);
+  }, [commitPlaylists, syncSelection]);
 
   useEffect(() => {
     void refreshPlaylists();
@@ -124,21 +131,21 @@ export function usePlaylists() {
         let created: Playlist;
         if (isTauriEnvironment()) {
           created = await createPlaylistApi(cleanName, description);
-          setPlaylists((prev) => [...prev, created]);
+          commitPlaylists([...playlistsRef.current, created]);
         } else {
           const now = Date.now();
           created = {
             id: makeBrowserId(),
             name: cleanName,
             description: description?.trim() || undefined,
-            order: playlists.length,
+            order: playlistsRef.current.length,
             createdAt: now,
             updatedAt: now,
             tracks: [],
           };
-          const next = [...playlists, created];
+          const next = [...playlistsRef.current, created];
           writeBrowserPlaylists(next);
-          setPlaylists(next);
+          commitPlaylists(next);
         }
         setSelectedPlaylistId(created.id);
         return created;
@@ -147,7 +154,7 @@ export function usePlaylists() {
         return null;
       }
     },
-    [playlists],
+    [commitPlaylists],
   );
 
   const renamePlaylist = useCallback(
@@ -274,16 +281,16 @@ export function usePlaylists() {
       if (tracks.length === 0) return null;
       setError(null);
       const beforeCount =
-        playlists.find((p) => p.id === playlistId)?.tracks.length ?? 0;
+        playlistsRef.current.find((p) => p.id === playlistId)?.tracks.length ?? 0;
       try {
         let updated: Playlist;
         if (isTauriEnvironment()) {
           updated = await addTracksToPlaylistApi(playlistId, tracks);
-          setPlaylists((prev) =>
-            prev.map((p) => (p.id === playlistId ? updated : p)),
+          commitPlaylists(
+            playlistsRef.current.map((p) => (p.id === playlistId ? updated : p)),
           );
         } else {
-          const next = playlists.map((p) => {
+          const next = playlistsRef.current.map((p) => {
             if (p.id !== playlistId) return p;
             const existing = new Set(p.tracks.map((t) => t.filePath));
             const additions = tracks
@@ -303,7 +310,7 @@ export function usePlaylists() {
           if (!found) return null;
           updated = found;
           writeBrowserPlaylists(next);
-          setPlaylists(next);
+          commitPlaylists(next);
         }
         const addedCount = Math.max(0, updated.tracks.length - beforeCount);
         return { playlist: updated, addedCount };
@@ -312,7 +319,7 @@ export function usePlaylists() {
         return null;
       }
     },
-    [playlists],
+    [commitPlaylists],
   );
 
   const removeTrackFromPlaylist = useCallback(

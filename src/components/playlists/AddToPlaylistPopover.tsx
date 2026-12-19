@@ -65,7 +65,7 @@ export function AddToPlaylistPopover({
 
   useEffect(() => {
     if (!anchorEl) return;
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
         popoverRef.current &&
@@ -80,16 +80,27 @@ export function AddToPlaylistPopover({
         onClose();
       }
     };
-    const handleScrollOrResize = () => {
+    const handleScroll = (event: Event) => {
+      if (
+        popoverRef.current &&
+        popoverRef.current.contains(event.target as Node)
+      ) {
+        return;
+      }
       onClose();
     };
-    window.addEventListener("mousedown", handlePointerDown);
+    const handleResize = () => {
+      onClose();
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", handleScrollOrResize);
+    window.addEventListener("scroll", handleScroll, true);
+    window.addEventListener("resize", handleResize);
     return () => {
-      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", handleScrollOrResize);
+      window.removeEventListener("scroll", handleScroll, true);
+      window.removeEventListener("resize", handleResize);
     };
   }, [anchorEl, onClose]);
 
@@ -117,7 +128,7 @@ export function AddToPlaylistPopover({
         top: position?.top ?? -9999,
         left: position?.left ?? -9999,
       }}
-      className={`modal-surface fixed z-50 rounded-[16px] p-1.5 transition-opacity duration-150 ${
+      className={`modal-surface fixed z-[60] rounded-[16px] p-1.5 transition-opacity duration-150 ${
         position?.originClass ?? "origin-top-right"
       }`}
     >

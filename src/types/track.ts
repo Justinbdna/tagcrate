@@ -22,7 +22,12 @@ export type ThemeMode = "dark" | "light";
 
 export type GlassTint = "clear" | "tinted";
 
-export type AppView = "library" | "review" | "duplicates" | "settings";
+export type AppView =
+  | "library"
+  | "playlists"
+  | "review"
+  | "duplicates"
+  | "settings";
 
 export type TrackStatus =
   | "pending"
@@ -354,4 +359,60 @@ export interface DependencyUpdateInfo {
 export interface RuntimeDependencyUpdates {
   ffmpeg: DependencyUpdateInfo;
   ytdlp: DependencyUpdateInfo;
+}
+
+export interface PlaylistTrackRef {
+  id: string;
+  filePath: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSecs?: number;
+  format: string;
+  bpm?: number;
+  initialKey?: string;
+  artworkUrl?: string;
+  localArtworkPath?: string;
+  embeddedArtworkPath?: string;
+}
+
+export interface PlaylistTrackInput {
+  filePath: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSecs?: number;
+  format: string;
+  bpm?: number;
+  initialKey?: string;
+  artworkUrl?: string;
+  localArtworkPath?: string;
+  embeddedArtworkPath?: string;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  description?: string;
+  order: number;
+  createdAt: number;
+  updatedAt: number;
+  tracks: PlaylistTrackRef[];
+}
+
+export type M3u8TargetMode = "itunes_music" | "psp_relative";
+
+export interface M3u8ExportResult {
+  exportedFiles: string[];
+  outputDirectory: string;
+  trackCount: number;
+  mode: M3u8TargetMode;
+}
+
+export type LibraryIndexFormat = "json" | "csv";
+
+export interface LibraryIndexExportResult {
+  filePath: string;
+  format: LibraryIndexFormat;
+  entryCount: number;
 }

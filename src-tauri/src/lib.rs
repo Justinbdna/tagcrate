@@ -8,6 +8,7 @@ pub mod key_detect;
 pub mod migration;
 pub mod models;
 pub mod pipeline;
+pub mod playlists;
 pub mod process_util;
 pub mod scanner;
 pub mod tagger;
@@ -1265,6 +1266,172 @@ fn sync_window_appearance(
 }
 
 #[tauri::command]
+fn list_playlists(app: tauri::AppHandle) -> Result<Vec<playlists::Playlist>, String> {
+    playlists::list_playlists(&app)
+}
+
+#[tauri::command]
+async fn create_playlist(
+    app: tauri::AppHandle,
+    name: String,
+    description: Option<String>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || playlists::create_playlist(&app, &name, description))
+        .await
+        .map_err(|err| format!("Erreur interne de création de playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn rename_playlist(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    name: String,
+    description: Option<String>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::rename_playlist(&app, &playlist_id, &name, description)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de renommage de playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn delete_playlist(
+    app: tauri::AppHandle,
+    playlist_id: String,
+) -> Result<Vec<playlists::Playlist>, String> {
+    tauri::async_runtime::spawn_blocking(move || playlists::delete_playlist(&app, &playlist_id))
+        .await
+        .map_err(|err| format!("Erreur interne de suppression de playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn reorder_playlists(
+    app: tauri::AppHandle,
+    ordered_ids: Vec<String>,
+) -> Result<Vec<playlists::Playlist>, String> {
+    tauri::async_runtime::spawn_blocking(move || playlists::reorder_playlists(&app, &ordered_ids))
+        .await
+        .map_err(|err| format!("Erreur interne de réorganisation des playlists : {err}"))?
+}
+
+#[tauri::command]
+async fn add_tracks_to_playlist(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    tracks: Vec<playlists::PlaylistTrackInput>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::add_tracks_to_playlist(&app, &playlist_id, tracks)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'ajout à la playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn remove_track_from_playlist(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    track_entry_id: String,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::remove_track_from_playlist(&app, &playlist_id, &track_entry_id)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de retrait de la playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn reorder_playlist_tracks(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    ordered_track_ids: Vec<String>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::reorder_playlist_tracks(&app, &playlist_id, &ordered_track_ids)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de réorganisation des pistes : {err}"))?
+}
+
+#[tauri::command]
+async fn transfer_track_between_playlists(
+    app: tauri::AppHandle,
+    source_playlist_id: String,
+    target_playlist_id: String,
+    track_entry_id: String,
+    copy: bool,
+) -> Result<Vec<playlists::Playlist>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::transfer_track_between_playlists(
+            &app,
+            &source_playlist_id,
+            &target_playlist_id,
+            &track_entry_id,
+            copy,
+        )
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de transfert inter-playlists : {err}"))?
+}
+
+#[tauri::command]
+async fn export_playlist_m3u8(
+    app: tauri::AppHandle,
+    playlist_id: Option<String>,
+    mode: playlists::M3u8TargetMode,
+    target_dir: Option<String>,
+    export_dir: Option<String>,
+) -> Result<playlists::M3u8ExportResult, String> {
+    let store_path = playlists::resolve_playlists_file_path(Some(&app));
+    let output_dir = if let Some(custom) = target_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        PathBuf::from(custom)
+    } else {
+        resolve_export_root(&app, export_dir.as_deref())?.join(playlists::PLAYLISTS_EXPORT_SUBDIR)
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::export_playlists_m3u8_at_path(
+            &store_path,
+            &output_dir,
+            playlist_id.as_deref(),
+            mode,
+        )
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'export .m3u8 : {err}"))?
+}
+
+#[tauri::command]
+async fn export_library_index(
+    app: tauri::AppHandle,
+    tracks: Vec<AudioTrackItem>,
+    format: playlists::LibraryIndexFormat,
+    target_dir: Option<String>,
+    export_dir: Option<String>,
+) -> Result<playlists::LibraryIndexExportResult, String> {
+    let output_dir = if let Some(custom) = target_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        PathBuf::from(custom)
+    } else {
+        resolve_export_root(&app, export_dir.as_deref())?.join(playlists::PLAYLISTS_EXPORT_SUBDIR)
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::export_library_index_to_dir(&tracks, &output_dir, format)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'export de l'index bibliothèque : {err}"))?
+}
+
+#[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
@@ -1339,6 +1506,17 @@ pub fn run() {
             clear_session_cache,
             detect_track_key,
             detect_duplicate_groups,
+            list_playlists,
+            create_playlist,
+            rename_playlist,
+            delete_playlist,
+            reorder_playlists,
+            add_tracks_to_playlist,
+            remove_track_from_playlist,
+            reorder_playlist_tracks,
+            transfer_track_between_playlists,
+            export_playlist_m3u8,
+            export_library_index,
             sync_window_appearance,
             exit_app
         ])

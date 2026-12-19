@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileAudio2,
   FolderOpen,
+  ListPlus,
   Loader2,
   Music,
   Pencil,
@@ -18,10 +19,12 @@ import {
   X,
 } from "lucide-react";
 import { toLocalAssetUrl } from "../../services/tauriBridge";
+import { AddToPlaylistPopover } from "../playlists/AddToPlaylistPopover";
 import type {
   AudioTrackItem,
   DuplicateGroup,
   KeyFormat,
+  Playlist,
   TrackStatus,
 } from "../../types/track";
 import {
@@ -48,6 +51,9 @@ interface TrackQueueListProps {
   isResumedSession?: boolean;
   keyFormat?: KeyFormat;
   proDjMode?: boolean;
+  playlists?: Playlist[];
+  onAddTracksToPlaylist?: (playlistId: string, tracks: AudioTrackItem[]) => void;
+  onCreatePlaylistAndAddTracks?: (name: string, tracks: AudioTrackItem[]) => void;
 }
 
 function getHumanReviewSubline(track: AudioTrackItem): string {
@@ -103,12 +109,15 @@ interface TrackQueueRowProps {
   proDjMode: boolean;
   artworkSrc?: string;
   isArtworkBroken: boolean;
+  isSelected: boolean;
+  onToggleSelect: (id: string) => void;
   onArtworkError: (src: string) => void;
   onOpenDuplicates: (groupKey?: string) => void;
   onOpenReviewTrack: (id: string) => void;
   onRevealExportedFile: (path: string) => void;
   onLookupTrack: (id: string) => void;
   onRemoveTrack: (id: string) => void;
+  onOpenPlaylistPicker: (track: AudioTrackItem, anchorEl: HTMLElement) => void;
 }
 
 const TrackQueueRow = memo(function TrackQueueRow({
@@ -124,12 +133,15 @@ const TrackQueueRow = memo(function TrackQueueRow({
   proDjMode,
   artworkSrc,
   isArtworkBroken,
+  isSelected,
+  onToggleSelect,
   onArtworkError,
   onOpenDuplicates,
   onOpenReviewTrack,
   onRevealExportedFile,
   onLookupTrack,
   onRemoveTrack,
+  onOpenPlaylistPicker,
 }: TrackQueueRowProps) {
   const badge =
     track.status === "completed" && track.exportedPath
@@ -157,11 +169,24 @@ const TrackQueueRow = memo(function TrackQueueRow({
   return (
     <li
       style={{ transform: `translateY(${translateY}px)` }}
-      className="group absolute left-0 top-0 grid h-[60px] w-full grid-cols-[34px_minmax(0,1fr)_72px_78px_106px_96px] items-center gap-3 rounded-[14px] px-2.5 py-2.5 transition-colors hover:bg-[var(--content-card-hover)]"
+      className={`group absolute left-0 top-0 grid h-[60px] w-full grid-cols-[54px_minmax(0,1fr)_70px_78px_106px_124px] items-center gap-3 rounded-[14px] px-2.5 py-2.5 transition-colors ${
+        isSelected
+          ? "bg-sky-500/12"
+          : "hover:bg-[var(--content-card-hover)]"
+      }`}
     >
-      <span className="text-center text-[11.5px] font-medium tabular-nums text-muted">
-        {index + 1}
-      </span>
+      <div className="flex items-center justify-center gap-1.5">
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={() => onToggleSelect(track.id)}
+          aria-label={`Sélectionner ${track.fileName}`}
+          className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-sky-500"
+        />
+        <span className="numeric-tabular w-5 text-center text-[11.5px] font-medium text-muted">
+          {index + 1}
+        </span>
+      </div>
 
       <div className="flex min-w-0 items-center gap-3">
         <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[var(--content-border)] bg-[var(--content-card-bg)] shadow-sm">
@@ -246,7 +271,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
         {track.extension}
       </span>
 
-      <span className="text-right text-[12px] tabular-nums text-secondary">
+      <span className="numeric-tabular text-right text-[12px] text-secondary">
         {formatFileSize(track.sizeBytes)}
       </span>
 
@@ -283,6 +308,16 @@ const TrackQueueRow = memo(function TrackQueueRow({
       </div>
 
       <div className="flex items-center justify-end gap-1">
+        <button
+          type="button"
+          onClick={(e) => onOpenPlaylistPicker(track, e.currentTarget)}
+          title="Ajouter à une playlist"
+          aria-label={`Ajouter ${track.fileName} à une playlist`}
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] text-secondary transition-colors hover:bg-sky-500/15 hover:text-sky-400"
+        >
+          <ListPlus className="h-3.5 w-3.5" />
+        </button>
+
         <button
           type="button"
           onClick={() => onOpenReviewTrack(track.id)}
@@ -345,11 +380,21 @@ export function TrackQueueList({
   isResumedSession = false,
   keyFormat = "camelot",
   proDjMode = false,
+  playlists = [],
+  onAddTracksToPlaylist,
+  onCreatePlaylistAndAddTracks,
 }: TrackQueueListProps) {
   const isBusy = isScanning || isRunningBatch;
   const [query, setQuery] = useState("");
   const [selectedExt, setSelectedExt] = useState<string>("ALL");
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [playlistPicker, setPlaylistPicker] = useState<{
+    anchorEl: HTMLElement;
+    tracks: AudioTrackItem[];
+  } | null>(null);
   const formatMenuRef = useRef<HTMLDivElement | null>(null);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const [brokenArtworkUrls, setBrokenArtworkUrls] = useState<Set<string>>(
@@ -364,6 +409,45 @@ export function TrackQueueList({
       return next;
     });
   }, []);
+
+  const handleToggleSelectTrack = useCallback((id: string) => {
+    setSelectedTrackIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenPlaylistPicker = useCallback(
+    (track: AudioTrackItem, anchorEl: HTMLElement) => {
+      setPlaylistPicker((prev) =>
+        prev?.anchorEl === anchorEl ? null : { anchorEl, tracks: [track] },
+      );
+    },
+    [],
+  );
+
+  // Drop deleted track IDs from selection
+  useEffect(() => {
+    setSelectedTrackIds((prev) => {
+      if (prev.size === 0) return prev;
+      const existing = new Set(tracks.map((t) => t.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (existing.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [tracks]);
 
   useEffect(() => {
     if (!formatMenuOpen) return;
@@ -427,6 +511,27 @@ export function TrackQueueList({
     });
   }, [tracks, query, selectedExt]);
 
+  const allFilteredSelected =
+    filteredTracks.length > 0 &&
+    filteredTracks.every((t) => selectedTrackIds.has(t.id));
+
+  const selectedTracks = useMemo(
+    () => tracks.filter((t) => selectedTrackIds.has(t.id)),
+    [tracks, selectedTrackIds],
+  );
+
+  const handleToggleSelectAllVisible = () => {
+    setSelectedTrackIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const t of filteredTracks) next.delete(t.id);
+      } else {
+        for (const t of filteredTracks) next.add(t.id);
+      }
+      return next;
+    });
+  };
+
   const rowVirtualizer = useVirtualizer({
     count: filteredTracks.length,
     getScrollElement: () => listContainerRef.current,
@@ -443,7 +548,7 @@ export function TrackQueueList({
     <section className="content-surface flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px]">
       {/* Toolbar inside content surface */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--content-divider)] px-5 py-3.5">
-        <div className="flex min-w-[220px] flex-1 items-center gap-2.5 rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-3.5 py-2">
+        <div className="flex min-w-[220px] flex-1 items-center gap-2.5 rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-3.5 py-2 focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/40">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted" />
           <input
             type="text"
@@ -471,9 +576,9 @@ export function TrackQueueList({
             onClick={() => setFormatMenuOpen((prev) => !prev)}
             aria-haspopup="listbox"
             aria-expanded={formatMenuOpen}
-            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-semibold text-primary"
+            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-semibold text-primary"
           >
-            <span className="tabular-nums">{activeFormatLabel}</span>
+            <span className="numeric-tabular">{activeFormatLabel}</span>
             <ChevronDown
               className={`h-3.5 w-3.5 text-secondary transition-transform duration-150 ${
                 formatMenuOpen ? "rotate-180" : ""
@@ -485,7 +590,7 @@ export function TrackQueueList({
             <div
               role="listbox"
               aria-label="Filtrer par format audio"
-              className="modal-surface absolute left-0 top-full z-30 mt-1.5 min-w-[164px] rounded-[16px] p-1.5"
+              className="modal-surface origin-top-left absolute left-0 top-full z-30 mt-1.5 min-w-[164px] rounded-[16px] p-1.5"
             >
               <button
                 type="button"
@@ -540,6 +645,34 @@ export function TrackQueueList({
 
         {/* Quick queue actions */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {selectedTracks.length > 0 && onAddTracksToPlaylist && (
+            <div className="flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/12 py-0.5 pl-2.5 pr-1">
+              <span className="numeric-tabular whitespace-nowrap text-[11.5px] font-semibold text-primary">
+                {selectedTracks.length} sélect.
+              </span>
+              <button
+                type="button"
+                onClick={(e) =>
+                  setPlaylistPicker({
+                    anchorEl: e.currentTarget,
+                    tracks: selectedTracks,
+                  })
+                }
+                className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold"
+              >
+                <ListPlus className="h-3 w-3" />
+                <span>Playlist</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedTrackIds(new Set())}
+                aria-label="Effacer la sélection"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-secondary hover:bg-white/10 hover:text-primary"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
           {duplicateGroups.length > 0 && (() => {
             const hasMultiples = duplicateGroups.some(
               (group) => group.trackIds.length >= 3,
@@ -569,7 +702,7 @@ export function TrackQueueList({
             onClick={onPickFolder}
             disabled={isBusy}
             title="Ajouter un autre dossier"
-            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
             <span>+ Dossier</span>
@@ -579,7 +712,7 @@ export function TrackQueueList({
             onClick={onPickFiles}
             disabled={isBusy}
             title="Ajouter des fichiers individuels"
-            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FileAudio2 className="h-3.5 w-3.5 text-indigo-400" />
             <span>+ Fichiers</span>
@@ -589,7 +722,7 @@ export function TrackQueueList({
             onClick={onClearAll}
             disabled={isBusy}
             title="Vider la file d'attente"
-            className="btn-semantic-danger flex cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn-semantic-danger flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Vider</span>
@@ -598,8 +731,17 @@ export function TrackQueueList({
       </div>
 
       {/* Column Headers */}
-      <div className="grid grid-cols-[34px_minmax(0,1fr)_72px_78px_106px_96px] items-center gap-3 border-b border-[var(--content-divider)] px-5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted">
-        <span className="text-center">#</span>
+      <div className="grid grid-cols-[54px_minmax(0,1fr)_70px_78px_106px_124px] items-center gap-3 border-b border-[var(--content-divider)] px-5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted">
+        <div className="flex items-center justify-center gap-1.5">
+          <input
+            type="checkbox"
+            checked={allFilteredSelected}
+            onChange={handleToggleSelectAllVisible}
+            aria-label="Sélectionner toutes les pistes affichées"
+            className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-sky-500"
+          />
+          <span className="w-5 text-center">#</span>
+        </div>
         <span>Fichier audio &amp; aperçu métadonnées</span>
         <span>Format</span>
         <span className="text-right">Taille</span>
@@ -651,18 +793,48 @@ export function TrackQueueList({
                     Boolean(artworkSrc) &&
                     brokenArtworkUrls.has(artworkSrc as string)
                   }
+                  isSelected={selectedTrackIds.has(track.id)}
+                  onToggleSelect={handleToggleSelectTrack}
                   onArtworkError={handleArtworkError}
                   onOpenDuplicates={onOpenDuplicates}
                   onOpenReviewTrack={onOpenReviewTrack}
                   onRevealExportedFile={onRevealExportedFile}
                   onLookupTrack={onLookupTrack}
                   onRemoveTrack={onRemoveTrack}
+                  onOpenPlaylistPicker={handleOpenPlaylistPicker}
                 />
               );
             })}
           </ul>
         )}
       </div>
+
+      <AddToPlaylistPopover
+        anchorEl={playlistPicker?.anchorEl ?? null}
+        playlists={playlists}
+        title={
+          playlistPicker && playlistPicker.tracks.length > 1
+            ? `Ajouter ${playlistPicker.tracks.length} pistes à une playlist`
+            : "Ajouter à une playlist"
+        }
+        onSelectPlaylist={(playlistId) => {
+          if (playlistPicker && onAddTracksToPlaylist) {
+            onAddTracksToPlaylist(playlistId, playlistPicker.tracks);
+            if (playlistPicker.tracks.length > 1) {
+              setSelectedTrackIds(new Set());
+            }
+          }
+        }}
+        onCreateAndAdd={(name) => {
+          if (playlistPicker && onCreatePlaylistAndAddTracks) {
+            onCreatePlaylistAndAddTracks(name, playlistPicker.tracks);
+            if (playlistPicker.tracks.length > 1) {
+              setSelectedTrackIds(new Set());
+            }
+          }
+        }}
+        onClose={() => setPlaylistPicker(null)}
+      />
     </section>
   );
 }

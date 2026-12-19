@@ -8,6 +8,8 @@ venv/
 # Runtime local state & cache
 cache.json
 **/cache.json
+playlists.json
+**/playlists.json
 
 # Dependencies & Build outputs
 node_modules/

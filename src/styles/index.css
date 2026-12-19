@@ -273,6 +273,17 @@
     -moz-osx-font-smoothing: grayscale;
     transition: background-color 280ms ease, color 220ms ease;
   }
+
+  /* Accessibilité Apple HIG / UI Craft : anneau :focus-visible net et préservé */
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Chiffres tabulaires à zéros barrés pour compteurs, durées, BPM et tailles */
+.numeric-tabular {
+  font-variant-numeric: tabular-nums slashed-zero;
 }
 
 /* Living Ambient Mesh Canvas behind Floating Liquid Glass */
@@ -340,7 +351,9 @@
 }
 
 .liquid-glass-pill:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
 }
 
 /* Active Elevated Lens Indicator (Segmented Control / Nav Active Item) */
@@ -377,7 +390,9 @@
 }
 
 .liquid-glass-primary:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
 }
 
 /* Foundational Content Surface (Lists, Tables, Main Workspace Body) */
@@ -568,4 +583,16 @@ html.light[data-glass-tint="clear"] .content-surface {
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
+}
+
+/* Apple HIG : respect de prefers-reduced-motion sans désactiver le Liquid Glass */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 120ms !important;
+  }
 }

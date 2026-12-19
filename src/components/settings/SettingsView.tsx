@@ -425,7 +425,7 @@ export function SettingsView({
   return (
     <section className="content-surface custom-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-[24px] p-5">
       {/* Appearance & Pro/DJ Mode Section */}
-      <div className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
+      <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
           <Sparkles className="h-4 w-4 text-sky-400" />
           <h3>Apparence Liquid Glass</h3>
@@ -449,7 +449,7 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={() => onSelectTheme("dark")}
-                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
+                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
                   theme === "dark"
                     ? "text-primary"
                     : "text-secondary hover:text-primary"
@@ -461,7 +461,7 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={() => onSelectTheme("light")}
-                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
+                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
                   theme === "light"
                     ? "text-primary"
                     : "text-secondary hover:text-primary"
@@ -492,7 +492,7 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={() => onSelectGlassTint("clear")}
-                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
+                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
                   glassTint === "clear"
                     ? "text-primary"
                     : "text-secondary hover:text-primary"
@@ -503,7 +503,7 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={() => onSelectGlassTint("tinted")}
-                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
+                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
                   glassTint === "tinted"
                     ? "text-primary"
                     : "text-secondary hover:text-primary"
@@ -554,7 +554,7 @@ export function SettingsView({
       </div>
 
       {/* Export Architecture Section */}
-      <div className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
+      <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
             <ShieldCheck className="text-semantic-success h-4 w-4" />
@@ -573,7 +573,7 @@ export function SettingsView({
               type="button"
               onClick={onPickExportDir}
               title="Choisir un dossier de destination (disque externe, clé USB, PSP…)"
-              className="liquid-glass-pill flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-primary"
+              className="liquid-glass-pill flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-primary"
             >
               <FolderOpen className="h-3 w-3 text-sky-400" />
               <span>Changer…</span>
@@ -632,7 +632,7 @@ export function SettingsView({
       </div>
 
       {/* Hardware Profile & FFmpeg Audio Mode Section */}
-      <div className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
+      <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
             <Cpu className="h-4 w-4 text-sky-400" />
@@ -877,7 +877,7 @@ export function SettingsView({
       </div>
 
       {/* Essential Components Section (Minimalist: 2 clean rows — FFmpeg & yt-dlp) */}
-      <div className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
+      <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
             <Wrench className="text-semantic-info h-4 w-4" />
@@ -889,7 +889,7 @@ export function SettingsView({
             onClick={onCheckDepsUpdates}
             title="Vérifier les mises à jour disponibles"
             aria-label="Vérifier les mises à jour disponibles"
-            className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-secondary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-secondary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3 w-3 ${isCheckingDepsUpdates ? "animate-spin" : ""}`}
@@ -1058,7 +1058,7 @@ export function SettingsView({
       {/* API Keys & Lyrics Section (Clean & Minimalist) */}
       <form
         onSubmit={handleSaveSubmit}
-        className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4"
+        className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">

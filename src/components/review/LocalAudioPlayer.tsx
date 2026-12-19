@@ -138,9 +138,10 @@ export function LocalAudioPlayer({
 
   const handleSeek = (nextTime: number) => {
     const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = nextTime;
-    setCurrentTime(nextTime);
+    if (!audio || displayDuration <= 0) return;
+    const clamped = Math.max(0, Math.min(nextTime, displayDuration));
+    audio.currentTime = clamped;
+    setCurrentTime(clamped);
   };
 
   const toggleMute = () => {
@@ -240,10 +241,14 @@ export function LocalAudioPlayer({
           <input
             type="range"
             min={0}
-            max={duration > 0 ? duration : 100}
+            max={displayDuration > 0 ? displayDuration : 100}
             step={0.1}
-            value={duration > 0 ? currentTime : 0}
-            disabled={!isNative || duration <= 0}
+            value={
+              displayDuration > 0
+                ? Math.min(currentTime, displayDuration)
+                : 0
+            }
+            disabled={!isNative || displayDuration <= 0}
             onChange={(e) => handleSeek(Number(e.target.value))}
             aria-label="Position de lecture"
             className="h-1.5 min-w-0 flex-1 cursor-pointer accent-sky-400 disabled:cursor-default disabled:opacity-45"

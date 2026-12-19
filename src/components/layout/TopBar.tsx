@@ -12,20 +12,20 @@ interface TopBarProps {
 
 const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
   library: {
-    title: "Bibliothèque Audio",
+    title: "Bibliothèque audio",
     subtitle: "Glissez vos dossiers ou morceaux pour préparer le tagging",
   },
   review: {
-    title: "File de Révision",
+    title: "File de révision",
     subtitle: "Édition manuelle des titres ambigus et versions alternatives",
   },
   duplicates: {
-    title: "Comparateur Multiples",
+    title: "Comparateur multiples",
     subtitle: "Écoutez et arbitrez vos doublons et multiples",
   },
   settings: {
     title: "Paramètres",
-    subtitle: "Apparence Liquid Glass, mode d'export et clés API locales",
+    subtitle: "Apparence, profil d'export et clés API locales",
   },
 };
 

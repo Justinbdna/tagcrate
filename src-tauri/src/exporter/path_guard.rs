@@ -2,8 +2,11 @@
 //! nettoyage des caractères interdits (`< > : " / \ | ? *`), noms réservés Windows,
 //! et routage Plat / Dynamique (`SPECIFICATIONS.md` §5.2).
 
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+static EXPORT_PATH_RESERVE_LOCK: Mutex<()> = Mutex::new(());
 
 use crate::models::{ExportMode, HardwareProfile, TrackMetadata};
 use crate::tagger::sanitizer::{SanitizeLevel, sanitize_path_segment_for_level};
@@ -213,6 +216,105 @@ pub fn resolve_non_colliding_path(desired_path: &Path, source_path: &Path) -> Pa
     }
 
     desired_path.to_path_buf()
+}
+
+/// Réserve atomiquement un chemin d'export sans collision en créant un fichier sentinelle
+/// exclusif (`create_new(true)`) sous verrou global.
+///
+/// Élimine toute race condition entre workers d'export parallèles sous Windows et macOS.
+pub fn reserve_non_colliding_path(
+    desired_path: &Path,
+    source_path: &Path,
+) -> Result<PathBuf, String> {
+    let _guard = EXPORT_PATH_RESERVE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let parent = desired_path.parent().ok_or_else(|| {
+        format!(
+            "Impossible de déterminer le dossier parent pour {}",
+            desired_path.display()
+        )
+    })?;
+    fs::create_dir_all(parent).map_err(|err| {
+        format!(
+            "Impossible de créer le dossier d'export {} : {err}",
+            parent.display()
+        )
+    })?;
+
+    let try_claim = |candidate: &Path| -> Result<bool, String> {
+        if paths_refer_to_same_file(candidate, source_path) {
+            return Ok(false);
+        }
+        match OpenOptions::new().write(true).create_new(true).open(candidate) {
+            Ok(_) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(err) => Err(format!(
+                "Impossible de réserver le chemin d'export {} : {err}",
+                candidate.display()
+            )),
+        }
+    };
+
+    if try_claim(desired_path)? {
+        return Ok(desired_path.to_path_buf());
+    }
+
+    let ext = desired_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    let stem = desired_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("track");
+
+    let parent_len = parent.to_string_lossy().chars().count();
+    let ext_len = ext.chars().count();
+
+    for counter in 1..10_000 {
+        let suffix = format!(" ({counter})");
+        let overhead = parent_len + 1 + suffix.chars().count() + ext_len;
+        let max_stem = 255usize.saturating_sub(overhead).max(4);
+        let safe_stem = if stem.chars().count() > max_stem {
+            stem.chars().take(max_stem).collect::<String>()
+        } else {
+            stem.to_string()
+        };
+
+        let candidate = parent.join(format!("{safe_stem}{suffix}{ext}"));
+        if try_claim(&candidate)? {
+            return Ok(candidate);
+        }
+    }
+
+    Err(format!(
+        "Impossible de trouver un nom disponible pour {}",
+        desired_path.display()
+    ))
+}
+
+/// Remplace le fichier sentinelle réservé par le fichier finalisé (sûr sous Windows).
+pub fn commit_temp_to_reserved(work_path: &Path, reserved_dest: &Path) -> Result<(), String> {
+    let _guard = EXPORT_PATH_RESERVE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    #[cfg(target_os = "windows")]
+    {
+        if reserved_dest.exists() {
+            let _ = fs::remove_file(reserved_dest);
+        }
+    }
+
+    fs::rename(work_path, reserved_dest).map_err(|err| {
+        format!(
+            "Impossible de finaliser l'export vers {} : {err}",
+            reserved_dest.display()
+        )
+    })
 }
 
 #[cfg(test)]

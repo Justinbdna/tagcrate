@@ -65,8 +65,10 @@ pub const GENERIC_FOLDER_NAMES: &[&str] = &[
     "shared",
     "partage",
     "icloud drive",
-    "TagCrate export",
-    "TagCrate",
+    "tagcrate export",
+    "tagcrate",
+    "tagmaster dj export",
+    "tagmaster dj",
     "export",
     "exports",
     "import",
@@ -1111,5 +1113,20 @@ mod tests {
             clean_filename_stem("Bad_Gyal_-_Chulo_pt_2.mp3"),
             "Bad Gyal - Chulo pt 2"
         );
+    }
+
+    #[test]
+    fn recognizes_tagcrate_export_folders_in_lowercase() {
+        assert!(is_generic_folder_name(&normalize_for_match("TagCrate")));
+        assert!(is_generic_folder_name(&normalize_for_match(
+            "TagCrate_Export"
+        )));
+        assert!(is_generic_folder_name(&normalize_for_match(
+            "Tagmaster DJ"
+        )));
+        assert!(is_generic_folder_name(&normalize_for_match(
+            "Tagmaster_DJ_Export"
+        )));
+        assert!(!is_generic_folder_name(&normalize_for_match("Daft Punk")));
     }
 }

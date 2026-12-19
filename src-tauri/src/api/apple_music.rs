@@ -726,16 +726,10 @@ fn build_lookup_result(
         }
     } else {
         let candidates = rank_fallback_candidates(pool, &parsed, MAX_FALLBACK_CANDIDATES);
-        let reason = if parsed.artist_hint.is_none() {
-            format!(
-                "Requête « {} » sans artiste détecté — aucune correspondance fiable (US/UK/FR).",
-                parsed.search_term
-            )
+        let reason = if !candidates.is_empty() {
+            "Suggestions disponibles".to_string()
         } else {
-            format!(
-                "Requête « {} » — aucune correspondance fiable trouvée sur Apple Music (US/UK/FR).",
-                parsed.search_term
-            )
+            "À réviser".to_string()
         };
 
         MetadataLookupResult {
@@ -781,7 +775,7 @@ pub async fn search_track(
             candidates: Vec::new(),
             detected_keyword: Some(kw.to_string()),
             reason: Some(format!(
-                "Mot-clé protégé « {kw} » détecté : Apple Music bloqué pour éviter d'écraser par une version studio (yt-dlp / révision manuelle)."
+                "Version protégée (« {kw} ») — à vérifier."
             )),
         });
     }
@@ -1227,9 +1221,7 @@ mod tests {
         assert!(result.metadata.is_none());
         assert!(!result.candidates.is_empty());
         let reason = result.reason.expect("reason expected");
-        assert!(reason.contains("T mimi"));
-        assert!(reason.contains("sans artiste détecté"));
-        assert!(reason.contains("US/UK/FR"));
+        assert_eq!(reason, "Suggestions disponibles");
     }
 
     #[test]

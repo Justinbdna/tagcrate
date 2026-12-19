@@ -7,12 +7,17 @@ pub enum ExportMode {
     Dynamic,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportFormatMode {
     #[default]
+    #[serde(alias = "original")]
     Passthrough,
+    #[serde(alias = "mp3_320")]
     ForceMp3,
+    Mp3192,
+    Mp3128,
+    Aac256,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -153,6 +158,24 @@ pub struct ExistingTrackTags {
     pub artist: Option<String>,
     pub album_artist: Option<String>,
     pub album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_compilation: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyrics: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced_lyrics: Option<String>,
     pub tag_count: usize,
     pub has_dirty_tags: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,6 +294,10 @@ pub struct ManualExportInput {
     pub artwork_url: Option<String>,
     pub local_artwork_path: Option<String>,
     pub source: Option<MetadataSource>,
+    #[serde(default)]
+    pub lyrics: Option<String>,
+    #[serde(default)]
+    pub synced_lyrics: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -369,6 +396,8 @@ pub struct ApiKeysSettings {
     #[serde(default)]
     pub has_discogs_token: bool,
     pub env_file_path: String,
+    #[serde(default)]
+    pub storage_backend: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

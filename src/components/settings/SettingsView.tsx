@@ -38,7 +38,6 @@ import type {
   ExportFormatMode,
   ExportMode,
   FfmpegStatus,
-  GlassTint,
   HardwareProfile,
   KeyFormat,
   RuntimeDependenciesStatus,
@@ -54,8 +53,8 @@ import { ESSENTIAL_TOOLS_META } from "../modals/WelcomeDepsModal";
 interface SettingsViewProps {
   theme: ThemeMode;
   onSelectTheme: (theme: ThemeMode) => void;
-  glassTint: GlassTint;
-  onSelectGlassTint: (tint: GlassTint) => void;
+  proDjMode: boolean;
+  onToggleProDjMode: (enabled: boolean) => void;
   exportMode: ExportMode;
   onSelectExportMode: (mode: ExportMode) => void;
   exportDirPath: string;
@@ -83,14 +82,83 @@ interface SettingsViewProps {
   appVersion: string;
 }
 
+function parseNumericVersion(raw?: string): number[] | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^[vVnN]+/, "");
+  const core = cleaned.split(/[-+\s]/)[0]?.trim();
+  if (!core) return null;
+  const parts = core.split(".");
+  const nums: number[] = [];
+  for (const seg of parts) {
+    if (!/^\d+$/.test(seg)) return null;
+    nums.push(Number.parseInt(seg, 10));
+  }
+  return nums.length > 0 ? nums : null;
+}
+
+function isRemoteVersionStrictlyNewer(
+  installed?: string,
+  latest?: string,
+): boolean | null {
+  const a = parseNumericVersion(installed);
+  const b = parseNumericVersion(latest);
+  if (!a || !b) return null;
+  const maxLen = Math.max(a.length, b.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const va = a[i] ?? 0;
+    const vb = b[i] ?? 0;
+    if (vb > va) return true;
+    if (vb < va) return false;
+  }
+  return false;
+}
+
+const AUDIO_FORMAT_OPTIONS: ReadonlyArray<{
+  id: ExportFormatMode;
+  label: string;
+  title: string;
+  pspSupported: boolean;
+}> = [
+  {
+    id: "passthrough",
+    label: "Original",
+    title: "Conserve le format source sans ré-encodage inutile",
+    pspSupported: false,
+  },
+  {
+    id: "force_mp3",
+    label: "MP3 320k",
+    title: "MP3 CBR 320 kbps · 44,1 kHz stéréo (qualité maximale)",
+    pspSupported: true,
+  },
+  {
+    id: "mp3_192",
+    label: "MP3 192k",
+    title: "MP3 CBR 192 kbps · 44,1 kHz stéréo (compromis taille / qualité)",
+    pspSupported: true,
+  },
+  {
+    id: "mp3_128",
+    label: "MP3 128k",
+    title: "MP3 CBR 128 kbps · 44,1 kHz stéréo (poids léger pour baladeurs)",
+    pspSupported: true,
+  },
+  {
+    id: "aac_256",
+    label: "AAC 256k (M4A)",
+    title: "AAC-LC 256 kbps en conteneur M4A · 44,1 kHz (Apple / iPod)",
+    pspSupported: false,
+  },
+];
+
 const HARDWARE_PROFILE_INFO: Record<
   HardwareProfile,
   { title: string; bullets: string[] }
 > = {
   standard: {
-    title: "Standard (Mac / iPhone / DJ)",
+    title: "Standard (Mac / Windows / iPhone / DJ)",
     bullets: [
-      "Audio conservé au format d'origine",
+      "Respecte exactement le format audio choisi",
       "Pochette HD jusqu'à 1000 × 1000 px",
       "Paroles synchronisées SYLT + USLT + .lrc",
       "Tags UTF-8 complets (ID3v2.4)",
@@ -99,19 +167,19 @@ const HARDWARE_PROFILE_INFO: Record<
   ipod: {
     title: "iPod Classic / Nano / Touch",
     bullets: [
-      "MP3/M4A conservés · FLAC/WAV convertis en MP3 320k",
-      "Pochette JPEG baseline max 600 × 600 px",
+      "MP3 / M4A (AAC) natifs · FLAC / WAV convertis en MP3 320k",
+      "Pochette JPEG baseline carrée max 500 × 500 px",
       "Sanitizer FAT32 (sans emojis ni caractères risqués)",
-      "Tags ID3v2.3 compatibles iTunes / iPod",
+      "Tags ID3v2.3 stricts (UTF-16 BOM) compatibles iTunes / iPod",
     ],
   },
   psp: {
     title: "PlayStation Portable (PSP)",
     bullets: [
-      "Conversion forcée MP3 CBR 320 kbps · 44,1 kHz",
-      "Pochette JPEG baseline max 400 × 400 px",
+      "Encodage MP3 CBR (320 / 192 / 128 kbps) · 44,1 kHz stéréo",
+      "Pochette JPEG baseline carrée max 500 × 500 px",
       "Sanitizer ASCII strict (Memory Stick Pro Duo)",
-      "ID3v2.3 épuré pour XMB (sans .lrc)",
+      "ID3v2.3 strict (UTF-16 BOM) épuré pour XMB (sans .lrc)",
     ],
   },
 };
@@ -145,8 +213,8 @@ const NORMALIZATION_OPTIONS: ReadonlyArray<{
 export function SettingsView({
   theme,
   onSelectTheme,
-  glassTint,
-  onSelectGlassTint,
+  proDjMode,
+  onToggleProDjMode,
   exportMode,
   onSelectExportMode,
   exportDirPath,
@@ -177,7 +245,7 @@ export function SettingsView({
   const [hasGeniusKey, setHasGeniusKey] = useState(false);
   const [discogsToken, setDiscogsToken] = useState("");
   const [hasDiscogsToken, setHasDiscogsToken] = useState(false);
-  const [envFilePath, setEnvFilePath] = useState(".env");
+  const [storageBackend, setStorageBackend] = useState("Coffre-fort système");
   const [showGeniusKey, setShowGeniusKey] = useState(false);
   const [showDiscogsToken, setShowDiscogsToken] = useState(false);
   const [showGeniusGuide, setShowGeniusGuide] = useState(false);
@@ -230,8 +298,8 @@ export function SettingsView({
         setHasGeniusKey(settings.hasGeniusApiKey);
         setDiscogsToken(settings.discogsToken);
         setHasDiscogsToken(settings.hasDiscogsToken);
-        if (settings.envFilePath) {
-          setEnvFilePath(settings.envFilePath);
+        if (settings.storageBackend || settings.envFilePath) {
+          setStorageBackend(settings.storageBackend || settings.envFilePath);
         }
       })
       .catch(() => {
@@ -267,7 +335,7 @@ export function SettingsView({
     if (!isTauriEnvironment()) {
       setSaveFeedback({
         kind: "error",
-        text: "La sauvegarde dans .env nécessite l'application desktop Tauri.",
+        text: "Le stockage sécurisé des clés nécessite l'application desktop Tauri.",
       });
       return;
     }
@@ -278,14 +346,14 @@ export function SettingsView({
       const updated = await saveGeniusApiKey(nextValue);
       setGeniusKey(updated.geniusApiKey);
       setHasGeniusKey(updated.hasGeniusApiKey);
-      if (updated.envFilePath) {
-        setEnvFilePath(updated.envFilePath);
+      if (updated.storageBackend || updated.envFilePath) {
+        setStorageBackend(updated.storageBackend || updated.envFilePath);
       }
       setSaveFeedback({
         kind: "success",
         text: updated.hasGeniusApiKey
-          ? "Clé GENIUS_API_KEY enregistrée dans votre .env local."
-          : "Clé GENIUS_API_KEY effacée du fichier .env local.",
+          ? "Clé Genius enregistrée de façon sécurisée dans le coffre-fort système."
+          : "Clé Genius supprimée du coffre-fort système.",
       });
     } catch (err) {
       setSaveFeedback({
@@ -293,7 +361,7 @@ export function SettingsView({
         text:
           err instanceof Error
             ? err.message
-            : "Impossible d'enregistrer GENIUS_API_KEY dans .env.",
+            : "Impossible d'enregistrer la clé Genius dans le coffre-fort.",
       });
     } finally {
       setIsSavingKeys(false);
@@ -304,7 +372,7 @@ export function SettingsView({
     if (!isTauriEnvironment()) {
       setSaveFeedback({
         kind: "error",
-        text: "La sauvegarde dans .env nécessite l'application desktop Tauri.",
+        text: "Le stockage sécurisé des clés nécessite l'application desktop Tauri.",
       });
       return;
     }
@@ -315,14 +383,14 @@ export function SettingsView({
       const updated = await saveDiscogsToken(nextValue);
       setDiscogsToken(updated.discogsToken);
       setHasDiscogsToken(updated.hasDiscogsToken);
-      if (updated.envFilePath) {
-        setEnvFilePath(updated.envFilePath);
+      if (updated.storageBackend || updated.envFilePath) {
+        setStorageBackend(updated.storageBackend || updated.envFilePath);
       }
       setSaveFeedback({
         kind: "success",
         text: updated.hasDiscogsToken
-          ? "Token DISCOGS_TOKEN enregistré dans votre .env local."
-          : "Token DISCOGS_TOKEN effacé du fichier .env local.",
+          ? "Token Discogs enregistré de façon sécurisée dans le coffre-fort système."
+          : "Token Discogs supprimé du coffre-fort système.",
       });
     } catch (err) {
       setSaveFeedback({
@@ -330,7 +398,7 @@ export function SettingsView({
         text:
           err instanceof Error
             ? err.message
-            : "Impossible d'enregistrer DISCOGS_TOKEN dans .env.",
+            : "Impossible d'enregistrer le token Discogs dans le coffre-fort.",
       });
     } finally {
       setIsSavingDiscogs(false);
@@ -343,15 +411,19 @@ export function SettingsView({
     void persistGeniusKey(geniusKey.trim());
   };
 
-  const isMp3Forced = hardwareProfile === "psp" || formatMode === "force_mp3";
+  const effectiveFormatMode: ExportFormatMode =
+    hardwareProfile === "psp" &&
+    (formatMode === "passthrough" || formatMode === "aac_256")
+      ? "force_mp3"
+      : formatMode;
 
   return (
     <section className="content-surface custom-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-[24px] p-5">
-      {/* Appearance Section */}
+      {/* Appearance & Pro/DJ Mode Section */}
       <div className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
           <Sparkles className="h-4 w-4 text-sky-400" />
-          <h3>Apparence Liquid Glass</h3>
+          <h3>Apparence &amp; Expérience</h3>
         </div>
 
         <div className="mt-3.5 grid gap-3.5 md:grid-cols-2">
@@ -396,45 +468,41 @@ export function SettingsView({
             </div>
           </div>
 
-          {/* Glass density sliding toggle */}
+          {/* Mode Pro / DJ switch */}
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Densité du verre
+              Mode Pro / DJ
             </span>
-            <div className="relative grid grid-cols-2 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={proDjMode}
+              onClick={() => onToggleProDjMode(!proDjMode)}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2 text-left transition-colors hover:border-[var(--glass-border-strong)]"
+            >
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-medium text-primary">
+                  {proDjMode ? "Activé" : "Désactivé (interface simple)"}
+                </p>
+                <p className="truncate text-[11px] text-secondary">
+                  Normalisation LUFS/ReplayGain, BPM et tonalité (Key)
+                </p>
+              </div>
               <span
                 aria-hidden="true"
-                className="liquid-glass-active pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-[10px] transition-transform duration-200 ease-out"
-                style={{
-                  transform:
-                    glassTint === "tinted"
-                      ? "translateX(100%)"
-                      : "translateX(0%)",
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => onSelectGlassTint("clear")}
-                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
-                  glassTint === "clear"
-                    ? "text-primary"
-                    : "text-secondary hover:text-primary"
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                  proDjMode
+                    ? "bg-[var(--accent-primary)]"
+                    : "bg-[var(--glass-pill-bg)] border border-[var(--content-border)]"
                 }`}
               >
-                <span>Translucide</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectGlassTint("tinted")}
-                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
-                  glassTint === "tinted"
-                    ? "text-primary"
-                    : "text-secondary hover:text-primary"
-                }`}
-              >
-                <span>Teinté</span>
-              </button>
-            </div>
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                    proDjMode ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </span>
+            </button>
           </div>
         </div>
       </div>
@@ -591,73 +659,33 @@ export function SettingsView({
           })}
         </div>
 
-        {/* Format Audio Sliding Toggle: Original vs MP3 320k */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-            Format audio
-          </span>
-          <div className="relative grid grid-cols-2 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5">
-            <span
-              aria-hidden="true"
-              className="liquid-glass-active pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full transition-transform duration-200 ease-out"
-              style={{
-                transform: isMp3Forced ? "translateX(100%)" : "translateX(0%)",
-              }}
-            />
-            <button
-              type="button"
-              disabled={hardwareProfile === "psp"}
-              onClick={() => onSelectFormatMode("passthrough")}
-              title="Conserve le format audio d'origine sans réencodage (Passthrough)"
-              className={`relative z-10 cursor-pointer rounded-full px-3.5 py-1.5 text-[11.5px] font-medium transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 ${
-                !isMp3Forced
-                  ? "text-primary"
-                  : "text-secondary hover:text-primary"
-              }`}
-            >
-              Original
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectFormatMode("force_mp3")}
-              title="Convertit chaque piste en MP3 CBR 320 kbps · 44,1 kHz stéréo via FFmpeg"
-              className={`relative z-10 cursor-pointer rounded-full px-3.5 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
-                isMp3Forced
-                  ? "text-primary"
-                  : "text-secondary hover:text-primary"
-              }`}
-            >
-              MP3 320k
-            </button>
-          </div>
-        </div>
-
-        {/* Audio Normalization Selector: Off / ReplayGain (Tags) / Loudnorm (LUFS) */}
+        {/* Format Audio Selector (5 formats: Original, MP3 320k/192k/128k, AAC 256k M4A) */}
         <div className="mt-3 flex flex-col gap-2 border-t border-[var(--content-divider)] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                Normalisation audio
-              </span>
-              <span className="text-[11px] text-secondary">
-                -14 LUFS Standard · -16 LUFS iPod/PSP
-              </span>
-            </div>
-
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Format audio
+            </span>
             <div
               role="group"
-              aria-label="Mode de normalisation audio à l'export"
-              className="flex flex-wrap items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
+              aria-label="Format audio d'export"
+              className="flex flex-wrap items-center gap-1 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1"
             >
-              {NORMALIZATION_OPTIONS.map((option) => {
-                const isSelected = normalizationMode === option.id;
+              {AUDIO_FORMAT_OPTIONS.map((option) => {
+                const isDisabledForProfile =
+                  hardwareProfile === "psp" && !option.pspSupported;
+                const isSelected = effectiveFormatMode === option.id;
                 return (
                   <button
                     key={option.id}
                     type="button"
-                    onClick={() => onSelectNormalizationMode(option.id)}
-                    title={option.title}
-                    className={`cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-all ${
+                    disabled={isDisabledForProfile}
+                    onClick={() => onSelectFormatMode(option.id)}
+                    title={
+                      isDisabledForProfile
+                        ? "Le profil PSP requiert un encodage MP3 CBR compatible XMB"
+                        : option.title
+                    }
+                    className={`cursor-pointer rounded-[10px] px-3 py-1.5 text-[11.5px] font-medium transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
                       isSelected
                         ? "liquid-glass-active text-primary"
                         : "text-secondary hover:text-primary"
@@ -669,63 +697,108 @@ export function SettingsView({
               })}
             </div>
           </div>
-
-          {activeFfmpegStatus &&
-            !activeFfmpegStatus.available &&
-            normalizationMode !== "off" && (
-              <p className="text-semantic-warning text-[11px] font-medium">
-                FFmpeg requis pour mesurer la sonie EBU R128 et appliquer la normalisation.
-              </p>
-            )}
         </div>
 
-        {/* Musical Key Notation Preference: Camelot (8A) vs Classic (Am) */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Notation tonalité (Key)
-            </span>
-            <span className="text-[11px] text-secondary">
-              Tag TKEY / INITIALKEY à l&apos;export
-            </span>
-          </div>
-          <div className="relative grid grid-cols-2 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5">
-            <span
-              aria-hidden="true"
-              className="liquid-glass-active pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full transition-transform duration-200 ease-out"
-              style={{
-                transform:
-                  keyFormat === "classic"
-                    ? "translateX(100%)"
-                    : "translateX(0%)",
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => onSelectKeyFormat("camelot")}
-              title="Notation roue Camelot (ex. 8A, 8B) pour mix harmonique DJ"
-              className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
-                keyFormat === "camelot"
-                  ? "text-primary"
-                  : "text-secondary hover:text-primary"
-              }`}
-            >
-              Camelot (8A)
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectKeyFormat("classic")}
-              title="Notation musicale standard (ex. Am, C, F#m)"
-              className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
-                keyFormat === "classic"
-                  ? "text-primary"
-                  : "text-secondary hover:text-primary"
-              }`}
-            >
-              Classique (Am)
-            </button>
-          </div>
-        </div>
+        {/* Pro / DJ Audio Options: Normalization & Musical Key Notation */}
+        {proDjMode && (
+          <>
+            {/* Audio Normalization Selector: Off / ReplayGain (Tags) / Loudnorm (LUFS) */}
+            <div className="mt-3 flex flex-col gap-2 border-t border-[var(--content-divider)] pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    Normalisation audio
+                  </span>
+                  <span className="text-[11px] text-secondary">
+                    -14 LUFS Standard · -16 LUFS iPod/PSP
+                  </span>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Mode de normalisation audio à l'export"
+                  className="flex flex-wrap items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
+                >
+                  {NORMALIZATION_OPTIONS.map((option) => {
+                    const isSelected = normalizationMode === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => onSelectNormalizationMode(option.id)}
+                        title={option.title}
+                        className={`cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-all ${
+                          isSelected
+                            ? "liquid-glass-active text-primary"
+                            : "text-secondary hover:text-primary"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {activeFfmpegStatus &&
+                !activeFfmpegStatus.available &&
+                normalizationMode !== "off" && (
+                  <p className="text-semantic-warning text-[11px] font-medium">
+                    FFmpeg requis pour mesurer la sonie EBU R128 et appliquer la
+                    normalisation.
+                  </p>
+                )}
+            </div>
+
+            {/* Musical Key Notation Preference: Camelot (8A) vs Classic (Am) */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Notation tonalité (Key)
+                </span>
+                <span className="text-[11px] text-secondary">
+                  Tag TKEY / INITIALKEY à l&apos;export
+                </span>
+              </div>
+              <div className="relative grid grid-cols-2 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5">
+                <span
+                  aria-hidden="true"
+                  className="liquid-glass-active pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full transition-transform duration-200 ease-out"
+                  style={{
+                    transform:
+                      keyFormat === "classic"
+                        ? "translateX(100%)"
+                        : "translateX(0%)",
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => onSelectKeyFormat("camelot")}
+                  title="Notation roue Camelot (ex. 8A, 8B) pour mix harmonique DJ"
+                  className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+                    keyFormat === "camelot"
+                      ? "text-primary"
+                      : "text-secondary hover:text-primary"
+                  }`}
+                >
+                  Camelot (8A)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectKeyFormat("classic")}
+                  title="Notation musicale standard (ex. Am, C, F#m)"
+                  className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+                    keyFormat === "classic"
+                      ? "text-primary"
+                      : "text-secondary hover:text-primary"
+                  }`}
+                >
+                  Classique (Am)
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Essential Components Section (Minimalist: 2 clean rows — FFmpeg & yt-dlp) */}
@@ -776,8 +849,15 @@ export function SettingsView({
                   ? "badge-info"
                   : "badge-warning";
 
+            const versionComparison = isRemoteVersionStrictlyNewer(
+              status?.version,
+              updateInfo?.latestVersion,
+            );
             const hasUpdate =
-              source !== "missing" && Boolean(updateInfo?.updateAvailable);
+              source !== "missing" &&
+              (versionComparison !== null
+                ? versionComparison
+                : Boolean(updateInfo?.updateAvailable));
 
             return (
               <div
@@ -917,7 +997,7 @@ export function SettingsView({
                 : "border-[var(--content-border)] bg-[var(--content-bg)] text-muted"
             }`}
           >
-            {hasGeniusKey ? "Genius configurée" : "Optionnelle"}
+            {hasGeniusKey ? "Clé enregistrée de façon sécurisée" : "Optionnel"}
           </span>
         </div>
 
@@ -942,7 +1022,7 @@ export function SettingsView({
                   setSaveFeedback(null);
                   setGeniusKey(e.target.value);
                 }}
-                placeholder="Client Access Token Genius (optionnel)"
+                placeholder="Client Access Token Genius (Optionnel)"
                 className="w-full rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] py-2 pl-3.5 pr-10 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none disabled:opacity-60"
               />
               <button
@@ -974,7 +1054,7 @@ export function SettingsView({
               ) : (
                 <Check className="h-3.5 w-3.5" />
               )}
-              <span>Enregistrer</span>
+              <span>{hasGeniusKey ? "Modifier" : "Enregistrer"}</span>
             </button>
 
             {(hasGeniusKey || geniusKey.trim().length > 0) && (
@@ -985,7 +1065,7 @@ export function SettingsView({
                 className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-medium text-secondary hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Effacer</span>
+                <span>Supprimer</span>
               </button>
             )}
           </div>
@@ -1013,8 +1093,8 @@ export function SettingsView({
                   <code className="text-primary">.lrc</code>) fonctionnent sans
                   clé. Genius sert de complément (ignoré sur les{" "}
                   <code className="text-primary">Instrumental</code>) et est
-                  enregistré dans{" "}
-                  <code className="break-all text-primary">{envFilePath}</code>.
+                  enregistré de façon sécurisée dans :{" "}
+                  <strong className="text-primary">{storageBackend}</strong>.
                 </p>
                 <ol className="list-inside list-decimal space-y-1">
                   <li>
@@ -1052,11 +1132,13 @@ export function SettingsView({
               <span
                 className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
                   hasDiscogsToken
-                    ? "badge-discogs"
+                    ? "badge-success"
                     : "border-[var(--content-border)] bg-[var(--content-bg)] text-muted"
                 }`}
               >
-                {hasDiscogsToken ? "Discogs configuré" : "Optionnel"}
+                {hasDiscogsToken
+                  ? "Clé enregistrée de façon sécurisée"
+                  : "Optionnel"}
               </span>
             </div>
 
@@ -1073,7 +1155,7 @@ export function SettingsView({
                     setSaveFeedback(null);
                     setDiscogsToken(e.target.value);
                   }}
-                  placeholder="Personal Access Token Discogs (optionnel)"
+                  placeholder="Personal Access Token Discogs (Optionnel)"
                   className="w-full rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] py-2 pl-3.5 pr-10 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none disabled:opacity-60"
                 />
                 <button
@@ -1106,7 +1188,7 @@ export function SettingsView({
                 ) : (
                   <Check className="h-3.5 w-3.5" />
                 )}
-                <span>Enregistrer</span>
+                <span>{hasDiscogsToken ? "Modifier" : "Enregistrer"}</span>
               </button>
 
               {(hasDiscogsToken || discogsToken.trim().length > 0) && (
@@ -1117,7 +1199,7 @@ export function SettingsView({
                   className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-medium text-secondary hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>Effacer</span>
+                  <span>Supprimer</span>
                 </button>
               )}
             </div>
@@ -1142,9 +1224,8 @@ export function SettingsView({
                 <div className="mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                   <p>
                     Utile pour identifier vinyles, maxis club et pressages
-                    physiques (stocké localement dans{" "}
-                    <code className="break-all text-primary">{envFilePath}</code>
-                    , exclu de Git).
+                    physiques (stocké de façon sécurisée dans :{" "}
+                    <strong className="text-primary">{storageBackend}</strong>).
                   </p>
                   <ol className="list-inside list-decimal space-y-1">
                     <li>

@@ -47,6 +47,20 @@ interface TrackQueueListProps {
   batchAction: "lookup" | "export" | null;
   isResumedSession?: boolean;
   keyFormat?: KeyFormat;
+  proDjMode?: boolean;
+}
+
+function getHumanReviewSubline(track: AudioTrackItem): string {
+  if (track.status === "failed") {
+    return "Erreur lors de l'identification";
+  }
+  if (track.candidates && track.candidates.length > 0) {
+    return "Suggestions disponibles";
+  }
+  if (track.hasProtectedKeyword) {
+    return "Version protégée — à vérifier";
+  }
+  return "À réviser";
 }
 
 const STATUS_BADGE: Record<
@@ -86,6 +100,7 @@ interface TrackQueueRowProps {
   isProcessingExport: boolean;
   isResumedSession: boolean;
   keyFormat: KeyFormat;
+  proDjMode: boolean;
   artworkSrc?: string;
   isArtworkBroken: boolean;
   onArtworkError: (src: string) => void;
@@ -106,6 +121,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
   isProcessingExport,
   isResumedSession,
   keyFormat,
+  proDjMode,
   artworkSrc,
   isArtworkBroken,
   onArtworkError,
@@ -201,23 +217,22 @@ const TrackQueueRow = memo(function TrackQueueRow({
               {meta.album}
               {meta.year ? ` (${meta.year})` : ""}
               {meta.genre ? ` · ${meta.genre}` : ""}
-              {meta.bpm ? ` · ${meta.bpm} BPM` : ""}
-              {keyBadge ? ` · ${keyBadge}` : ""}
+              {proDjMode && meta.bpm ? ` · ${meta.bpm} BPM` : ""}
+              {proDjMode && keyBadge ? ` · ${keyBadge}` : ""}
               {` · Album Artist : ${meta.albumArtist}`}
               {meta.discTotal && meta.discTotal > 1
                 ? ` · Disque ${meta.discNumber ?? 1}/${meta.discTotal}`
                 : ""}
             </p>
-          ) : track.reviewReason ? (
+          ) : isReviewable ? (
             <p
               className={`truncate text-[11px] font-medium ${
                 track.status === "failed"
                   ? "text-semantic-danger"
                   : "text-semantic-warning"
               }`}
-              title={track.reviewReason}
             >
-              {track.reviewReason}
+              {getHumanReviewSubline(track)}
             </p>
           ) : (
             <p className="truncate text-[11px] text-muted">
@@ -287,8 +302,8 @@ const TrackQueueRow = memo(function TrackQueueRow({
           type="button"
           onClick={() => onLookupTrack(track.id)}
           disabled={isRunningBatch || track.status === "processing"}
-          title="Tester l'identification Apple Music (US / UK / FR) — lecture seule, sans modifier le fichier"
-          aria-label={`Identifier ${track.fileName} via Apple Music`}
+          title="Identifier cette piste (lecture seule, sans modifier le fichier)"
+          aria-label={`Identifier ${track.fileName}`}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] text-sky-400 transition-colors hover:bg-sky-500/20 disabled:cursor-wait disabled:opacity-50"
         >
           {track.status === "processing" ? (
@@ -329,6 +344,7 @@ export function TrackQueueList({
   batchAction,
   isResumedSession = false,
   keyFormat = "camelot",
+  proDjMode = false,
 }: TrackQueueListProps) {
   const isBusy = isScanning || isRunningBatch;
   const [query, setQuery] = useState("");
@@ -629,6 +645,7 @@ export function TrackQueueList({
                   }
                   isResumedSession={isResumedSession}
                   keyFormat={keyFormat}
+                  proDjMode={proDjMode}
                   artworkSrc={artworkSrc}
                   isArtworkBroken={
                     Boolean(artworkSrc) &&

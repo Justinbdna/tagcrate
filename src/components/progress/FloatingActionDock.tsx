@@ -309,7 +309,11 @@ export function FloatingActionDock({
           type="button"
           onClick={onRunBatch}
           disabled={isRunningBatch || queueStats.exportableCount === 0}
-          title="Exporter les pistes identifiées (ou identifier puis exporter) vers TagCrate_Export"
+          title={
+            queueStats.isReexportMode
+              ? "Ré-exporter les pistes prêtes dans le profil et format audio sélectionnés"
+              : "Exporter les pistes prêtes vers le dossier d'export (sans modifier les originaux)"
+          }
           className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
         >
           {isRunningBatch && batchAction === "export" ? (
@@ -319,7 +323,7 @@ export function FloatingActionDock({
           )}
           <span>
             {queueStats.exportableCount > 0
-              ? `Exporter (${queueStats.exportableCount})`
+              ? `${queueStats.isReexportMode ? "Ré-exporter" : "Exporter"} (${queueStats.exportableCount})`
               : "Exporter"}
           </span>
         </button>

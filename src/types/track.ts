@@ -1,6 +1,11 @@
 export type ExportMode = "flat" | "dynamic";
 
-export type ExportFormatMode = "passthrough" | "force_mp3";
+export type ExportFormatMode =
+  | "passthrough"
+  | "force_mp3"
+  | "mp3_192"
+  | "mp3_128"
+  | "aac_256";
 
 export type HardwareProfile = "standard" | "ipod" | "psp";
 
@@ -89,6 +94,15 @@ export interface ExistingTrackTags {
   artist?: string;
   albumArtist?: string;
   album?: string;
+  year?: number;
+  genre?: string;
+  trackNumber?: number;
+  trackTotal?: number;
+  discNumber?: number;
+  discTotal?: number;
+  isCompilation?: boolean;
+  lyrics?: string;
+  syncedLyrics?: string;
   tagCount: number;
   hasDirtyTags: boolean;
   embeddedArtworkPath?: string;
@@ -144,6 +158,7 @@ export interface ApiKeysSettings {
   discogsToken: string;
   hasDiscogsToken: boolean;
   envFilePath: string;
+  storageBackend?: string;
 }
 
 export interface MetadataLookupResult {
@@ -203,6 +218,8 @@ export interface ManualExportInput {
   artworkUrl?: string;
   localArtworkPath?: string;
   source?: MetadataSource;
+  lyrics?: string;
+  syncedLyrics?: string;
 }
 
 export interface ManualExportResult {
@@ -278,6 +295,7 @@ export interface QueueStats {
   processingCount: number;
   identifiableCount: number;
   exportableCount: number;
+  isReexportMode: boolean;
 }
 
 export interface PipelineConfig {

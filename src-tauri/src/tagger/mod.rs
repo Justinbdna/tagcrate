@@ -1656,4 +1656,79 @@ mod tests {
 
         let _ = fs::remove_file(&mp3_path);
     }
+
+    #[test]
+    fn purges_duplicate_apic_frames_and_keeps_single_front_cover() {
+        let mp3_path = create_minimal_valid_mp3();
+
+        // Injecter 2 frames APIC résiduelles (CoverFront + CoverBack)
+        let mut dirty = Tag::new(TagType::Id3v2);
+        dirty.set_title("Dirty Cover Track".to_string());
+        dirty.push_picture(
+            Picture::unchecked(vec![0xFF, 0xD8, 0xFF, 0xD9])
+                .pic_type(PictureType::CoverFront)
+                .mime_type(MimeType::Jpeg)
+                .build(),
+        );
+        dirty.push_picture(
+            Picture::unchecked(vec![0x89, b'P', b'N', b'G'])
+                .pic_type(PictureType::CoverBack)
+                .mime_type(MimeType::Png)
+                .build(),
+        );
+        dirty
+            .save_to_path(&mp3_path, WriteOptions::default())
+            .expect("save dirty dual APIC");
+
+        let before = Probe::open(&mp3_path)
+            .unwrap()
+            .guess_file_type()
+            .unwrap()
+            .read()
+            .unwrap();
+        assert_eq!(before.primary_tag().unwrap().pictures().len(), 2);
+
+        let clean_meta = TrackMetadata {
+            title: "Clean Cover Track".to_string(),
+            artist: "Artist".to_string(),
+            album_artist: "Artist".to_string(),
+            album: "Clean Cover Track - Single".to_string(),
+            track_number: Some(1),
+            track_total: Some(1),
+            disc_number: None,
+            disc_total: None,
+            year: Some(2026),
+            genre: Some("Pop".to_string()),
+            artwork_url: None,
+            is_compilation: false,
+            source: Some(MetadataSource::Manual),
+            lyrics: None,
+            synced_lyrics: None,
+            bpm: None,
+            initial_key: None,
+        };
+        let baseline_jpeg = DownloadedArtwork {
+            bytes: vec![
+                0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01,
+                0x11, 0x00, 0xFF, 0xD9,
+            ],
+            mime_type: "image/jpeg".to_string(),
+        };
+
+        write_clean_tags(&mp3_path, &clean_meta, Some(&baseline_jpeg))
+            .expect("write clean single APIC");
+
+        let after = Probe::open(&mp3_path)
+            .unwrap()
+            .guess_file_type()
+            .unwrap()
+            .read()
+            .unwrap();
+        let tag = after.primary_tag().expect("clean tag expected");
+        assert_eq!(tag.pictures().len(), 1, "strictly 1 APIC frame expected");
+        assert_eq!(tag.pictures()[0].pic_type(), PictureType::CoverFront);
+        assert_eq!(tag.pictures()[0].mime_type(), Some(&MimeType::Jpeg));
+
+        let _ = fs::remove_file(&mp3_path);
+    }
 }

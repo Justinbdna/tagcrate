@@ -1,8 +1,9 @@
-//! Règles métier strictes de tagging (SPECIFICATIONS.md §4.1 & §4.3) :
-//! - Featurings normalisés dans le titre (`Chulo pt.2 (feat. Tokischa & Young Miko)`)
-//!   et `Album Artist` verrouillé sur l'artiste principal unique.
-//! - Singles : `Album` reprend le nom du single.
-//! - Compilations / BO : `Album Artist` = `Various Artists`, vrai interprète conservé dans `Artist`.
+//! Règles métier strictes de tagging (SPECIFICATIONS.md §4.1 & §4.3 — Phase 1) :
+//! - Featurings exclusivement dans le titre (`TIT2` : `Titre (feat. Artiste B)`),
+//!   jamais dans `Artist` (`TPE1`), avec mentions de version/remix placées après.
+//! - `Album Artist` (`TPE2`) toujours renseigné (artiste principal nettoyé ou `Various Artists` + compilation).
+//! - Séparation stricte dans `TALB` : Album studio sans suffixe, EP avec ` - EP`, Single avec ` - Single`
+//!   (et jamais d'album vide : repli automatique `<Titre nettoyé> - Single`).
 //! - Multi-disques : `Disc Number` et `Disc Total` conservés (`1/2`, `2/2`).
 //! - Mots-clés intouchables : empêcher Apple Music d'écraser une version alternative.
 
@@ -188,25 +189,67 @@ fn disc_folder_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?i)^(?:cd|disc|disk|disque)\s*\d+$").expect("valid disc regex"))
 }
 
-fn title_feat_re() -> &'static Regex {
+fn title_feat_paren_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:\s*[\(\[]\s*|\s+)(?:feat\.?|ft\.?|featuring)\s+([^\)\]]+)[\)\]]?")
-            .expect("valid feat regex")
+        Regex::new(r"(?i)\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^\)\]]+)[\)\]]")
+            .expect("valid title paren feat regex")
     })
 }
 
-fn artist_feat_re() -> &'static Regex {
+fn title_feat_bare_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)^(.+?)\s+(?:feat\.?|ft\.?|featuring)\s+(.+)$")
-            .expect("valid artist feat regex")
+        Regex::new(r"(?i)\s+(?:feat\.?|ft\.?|featuring)\s+([^\(\)\[\]]+)")
+            .expect("valid title bare feat regex")
+    })
+}
+
+fn artist_feat_paren_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^(.+?)\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^\)\]]+)[\)\]]\s*$")
+            .expect("valid artist paren feat regex")
+    })
+}
+
+fn artist_feat_bare_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^(.+?)\s+(?:feat\.?|ft\.?|featuring|with)\s+(.+)$")
+            .expect("valid artist bare feat regex")
+    })
+}
+
+fn feat_separator_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\s*[,&;+]\s*|\s+(?:and|et|feat\.?|ft\.?|featuring|with)\s+)")
+            .expect("valid feat separator regex")
+    })
+}
+
+fn trailing_paren_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\s*([\(\[][^\(\)\[\]]+[\)\]])\s*$").expect("valid trailing paren regex")
+    })
+}
+
+fn ep_suffix_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\s*[-–—]\s*ep|\s*[\(\[]\s*ep\s*[\)\]])+\s*$")
+            .expect("valid ep suffix regex")
     })
 }
 
 fn single_suffix_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)\s*-\s*(?:single|ep)\s*$").expect("valid single suffix regex"))
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\s*[-–—]\s*single|\s*[\(\[]\s*single\s*[\)\]])+\s*$")
+            .expect("valid single suffix regex")
+    })
 }
 
 fn collapse_spaces(input: &str) -> String {
@@ -547,7 +590,9 @@ pub fn build_search_query(source_path: &Path, existing: &ExistingTrackTags) -> P
 }
 
 pub fn strip_feat_from_title(title: &str) -> String {
-    collapse_spaces(&title_feat_re().replace_all(title, ""))
+    let without_paren = title_feat_paren_re().replace_all(title, " ");
+    let without_bare = title_feat_bare_re().replace_all(&without_paren, " ");
+    collapse_spaces(&without_bare)
 }
 
 /// Normalise les principaux genres musicaux (notamment renvoyés en français par Apple Music FR)
@@ -614,36 +659,194 @@ pub fn normalize_genre_to_english(raw: &str) -> String {
     }
 }
 
-fn normalize_feat_list(raw: &str) -> String {
-    let cleaned = collapse_spaces(raw)
-        .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ','))
-        .trim()
-        .to_string();
+fn split_artist_feat(artist: &str) -> (String, Vec<String>) {
+    let mut main = collapse_spaces(artist);
+    let mut feats: Vec<String> = Vec::new();
 
-    // Harmoniser les séparateurs multiples vers ", " et " & " avant le dernier artiste
-    let parts: Vec<String> = cleaned
-        .split([',', '&', ';'])
-        .map(|p| collapse_spaces(p.trim_start_matches("and ").trim_start_matches("et ")))
-        .filter(|p| !p.is_empty())
-        .collect();
+    loop {
+        if let Some(caps) = artist_feat_paren_re().captures(&main.clone()) {
+            let left = collapse_spaces(caps.get(1).map(|m| m.as_str()).unwrap_or(&main));
+            let right = collapse_spaces(caps.get(2).map(|m| m.as_str()).unwrap_or(""));
+            if !left.is_empty() {
+                main = left;
+            }
+            if !right.is_empty() {
+                feats.push(right);
+            }
+        } else if let Some(caps) = artist_feat_bare_re().captures(&main.clone()) {
+            let left = collapse_spaces(caps.get(1).map(|m| m.as_str()).unwrap_or(&main));
+            let right = collapse_spaces(caps.get(2).map(|m| m.as_str()).unwrap_or(""));
+            if !left.is_empty() {
+                main = left;
+            }
+            if !right.is_empty() {
+                feats.push(right);
+            }
+        } else {
+            break;
+        }
+    }
 
-    match parts.len() {
-        0 => cleaned,
-        1 => parts[0].clone(),
-        2 => format!("{} & {}", parts[0], parts[1]),
+    (main, feats)
+}
+
+fn extract_title_feats(title: &str) -> (String, Vec<String>) {
+    let mut current = collapse_spaces(title);
+    let mut feats: Vec<String> = Vec::new();
+
+    for caps in title_feat_paren_re().captures_iter(&current) {
+        if let Some(m) = caps.get(1) {
+            let f = collapse_spaces(m.as_str());
+            if !f.is_empty() {
+                feats.push(f);
+            }
+        }
+    }
+    current = collapse_spaces(&title_feat_paren_re().replace_all(&current, " "));
+
+    for caps in title_feat_bare_re().captures_iter(&current) {
+        if let Some(m) = caps.get(1) {
+            let f = collapse_spaces(m.as_str());
+            if !f.is_empty() {
+                feats.push(f);
+            }
+        }
+    }
+    current = collapse_spaces(&title_feat_bare_re().replace_all(&current, " "));
+
+    (current, feats)
+}
+
+fn normalize_and_dedup_feat_list(raw_chunks: &[String], primary_artist: &str) -> Option<String> {
+    let primary_norm = normalize_for_match(primary_artist);
+    let mut seen: Vec<String> = Vec::new();
+    let mut unique: Vec<String> = Vec::new();
+
+    for chunk in raw_chunks {
+        let cleaned = collapse_spaces(chunk)
+            .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ',' | ';'))
+            .trim()
+            .to_string();
+        if cleaned.is_empty() {
+            continue;
+        }
+
+        for part in feat_separator_re().split(&cleaned) {
+            let candidate = collapse_spaces(part)
+                .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-' | ',' | ';'))
+                .trim()
+                .to_string();
+            let norm = normalize_for_match(&candidate);
+            if norm.is_empty() || norm == primary_norm || seen.contains(&norm) {
+                continue;
+            }
+            seen.push(norm);
+            unique.push(candidate);
+        }
+    }
+
+    match unique.len() {
+        0 => None,
+        1 => Some(unique[0].clone()),
+        2 => Some(format!("{} & {}", unique[0], unique[1])),
         _ => {
-            let last = parts.last().cloned().unwrap_or_default();
-            let head = parts[..parts.len() - 1].join(", ");
-            format!("{head} & {last}")
+            let last = unique.last().cloned().unwrap_or_default();
+            let head = unique[..unique.len() - 1].join(", ");
+            Some(format!("{head} & {last}"))
         }
     }
 }
 
-pub fn extract_primary_artist(artist: &str) -> String {
-    let trimmed = collapse_spaces(artist);
-    if let Some(caps) = artist_feat_re().captures(&trimmed) {
-        return collapse_spaces(caps.get(1).map(|m| m.as_str()).unwrap_or(&trimmed));
+const VERSION_MENTION_TOKENS: &[&str] = &[
+    "remix",
+    "mix",
+    "edit",
+    "version",
+    "ver",
+    "live",
+    "acoustic",
+    "instrumental",
+    "sped up",
+    "slowed",
+    "reverb",
+    "nightcore",
+    "chopped",
+    "mashup",
+    "remaster",
+    "remastered",
+    "piano",
+    "stripped",
+    "demo",
+    "vip",
+    "dub",
+    "acapella",
+    "a cappella",
+    "radio",
+    "club",
+    "extended",
+    "original",
+    "unplugged",
+    "orchestral",
+    "deluxe",
+    "bonus",
+    "session",
+    "alternate",
+    "alt",
+    "rework",
+    "bootleg",
+    "flip",
+    "cover",
+    "explicit",
+    "clean",
+    "mono",
+    "stereo",
+];
+
+fn is_version_or_remix_mention(group: &str) -> bool {
+    let inner = group
+        .trim()
+        .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']'));
+    let norm = normalize_for_match(inner);
+    if norm.is_empty() {
+        return false;
     }
+    let words: Vec<&str> = norm.split_whitespace().collect();
+    VERSION_MENTION_TOKENS.iter().any(|&kw| {
+        if kw.contains(' ') {
+            norm.contains(kw)
+        } else {
+            words.contains(&kw)
+        }
+    })
+}
+
+fn split_trailing_version_tags(title: &str) -> (String, Vec<String>) {
+    let mut base = collapse_spaces(title);
+    let mut trailing: Vec<String> = Vec::new();
+
+    while let Some(caps) = trailing_paren_re().captures(&base.clone()) {
+        let Some(m) = caps.get(1) else {
+            break;
+        };
+        let group = m.as_str().trim();
+        if !is_version_or_remix_mention(group) {
+            break;
+        }
+        let prefix = collapse_spaces(&base[..caps.get(0).map(|x| x.start()).unwrap_or(base.len())]);
+        if prefix.is_empty() {
+            break;
+        }
+        trailing.push(group.to_string());
+        base = prefix;
+    }
+
+    trailing.reverse();
+    (base, trailing)
+}
+
+pub fn extract_primary_artist(artist: &str) -> String {
+    let (without_feat, _) = split_artist_feat(artist);
+    let trimmed = collapse_spaces(&without_feat);
 
     // Si plusieurs artistes séparés par ", " ou " & ", verrouiller sur l'artiste principal unique
     for sep in [", ", " & ", " x ", " X ", " / "] {
@@ -658,21 +861,39 @@ pub fn extract_primary_artist(artist: &str) -> String {
     trimmed
 }
 
-fn detect_compilation(raw: &RawMetadataInput) -> bool {
-    if raw.is_compilation {
+fn is_compilation_artist_value(value: &str) -> bool {
+    matches!(
+        normalize_for_match(value).as_str(),
+        "various artists" | "multi interpretes" | "compilation" | "va"
+    )
+}
+
+fn is_generic_album_placeholder(value: &str) -> bool {
+    matches!(
+        normalize_for_match(value).as_str(),
+        "" | "unknown" | "unknown album" | "album inconnu"
+    )
+}
+
+fn detect_compilation_fields(
+    is_compilation_flag: bool,
+    collection_artist: Option<&str>,
+    album: Option<&str>,
+) -> bool {
+    if is_compilation_flag {
         return true;
     }
-    if let Some(col_artist) = &raw.collection_artist {
-        let lower = col_artist.to_lowercase();
-        if lower == "various artists" || lower == "multi-interprètes" || lower == "compilation" {
-            return true;
-        }
+    if let Some(col_artist) = collection_artist
+        && is_compilation_artist_value(col_artist)
+    {
+        return true;
     }
-    if let Some(album) = &raw.album {
-        let lower = album.to_lowercase();
+    if let Some(alb) = album {
+        let lower = alb.to_lowercase();
         if lower.contains("original motion picture soundtrack")
             || lower.contains("original soundtrack")
             || lower.contains("(ost)")
+            || lower.contains("[ost]")
         {
             return true;
         }
@@ -680,71 +901,144 @@ fn detect_compilation(raw: &RawMetadataInput) -> bool {
     false
 }
 
-/// Applique intégralement les règles strictes de tagging (§4.3) sur une piste brute.
-pub fn normalize_track_metadata(raw: RawMetadataInput) -> TrackMetadata {
-    let mut artist = collapse_spaces(&raw.artist);
-    let mut feat_artists: Vec<String> = Vec::new();
-
-    // 1. Extraire un éventuel feat. présent dans le champ Artist
-    if let Some(caps) = artist_feat_re().captures(&artist.clone()) {
-        let main = collapse_spaces(caps.get(1).map(|m| m.as_str()).unwrap_or(&artist));
-        let featured = collapse_spaces(caps.get(2).map(|m| m.as_str()).unwrap_or(""));
-        artist = main;
-        if !featured.is_empty() {
-            feat_artists.push(featured);
+/// Normalise le champ `TALB` (Album) selon les règles strictes Phase 1 :
+/// - Album studio : `Nom de l'Album` (sans suffixe).
+/// - EP : suffixe unique ` - EP` (sans doublon ` - EP - EP`).
+/// - Single : suffixe unique ` - Single` (sans doublon).
+/// - Album vide ou placeholder générique : `<Titre nettoyé> - Single`.
+pub fn normalize_album_name(
+    raw_album: Option<&str>,
+    fallback_title: &str,
+    track_total: Option<u32>,
+) -> String {
+    let cleaned_fallback = {
+        let stripped_ep = ep_suffix_re().replace(fallback_title, "");
+        let stripped = single_suffix_re().replace(&stripped_ep, "");
+        let c = collapse_spaces(&stripped);
+        if c.is_empty() {
+            "Untitled".to_string()
+        } else {
+            c
         }
-    }
-
-    // 2. Extraire un éventuel feat. présent dans le champ Title et le normaliser
-    let mut base_title = collapse_spaces(&raw.title);
-    if let Some(caps) = title_feat_re().captures(&base_title.clone()) {
-        let featured = collapse_spaces(caps.get(1).map(|m| m.as_str()).unwrap_or(""));
-        base_title = strip_feat_from_title(&base_title);
-        if !featured.is_empty()
-            && !feat_artists
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(&featured))
-        {
-            feat_artists.push(featured);
-        }
-    }
-
-    let final_title = if feat_artists.is_empty() {
-        base_title.clone()
-    } else {
-        let normalized_feats = normalize_feat_list(&feat_artists.join(", "));
-        format!("{base_title} (feat. {normalized_feats})")
     };
 
-    // 3. Compilation / BO vs Album Artist verrouillé sur l'artiste principal unique
-    let is_compilation = detect_compilation(&raw);
+    let raw = raw_album.map(collapse_spaces).unwrap_or_default();
+    if is_generic_album_placeholder(&raw) {
+        return format!("{cleaned_fallback} - Single");
+    }
+
+    if ep_suffix_re().is_match(&raw) {
+        let base = collapse_spaces(&ep_suffix_re().replace(&raw, ""));
+        if base.is_empty() {
+            return format!("{cleaned_fallback} - EP");
+        }
+        return format!("{base} - EP");
+    }
+
+    if single_suffix_re().is_match(&raw) {
+        let base = collapse_spaces(&single_suffix_re().replace(&raw, ""));
+        if base.is_empty() {
+            return format!("{cleaned_fallback} - Single");
+        }
+        return format!("{base} - Single");
+    }
+
+    if track_total == Some(1)
+        && normalize_for_match(&raw) == normalize_for_match(&cleaned_fallback)
+    {
+        return format!("{raw} - Single");
+    }
+
+    raw
+}
+
+/// Applique de manière idempotente les règles strictes de nomenclature Phase 1 sur un `TrackMetadata`
+/// déjà construit (ex. validation manuelle, cache UI, export direct).
+pub fn enforce_nomenclature_rules(metadata: &TrackMetadata) -> TrackMetadata {
+    let mut normalized = normalize_track_metadata(RawMetadataInput {
+        title: metadata.title.clone(),
+        artist: metadata.artist.clone(),
+        collection_artist: (!metadata.album_artist.trim().is_empty())
+            .then(|| metadata.album_artist.clone()),
+        album: (!metadata.album.trim().is_empty()).then(|| metadata.album.clone()),
+        track_number: metadata.track_number,
+        track_total: metadata.track_total,
+        disc_number: metadata.disc_number,
+        disc_total: metadata.disc_total,
+        year: metadata.year,
+        genre: metadata.genre.clone(),
+        artwork_url: metadata.artwork_url.clone(),
+        is_compilation: metadata.is_compilation,
+        source: metadata.source.clone().unwrap_or(MetadataSource::Manual),
+    });
+    normalized.source = metadata.source.clone();
+    normalized.lyrics = metadata.lyrics.clone();
+    normalized.synced_lyrics = metadata.synced_lyrics.clone();
+    normalized.bpm = metadata.bpm;
+    normalized.initial_key = metadata.initial_key.clone();
+    normalized
+}
+
+/// Applique intégralement les règles strictes de tagging Phase 1 (§4.3) sur une piste brute.
+pub fn normalize_track_metadata(raw: RawMetadataInput) -> TrackMetadata {
+    // 1. Extraire les featurings éventuellement présents dans Artist (`TPE1`)
+    let (artist_cleaned, mut feat_chunks) = split_artist_feat(&raw.artist);
+    let artist = if artist_cleaned.is_empty() {
+        "Unknown Artist".to_string()
+    } else {
+        artist_cleaned
+    };
+
+    // 2. Extraire les featurings éventuellement présents dans Title (`TIT2`)
+    let (base_title_raw, title_feats) = extract_title_feats(&raw.title);
+    feat_chunks.extend(title_feats);
+
+    let (title_core, trailing_versions) = split_trailing_version_tags(&base_title_raw);
+    let normalized_feats = normalize_and_dedup_feat_list(&feat_chunks, &artist);
+
+    let final_title = match normalized_feats {
+        Some(feats) => {
+            if trailing_versions.is_empty() {
+                format!("{title_core} (feat. {feats})")
+            } else {
+                format!(
+                    "{title_core} (feat. {feats}) {}",
+                    trailing_versions.join(" ")
+                )
+            }
+        }
+        None => base_title_raw.clone(),
+    };
+
+    // 3. Compilation / BO vs Album Artist (`TPE2`) toujours renseigné
+    let is_compilation = detect_compilation_fields(
+        raw.is_compilation,
+        raw.collection_artist.as_deref(),
+        raw.album.as_deref(),
+    );
     let album_artist = if is_compilation {
         "Various Artists".to_string()
     } else if let Some(col_artist) = raw.collection_artist.as_deref().map(collapse_spaces)
         && !col_artist.is_empty()
+        && !is_generic_artist_placeholder(&col_artist)
     {
-        extract_primary_artist(&col_artist)
+        let primary = extract_primary_artist(&col_artist);
+        if primary.is_empty() {
+            extract_primary_artist(&artist)
+        } else {
+            primary
+        }
     } else {
         extract_primary_artist(&artist)
     };
 
-    // 4. Singles : l'album reprend le nom du single (sans suffixe parasite "- Single")
-    let raw_album = raw.album.as_deref().map(collapse_spaces).unwrap_or_default();
-    let is_single_collection = raw_album.to_lowercase().ends_with("- single")
-        || (raw.track_total == Some(1) && raw_album.is_empty());
-
-    let album = if raw_album.is_empty() {
-        base_title
-    } else if is_single_collection {
-        let stripped = collapse_spaces(&single_suffix_re().replace(&raw_album, ""));
-        if stripped.is_empty() {
-            base_title
-        } else {
-            stripped
-        }
+    // 4. Séparation stricte Albums / EPs / Singles dans `TALB` (jamais d'album vide)
+    let album_fallback_title = if base_title_raw.is_empty() {
+        final_title.as_str()
     } else {
-        raw_album
+        base_title_raw.as_str()
     };
+    let album = normalize_album_name(raw.album.as_deref(), album_fallback_title, raw.track_total);
 
     // 5. Multi-disques : s'assurer que disc_number est rempli si disc_total > 1
     let (disc_number, disc_total) = match (raw.disc_number, raw.disc_total) {
@@ -897,7 +1191,7 @@ mod tests {
             is_compilation: false,
             source: MetadataSource::AppleMusic,
         });
-        assert_eq!(single.album, "Bling-Bang-Bang-Born");
+        assert_eq!(single.album, "Bling-Bang-Bang-Born - Single");
 
         let ost = normalize_track_metadata(RawMetadataInput {
             title: "Sunflower".to_string(),
@@ -1128,5 +1422,250 @@ mod tests {
             "Tagmaster_DJ_Export"
         )));
         assert!(!is_generic_folder_name(&normalize_for_match("Daft Punk")));
+    }
+
+    #[test]
+    fn phase1_moves_feat_from_artist_to_title_and_cleans_tpe1() {
+        let meta = normalize_track_metadata(RawMetadataInput {
+            title: "Unholy".to_string(),
+            artist: "Kim Petras ft. Azealia Banks".to_string(),
+            collection_artist: None,
+            album: Some("Feed the Beast".to_string()),
+            track_number: Some(1),
+            track_total: Some(15),
+            disc_number: Some(1),
+            disc_total: Some(1),
+            year: Some(2023),
+            genre: Some("Pop".to_string()),
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::Manual,
+        });
+        assert_eq!(meta.artist, "Kim Petras");
+        assert_eq!(meta.album_artist, "Kim Petras");
+        assert_eq!(meta.title, "Unholy (feat. Azealia Banks)");
+        assert_eq!(meta.album, "Feed the Beast");
+
+        // Variantes: featuring, with, [feat. ...], (ft ...)
+        let with_variant = normalize_track_metadata(RawMetadataInput {
+            title: "Die With A Smile (with Bruno Mars)".to_string(),
+            artist: "Lady Gaga".to_string(),
+            collection_artist: None,
+            album: None,
+            track_number: None,
+            track_total: None,
+            disc_number: None,
+            disc_total: None,
+            year: Some(2024),
+            genre: None,
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::AppleMusic,
+        });
+        assert_eq!(with_variant.artist, "Lady Gaga");
+        assert_eq!(with_variant.album_artist, "Lady Gaga");
+        assert_eq!(with_variant.title, "Die With A Smile (feat. Bruno Mars)");
+        assert_eq!(with_variant.album, "Die With A Smile - Single");
+
+        // Un "with" nu dans un titre ne doit jamais être pris pour un featuring
+        let bare_with = normalize_track_metadata(RawMetadataInput {
+            title: "Dance with Somebody".to_string(),
+            artist: "Whitney Houston".to_string(),
+            collection_artist: None,
+            album: Some("Whitney".to_string()),
+            track_number: None,
+            track_total: None,
+            disc_number: None,
+            disc_total: None,
+            year: Some(1987),
+            genre: None,
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::Manual,
+        });
+        assert_eq!(bare_with.title, "Dance with Somebody");
+        assert_eq!(bare_with.artist, "Whitney Houston");
+
+        // Variante "with" dans TPE1 + (ft ...) dans TIT2
+        let artist_with = normalize_track_metadata(RawMetadataInput {
+            title: "Track (ft Artist C)".to_string(),
+            artist: "Artist A with Artist B".to_string(),
+            collection_artist: None,
+            album: Some("Studio Album".to_string()),
+            track_number: None,
+            track_total: None,
+            disc_number: None,
+            disc_total: None,
+            year: None,
+            genre: None,
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::Manual,
+        });
+        assert_eq!(artist_with.artist, "Artist A");
+        assert_eq!(artist_with.album_artist, "Artist A");
+        assert_eq!(artist_with.title, "Track (feat. Artist B & Artist C)");
+    }
+
+    #[test]
+    fn phase1_deduplicates_feat_present_in_both_artist_and_title() {
+        let dedup = normalize_track_metadata(RawMetadataInput {
+            title: "Chulo pt.2 (feat. Tokischa & Young Miko)".to_string(),
+            artist: "Bad Gyal ft. Tokischa, Young Miko".to_string(),
+            collection_artist: None,
+            album: Some("La Joia".to_string()),
+            track_number: Some(4),
+            track_total: Some(15),
+            disc_number: None,
+            disc_total: None,
+            year: Some(2024),
+            genre: None,
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::Manual,
+        });
+        assert_eq!(dedup.artist, "Bad Gyal");
+        assert_eq!(dedup.album_artist, "Bad Gyal");
+        assert_eq!(dedup.title, "Chulo pt.2 (feat. Tokischa & Young Miko)");
+    }
+
+    #[test]
+    fn phase1_places_feat_before_version_and_remix_mentions() {
+        let piano = normalize_track_metadata(RawMetadataInput {
+            title: "Clarity (Piano Version)".to_string(),
+            artist: "Zedd featuring Foxes".to_string(),
+            collection_artist: None,
+            album: Some("Clarity".to_string()),
+            track_number: None,
+            track_total: None,
+            disc_number: None,
+            disc_total: None,
+            year: Some(2012),
+            genre: None,
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::Manual,
+        });
+        assert_eq!(piano.artist, "Zedd");
+        assert_eq!(piano.title, "Clarity (feat. Foxes) (Piano Version)");
+
+        let remix = normalize_track_metadata(RawMetadataInput {
+            title: "Song ft. Artist B (Club Remix)".to_string(),
+            artist: "Artist A".to_string(),
+            collection_artist: None,
+            album: None,
+            track_number: None,
+            track_total: None,
+            disc_number: None,
+            disc_total: None,
+            year: None,
+            genre: None,
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::Manual,
+        });
+        assert_eq!(remix.artist, "Artist A");
+        assert_eq!(remix.title, "Song (feat. Artist B) (Club Remix)");
+        assert_eq!(remix.album, "Song (Club Remix) - Single");
+
+        // Déjà dans le bon ordre : strictement idempotent
+        let already_ordered = enforce_nomenclature_rules(&remix);
+        assert_eq!(already_ordered.title, remix.title);
+        assert_eq!(already_ordered.album, remix.album);
+        assert_eq!(already_ordered.artist, remix.artist);
+        assert_eq!(already_ordered.album_artist, remix.album_artist);
+    }
+
+    #[test]
+    fn phase1_enforces_album_ep_single_and_never_empty_album_rules() {
+        // Album vide -> <Titre nettoyé> - Single
+        assert_eq!(
+            normalize_album_name(None, "Midnight Rain", None),
+            "Midnight Rain - Single"
+        );
+        assert_eq!(
+            normalize_album_name(Some("   "), "Midnight Rain", None),
+            "Midnight Rain - Single"
+        );
+        assert_eq!(
+            normalize_album_name(Some("Unknown Album"), "Midnight Rain", None),
+            "Midnight Rain - Single"
+        );
+
+        // EP déjà suffixé ou doublé -> unique " - EP"
+        assert_eq!(
+            normalize_album_name(Some("Summer Nights - EP"), "Track", Some(5)),
+            "Summer Nights - EP"
+        );
+        assert_eq!(
+            normalize_album_name(Some("Summer Nights - EP - EP"), "Track", Some(5)),
+            "Summer Nights - EP"
+        );
+        assert_eq!(
+            normalize_album_name(Some("Summer Nights (EP)"), "Track", Some(5)),
+            "Summer Nights - EP"
+        );
+
+        // Single déjà suffixé ou doublé -> unique " - Single"
+        assert_eq!(
+            normalize_album_name(Some("Solo - Single - Single"), "Solo", Some(1)),
+            "Solo - Single"
+        );
+        assert_eq!(
+            normalize_album_name(Some("Solo (Single)"), "Solo", Some(1)),
+            "Solo - Single"
+        );
+        assert_eq!(
+            normalize_album_name(Some("Solo"), "Solo", Some(1)),
+            "Solo - Single"
+        );
+
+        // Album studio -> aucun suffixe
+        assert_eq!(
+            normalize_album_name(Some("Random Access Memories"), "Get Lucky", Some(13)),
+            "Random Access Memories"
+        );
+    }
+
+    #[test]
+    fn phase1_enforces_compilation_album_artist_and_flag() {
+        let comp = normalize_track_metadata(RawMetadataInput {
+            title: "Nightcall".to_string(),
+            artist: "Kavinsky".to_string(),
+            collection_artist: None,
+            album: Some("Drive (Original Motion Picture Soundtrack)".to_string()),
+            track_number: Some(1),
+            track_total: Some(19),
+            disc_number: None,
+            disc_total: None,
+            year: Some(2011),
+            genre: Some("Electronic".to_string()),
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::AppleMusic,
+        });
+        assert!(comp.is_compilation);
+        assert_eq!(comp.album_artist, "Various Artists");
+        assert_eq!(comp.artist, "Kavinsky");
+
+        let explicit_comp = normalize_track_metadata(RawMetadataInput {
+            title: "Club Anthem".to_string(),
+            artist: "DJ Alpha ft. Singer Beta".to_string(),
+            collection_artist: Some("DJ Alpha".to_string()),
+            album: Some("Ibiza 2026".to_string()),
+            track_number: Some(3),
+            track_total: Some(20),
+            disc_number: None,
+            disc_total: None,
+            year: Some(2026),
+            genre: Some("Dance".to_string()),
+            artwork_url: None,
+            is_compilation: true,
+            source: MetadataSource::Manual,
+        });
+        assert!(explicit_comp.is_compilation);
+        assert_eq!(explicit_comp.album_artist, "Various Artists");
+        assert_eq!(explicit_comp.artist, "DJ Alpha");
+        assert_eq!(explicit_comp.title, "Club Anthem (feat. Singer Beta)");
     }
 }

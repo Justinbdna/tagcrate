@@ -144,7 +144,9 @@ pub fn export_single_track_with_options(
         ffmpeg::resolve_transcode_target(&hardware_profile, &format_mode, source_ext);
     let target_ext = transcode_target.target_extension(source_ext);
 
-    let mut clean_metadata = sanitize_metadata_for_profile(metadata, &hardware_profile);
+    let normalized_metadata = tagger::rules::enforce_nomenclature_rules(metadata);
+    let mut clean_metadata =
+        sanitize_metadata_for_profile(&normalized_metadata, &hardware_profile);
     clean_metadata.initial_key = clean_metadata
         .initial_key
         .as_deref()
@@ -367,7 +369,7 @@ mod tests {
             .read()
             .unwrap();
         let clean_tag = reread.primary_tag().expect("clean tag expected");
-        assert_eq!(clean_tag.title().as_deref(), Some(long_full_title.as_str()));
+        assert_eq!(clean_tag.title().as_deref(), Some(long_full_title.trim()));
         assert_eq!(clean_tag.get_string(ItemKey::AlbumArtist), Some("Bad Gyal"));
         assert_eq!(clean_tag.comment(), None);
 
@@ -636,7 +638,7 @@ mod tests {
         let gen_art = crate::process_util::std_command(&ffmpeg_bin)
             .args([
                 "-y", "-v", "error", "-f", "lavfi", "-i",
-                "color=c=#1e90ff:s=800x600", "-frames:v", "1",
+                "color=c=#1e90ff:s=1400x1200", "-frames:v", "1",
             ])
             .arg(&art_src)
             .status()
@@ -779,30 +781,49 @@ mod tests {
             assert!(tag.title().is_some(), "missing title for {label}");
             assert!(tag.artist().is_some(), "missing artist for {label}");
             assert!(tag.album().is_some(), "missing album for {label}");
+            assert_eq!(tag.pictures().len(), 1, "strictly 1 APIC expected for {label}");
             let pic = tag.pictures().first().expect("embedded artwork expected");
+            if expected_ext != "m4a" {
+                // Les atomes MP4 `covr` ne portent pas de champ PictureType (lofty les relit en Other).
+                assert_eq!(
+                    pic.pic_type(),
+                    lofty::picture::PictureType::CoverFront,
+                    "CoverFront expected for {label}"
+                );
+            }
             assert!(
                 ffmpeg::is_baseline_jpeg(pic.data()),
                 "artwork must be baseline JPEG for {label}"
             );
 
-            // Vérifications matérielles strictes iPod / PSP (ID3v2.3 + TXXX UTF-16 BOM + pochette <= 500x500)
-            if matches!(profile, HardwareProfile::Ipod | HardwareProfile::Psp) {
-                if let Some(video_stream) = streams
-                    .iter()
-                    .find(|s| s["codec_type"].as_str() == Some("video"))
-                {
-                    let w = video_stream["width"].as_u64().unwrap_or(0);
-                    let h = video_stream["height"].as_u64().unwrap_or(0);
-                    assert!(w <= 500 && h <= 500 && w == h, "square <=500px artwork expected for {label}, got {w}x{h}");
-                }
-                if expected_ext == "mp3" {
-                    let raw = fs::read(&exported).expect("read exported mp3");
-                    assert_eq!(&raw[0..5], b"ID3\x03\x00", "ID3v2.3 expected for {label}");
-                    if norm_mode == AudioNormalizationMode::ReplayGain {
-                        let txxx_pos = raw.windows(4).position(|w| w == b"TXXX");
-                        let pos = txxx_pos.unwrap_or_else(|| panic!("TXXX missing in {label}"));
-                        assert_eq!(raw[pos + 10], 0x01, "TXXX UTF-16 BOM (0x01) expected in {label}");
-                    }
+            // Vérifications dimensions pochette : 1000x1000 en Standard, 500x500 en iPod/PSP
+            if let Some(video_stream) = streams
+                .iter()
+                .find(|s| s["codec_type"].as_str() == Some("video"))
+            {
+                let w = video_stream["width"].as_u64().unwrap_or(0);
+                let h = video_stream["height"].as_u64().unwrap_or(0);
+                let expected_px = match profile {
+                    HardwareProfile::Standard => 1000,
+                    HardwareProfile::Ipod | HardwareProfile::Psp => 500,
+                };
+                assert_eq!(
+                    (w, h),
+                    (expected_px, expected_px),
+                    "expected {expected_px}x{expected_px} artwork for {label}, got {w}x{h}"
+                );
+            }
+
+            // Vérifications matérielles strictes iPod / PSP (ID3v2.3 + TXXX UTF-16 BOM)
+            if matches!(profile, HardwareProfile::Ipod | HardwareProfile::Psp)
+                && expected_ext == "mp3"
+            {
+                let raw = fs::read(&exported).expect("read exported mp3");
+                assert_eq!(&raw[0..5], b"ID3\x03\x00", "ID3v2.3 expected for {label}");
+                if norm_mode == AudioNormalizationMode::ReplayGain {
+                    let txxx_pos = raw.windows(4).position(|w| w == b"TXXX");
+                    let pos = txxx_pos.unwrap_or_else(|| panic!("TXXX missing in {label}"));
+                    assert_eq!(raw[pos + 10], 0x01, "TXXX UTF-16 BOM (0x01) expected in {label}");
                 }
             }
 
@@ -815,6 +836,300 @@ mod tests {
                 );
             }
         }
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn e2e_phase1_nomenclature_and_artwork_1000_500_no_upscale() {
+        let Some(ffmpeg_bin) = ffmpeg::resolve_ffmpeg_binary() else {
+            return;
+        };
+
+        let ffprobe_bin = {
+            let sibling = ffmpeg_bin.with_file_name(if cfg!(windows) {
+                "ffprobe.exe"
+            } else {
+                "ffprobe"
+            });
+            if sibling.is_file() {
+                sibling
+            } else {
+                PathBuf::from(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" })
+            }
+        };
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock error")
+            .as_nanos();
+        let base_dir = std::env::temp_dir().join(format!(
+            "tagcrate_phase1_e2e_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let source_dir = base_dir.join("sources");
+        let export_root = base_dir.join("exports");
+        fs::create_dir_all(&source_dir).expect("create sources dir");
+
+        let mp3_src = source_dir.join("source_track.mp3");
+        let m4a_src = source_dir.join("source_comp.m4a");
+        let art_hd_path = source_dir.join("cover_1400x1200.png");
+        let art_small_path = source_dir.join("cover_400x400.png");
+
+        assert!(
+            crate::process_util::std_command(&ffmpeg_bin)
+                .args([
+                    "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=440:sample_rate=44100:duration=2",
+                    "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k",
+                ])
+                .arg(&mp3_src)
+                .status()
+                .expect("gen mp3")
+                .success()
+        );
+        assert!(
+            crate::process_util::std_command(&ffmpeg_bin)
+                .args([
+                    "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=523:sample_rate=44100:duration=2",
+                    "-ac", "2", "-c:a", "aac", "-b:a", "192k",
+                ])
+                .arg(&m4a_src)
+                .status()
+                .expect("gen m4a")
+                .success()
+        );
+        assert!(
+            crate::process_util::std_command(&ffmpeg_bin)
+                .args([
+                    "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=#ff3366:s=1400x1200", "-frames:v", "1",
+                ])
+                .arg(&art_hd_path)
+                .status()
+                .expect("gen 1400x1200 png")
+                .success()
+        );
+        assert!(
+            crate::process_util::std_command(&ffmpeg_bin)
+                .args([
+                    "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=#33cc99:s=400x400", "-frames:v", "1",
+                ])
+                .arg(&art_small_path)
+                .status()
+                .expect("gen 400x400 png")
+                .success()
+        );
+
+        let art_hd = tagger::load_local_artwork(&art_hd_path).expect("load hd art");
+        let art_small = tagger::load_local_artwork(&art_small_path).expect("load small art");
+
+        let probe_video_dims = |path: &Path| -> (u64, u64) {
+            let out = crate::process_util::std_command(&ffprobe_bin)
+                .args(["-v", "error", "-print_format", "json", "-show_streams"])
+                .arg(path)
+                .output()
+                .expect("run ffprobe");
+            assert!(out.status.success());
+            let json: serde_json::Value =
+                serde_json::from_slice(&out.stdout).expect("parse ffprobe json");
+            let video = json["streams"]
+                .as_array()
+                .expect("streams")
+                .iter()
+                .find(|s| s["codec_type"].as_str() == Some("video"))
+                .expect("video stream expected");
+            (
+                video["width"].as_u64().unwrap_or(0),
+                video["height"].as_u64().unwrap_or(0),
+            )
+        };
+
+        // Cas 1 : Métadonnées brutes non normalisées (feat dans TPE1, album vide, album_artist vide)
+        let raw_meta = TrackMetadata {
+            title: "Unholy (Piano Version)".to_string(),
+            artist: "Kim Petras ft. Azealia Banks".to_string(),
+            album_artist: String::new(),
+            album: String::new(),
+            track_number: Some(1),
+            track_total: Some(1),
+            disc_number: None,
+            disc_total: None,
+            year: Some(2024),
+            genre: Some("Pop".to_string()),
+            artwork_url: None,
+            is_compilation: false,
+            source: Some(MetadataSource::Manual),
+            lyrics: None,
+            synced_lyrics: None,
+            bpm: None,
+            initial_key: None,
+        };
+
+        // 1a. Standard + 1400x1200 -> 1000x1000 JPEG Baseline + 1 APIC + tags normalisés Phase 1
+        let std_out = export_single_track_with_options(
+            &mp3_src,
+            &export_root.join("std_hd"),
+            ExportMode::Flat,
+            ExportFormatMode::Passthrough,
+            HardwareProfile::Standard,
+            AudioNormalizationMode::Off,
+            KeyFormat::Camelot,
+            &raw_meta,
+            Some(&art_hd),
+        )
+        .expect("standard hd export");
+
+        let std_dims = probe_video_dims(&std_out);
+        assert_eq!(std_dims, (1000, 1000), "Standard must output 1000x1000");
+        let std_tagged = Probe::open(&std_out).unwrap().guess_file_type().unwrap().read().unwrap();
+        let std_tag = std_tagged.primary_tag().unwrap();
+        assert_eq!(std_tag.artist().as_deref(), Some("Kim Petras"));
+        assert_eq!(std_tag.get_string(ItemKey::AlbumArtist), Some("Kim Petras"));
+        assert_eq!(
+            std_tag.title().as_deref(),
+            Some("Unholy (feat. Azealia Banks) (Piano Version)")
+        );
+        assert_eq!(
+            std_tag.album().as_deref(),
+            Some("Unholy (Piano Version) - Single")
+        );
+        assert_eq!(std_tag.pictures().len(), 1);
+        assert_eq!(
+            std_tag.pictures()[0].pic_type(),
+            lofty::picture::PictureType::CoverFront
+        );
+        assert!(ffmpeg::is_baseline_jpeg(std_tag.pictures()[0].data()));
+        println!(
+            "[PHASE1-E2E] Standard  | art={}x{} | APIC={} | TPE1={:?} | TPE2={:?} | TIT2={:?} | TALB={:?}",
+            std_dims.0,
+            std_dims.1,
+            std_tag.pictures().len(),
+            std_tag.artist().as_deref().unwrap_or(""),
+            std_tag.get_string(ItemKey::AlbumArtist).unwrap_or(""),
+            std_tag.title().as_deref().unwrap_or(""),
+            std_tag.album().as_deref().unwrap_or("")
+        );
+
+        // 1b. iPod & PSP + 1400x1200 -> 500x500 JPEG Baseline + 1 APIC + ID3v2.3 + TXXX UTF-16 BOM
+        for (label, profile) in [("iPod", HardwareProfile::Ipod), ("PSP", HardwareProfile::Psp)] {
+            let out = export_single_track_with_options(
+                &mp3_src,
+                &export_root.join(label),
+                ExportMode::Flat,
+                ExportFormatMode::Passthrough,
+                profile,
+                AudioNormalizationMode::ReplayGain,
+                KeyFormat::Camelot,
+                &raw_meta,
+                Some(&art_hd),
+            )
+            .expect("retro export");
+
+            let dims = probe_video_dims(&out);
+            assert_eq!(dims, (500, 500), "{label} must output 500x500");
+            let raw_bytes = fs::read(&out).expect("read retro mp3");
+            assert_eq!(&raw_bytes[0..5], b"ID3\x03\x00", "{label} must be ID3v2.3");
+            let txxx_pos = raw_bytes
+                .windows(4)
+                .position(|w| w == b"TXXX")
+                .expect("TXXX expected");
+            assert_eq!(raw_bytes[txxx_pos + 10], 0x01, "{label} TXXX must be UTF-16 BOM");
+
+            let tagged = Probe::open(&out).unwrap().guess_file_type().unwrap().read().unwrap();
+            let tag = tagged.primary_tag().unwrap();
+            assert_eq!(tag.pictures().len(), 1);
+            assert!(ffmpeg::is_baseline_jpeg(tag.pictures()[0].data()));
+            assert_eq!(tag.artist().as_deref(), Some("Kim Petras"));
+            assert_eq!(tag.get_string(ItemKey::AlbumArtist), Some("Kim Petras"));
+            println!(
+                "[PHASE1-E2E] {:<9} | art={}x{} | APIC={} | ID3v2.3=OK | TXXX=UTF16-BOM",
+                label,
+                dims.0,
+                dims.1,
+                tag.pictures().len()
+            );
+        }
+
+        // 2. Source 400x400 -> JAMAIS upscalée (reste 400x400 en Standard, JPEG Baseline)
+        let small_out = export_single_track_with_options(
+            &mp3_src,
+            &export_root.join("std_400"),
+            ExportMode::Flat,
+            ExportFormatMode::Passthrough,
+            HardwareProfile::Standard,
+            AudioNormalizationMode::Off,
+            KeyFormat::Camelot,
+            &raw_meta,
+            Some(&art_small),
+        )
+        .expect("small art export");
+        let small_dims = probe_video_dims(&small_out);
+        assert_eq!(
+            small_dims,
+            (400, 400),
+            "400x400 source must NEVER be upscaled"
+        );
+        let small_tagged = Probe::open(&small_out).unwrap().guess_file_type().unwrap().read().unwrap();
+        let small_tag = small_tagged.primary_tag().unwrap();
+        assert_eq!(small_tag.pictures().len(), 1);
+        assert!(ffmpeg::is_baseline_jpeg(small_tag.pictures()[0].data()));
+        println!(
+            "[PHASE1-E2E] NoUpscale | art={}x{} | APIC={} | baseline_jpeg=true",
+            small_dims.0,
+            small_dims.1,
+            small_tag.pictures().len()
+        );
+
+        // 3. Compilation (MP3 TCMP=1 et M4A cpil=1) + TPE2 = Various Artists
+        let comp_meta = TrackMetadata {
+            title: "Nightcall".to_string(),
+            artist: "Kavinsky".to_string(),
+            album_artist: String::new(),
+            album: "Drive (Original Motion Picture Soundtrack)".to_string(),
+            track_number: Some(1),
+            track_total: Some(19),
+            disc_number: None,
+            disc_total: None,
+            year: Some(2011),
+            genre: Some("Electronic".to_string()),
+            artwork_url: None,
+            is_compilation: false,
+            source: Some(MetadataSource::Manual),
+            lyrics: None,
+            synced_lyrics: None,
+            bpm: None,
+            initial_key: None,
+        };
+        let comp_m4a_out = export_single_track_with_options(
+            &m4a_src,
+            &export_root.join("comp_m4a"),
+            ExportMode::Flat,
+            ExportFormatMode::Passthrough,
+            HardwareProfile::Standard,
+            AudioNormalizationMode::Off,
+            KeyFormat::Camelot,
+            &comp_meta,
+            Some(&art_hd),
+        )
+        .expect("comp m4a export");
+        let comp_tagged = Probe::open(&comp_m4a_out)
+            .unwrap()
+            .guess_file_type()
+            .unwrap()
+            .read()
+            .unwrap();
+        let comp_tag = comp_tagged.primary_tag().unwrap();
+        assert_eq!(
+            comp_tag.get_string(ItemKey::AlbumArtist),
+            Some("Various Artists")
+        );
+        assert_eq!(comp_tag.get_string(ItemKey::FlagCompilation), Some("1"));
+        assert_eq!(comp_tag.pictures().len(), 1);
+        assert!(ffmpeg::is_baseline_jpeg(comp_tag.pictures()[0].data()));
 
         let _ = fs::remove_dir_all(&base_dir);
     }

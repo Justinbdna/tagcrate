@@ -720,18 +720,22 @@ export function SettingsView({
                 const isDisabledForProfile =
                   hardwareProfile === "psp" && !option.pspSupported;
                 const isSelected = effectiveFormatMode === option.id;
-                return (
+                const button = (
                   <button
-                    key={option.id}
                     type="button"
                     disabled={isDisabledForProfile}
                     onClick={() => onSelectFormatMode(option.id)}
-                    title={
+                    title={isDisabledForProfile ? undefined : option.title}
+                    aria-describedby={
                       isDisabledForProfile
-                        ? "Le profil PSP requiert un encodage MP3 CBR compatible XMB"
-                        : option.title
+                        ? `format-disabled-tooltip-${option.id}`
+                        : undefined
                     }
-                    className={`cursor-pointer rounded-[10px] px-3 py-1.5 text-[11.5px] font-medium transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
+                    className={`rounded-[10px] px-3 py-1.5 text-[11.5px] font-medium transition-all ${
+                      isDisabledForProfile
+                        ? "pointer-events-none cursor-not-allowed opacity-40"
+                        : "cursor-pointer"
+                    } ${
                       isSelected
                         ? "liquid-glass-active text-primary"
                         : "text-secondary hover:text-primary"
@@ -739,6 +743,31 @@ export function SettingsView({
                   >
                     {option.label}
                   </button>
+                );
+
+                if (isDisabledForProfile) {
+                  return (
+                    <span
+                      key={option.id}
+                      tabIndex={0}
+                      className="group relative inline-flex cursor-not-allowed rounded-[10px] focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/60"
+                    >
+                      {button}
+                      <span
+                        id={`format-disabled-tooltip-${option.id}`}
+                        role="tooltip"
+                        className="modal-surface pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 w-max max-w-[220px] -translate-x-1/2 rounded-[10px] px-2.5 py-1.5 text-center text-[11px] font-medium leading-snug text-primary opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                      >
+                        Format non compatible avec la PSP
+                      </span>
+                    </span>
+                  );
+                }
+
+                return (
+                  <span key={option.id} className="inline-flex">
+                    {button}
+                  </span>
                 );
               })}
             </div>

@@ -275,8 +275,9 @@ pub fn max_artwork_size_for_profile(profile: &HardwareProfile) -> u32 {
 }
 
 /// Indique si le profil exige une pochette strictement en JPEG baseline (pas de progressif ni WebP/PNG).
-pub fn requires_baseline_jpeg(profile: &HardwareProfile) -> bool {
-    matches!(profile, HardwareProfile::Ipod | HardwareProfile::Psp)
+/// En Phase 1, tous les profils garantissent une pochette carrée 1:1 en JPEG Baseline (`SOF0`).
+pub fn requires_baseline_jpeg(_profile: &HardwareProfile) -> bool {
+    true
 }
 
 /// Vérifie au niveau des marqueurs binaires JPEG qu'une image est un JPEG baseline (`SOF0` `0xFF 0xC0`)
@@ -703,8 +704,9 @@ pub fn resize_artwork_to_baseline_jpeg_with_binary(
     })
 }
 
-/// Prépare la pochette selon les règles du profil matériel (redimensionnement + JPEG baseline).
-/// En cas d'absence de `ffmpeg`, retourne proprement la pochette d'origine si compatible, ou `None`.
+/// Prépare la pochette selon les règles du profil matériel (carré 1:1, downscale sans upscale + JPEG baseline).
+/// En cas d'absence de `ffmpeg`, ne retourne la pochette d'origine que si elle est déjà un JPEG baseline (`SOF0`),
+/// sinon `None` (jamais de PNG/WebP ni de JPEG progressif `SOF2`).
 pub fn prepare_artwork_for_profile(
     artwork: Option<&DownloadedArtwork>,
     profile: &HardwareProfile,
@@ -715,21 +717,14 @@ pub fn prepare_artwork_for_profile(
     }
 
     let max_px = max_artwork_size_for_profile(profile);
-    let must_baseline = requires_baseline_jpeg(profile);
-    let is_webp = art.mime_type.to_ascii_lowercase().contains("webp");
 
-    if must_baseline || is_webp {
-        match resize_artwork_to_baseline_jpeg(art, max_px) {
-            Ok(processed) => return Some(processed),
-            Err(_) if !must_baseline || is_baseline_jpeg(&art.bytes) => return Some(art.clone()),
-            Err(_) => return None,
-        }
-    }
-
-    // Profil Standard : redimensionne en JPEG baseline <= 1000px si FFmpeg est présent, sinon conserve tel quel
     match resize_artwork_to_baseline_jpeg(art, max_px) {
         Ok(processed) => Some(processed),
-        Err(_) => Some(art.clone()),
+        Err(_) if is_baseline_jpeg(&art.bytes) => Some(DownloadedArtwork {
+            bytes: art.bytes.clone(),
+            mime_type: "image/jpeg".to_string(),
+        }),
+        Err(_) => None,
     }
 }
 
@@ -811,7 +806,7 @@ mod tests {
             "flac"
         ));
         assert_eq!(max_artwork_size_for_profile(&HardwareProfile::Standard), 1000);
-        assert!(!requires_baseline_jpeg(&HardwareProfile::Standard));
+        assert!(requires_baseline_jpeg(&HardwareProfile::Standard));
 
         // iPod : Passthrough MP3/M4A, transcode FLAC/WAV -> MP3 320k, pochette 600px baseline
         assert!(!should_transcode_to_mp3(

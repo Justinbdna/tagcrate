@@ -197,7 +197,7 @@ pub fn parse_musicbrainz_json(json: &str, query: &str) -> Result<Vec<TrackCandid
             .and_then(|r| r.id.as_deref())
             .map(str::trim)
             .filter(|id| !id.is_empty())
-            .map(|id| format!("{COVER_ART_ARCHIVE_BASE}/{id}/front-500"));
+            .map(|id| format!("{COVER_ART_ARCHIVE_BASE}/{id}/front-1200"));
         let genre = best_tag_genre(&rec.tags);
         let duration_secs = rec.length.map(|ms| ms / 1000).filter(|&s| s > 0);
 
@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(cand.source, Some(MetadataSource::MusicBrainz));
         assert_eq!(
             cand.artwork_url.as_deref(),
-            Some("https://coverartarchive.org/release/12345678-aaaa-bbbb-cccc-1234567890ab/front-500")
+            Some("https://coverartarchive.org/release/12345678-aaaa-bbbb-cccc-1234567890ab/front-1200")
         );
     }
 }

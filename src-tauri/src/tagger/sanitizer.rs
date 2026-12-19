@@ -163,7 +163,8 @@ pub fn sanitize_metadata_for_profile(
     clean.title = sanitize_non_empty(&metadata.title, "Untitled");
     clean.artist = sanitize_non_empty(&metadata.artist, "Unknown Artist");
     clean.album_artist = sanitize_non_empty(&metadata.album_artist, &clean.artist);
-    clean.album = sanitize_non_empty(&metadata.album, &clean.title);
+    let single_fallback = format!("{} - Single", clean.title);
+    clean.album = sanitize_non_empty(&metadata.album, &single_fallback);
     clean.genre = metadata
         .genre
         .as_deref()

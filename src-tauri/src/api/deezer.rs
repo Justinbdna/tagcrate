@@ -11,7 +11,10 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::models::{MetadataSource, TrackCandidate};
-use crate::tagger::rules::{RawMetadataInput, normalize_for_match, normalize_track_metadata};
+use crate::tagger::rules::{
+    RawMetadataInput, extract_primary_artist, normalize_album_name, normalize_for_match,
+    normalize_track_metadata,
+};
 
 const DEEZER_SEARCH_URL: &str = "https://api.deezer.com/search";
 const DEEZER_ALBUM_URL: &str = "https://api.deezer.com/album";
@@ -54,6 +57,7 @@ struct DeezerAlbum {
 struct DeezerAlbumDetail {
     release_date: Option<String>,
     nb_tracks: Option<u32>,
+    record_type: Option<String>,
     artist: Option<DeezerArtist>,
     genres: Option<DeezerGenresEnvelope>,
 }
@@ -296,7 +300,27 @@ pub async fn search_candidates(raw_query: &str) -> Result<Vec<TrackCandidate>, S
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
             {
-                cand.album_artist = alb_artist;
+                if matches!(
+                    normalize_for_match(&alb_artist).as_str(),
+                    "various artists" | "multi interpretes" | "compilation" | "va"
+                ) {
+                    cand.is_compilation = true;
+                    cand.album_artist = "Various Artists".to_string();
+                } else {
+                    let primary = extract_primary_artist(&alb_artist);
+                    if !primary.is_empty() {
+                        cand.album_artist = primary;
+                    }
+                }
+            }
+            if let Some(rec_type) = detail.record_type.as_deref().map(str::trim) {
+                if rec_type.eq_ignore_ascii_case("ep") {
+                    let suffixed = format!("{} - EP", cand.album);
+                    cand.album = normalize_album_name(Some(&suffixed), &cand.title, cand.track_total);
+                } else if rec_type.eq_ignore_ascii_case("single") {
+                    let suffixed = format!("{} - Single", cand.album);
+                    cand.album = normalize_album_name(Some(&suffixed), &cand.title, cand.track_total);
+                }
             }
             if cand.genre.is_none() {
                 cand.genre = detail

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
+  Copy,
   Cpu,
   Download,
   ExternalLink,
@@ -15,12 +16,15 @@ import {
   Layers,
   Loader2,
   Moon,
+  Plug,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Sun,
+  Terminal,
   Trash2,
+  Unplug,
   Wrench,
 } from "lucide-react";
 import {
@@ -41,6 +45,7 @@ import type {
   GlassTint,
   HardwareProfile,
   KeyFormat,
+  McpServerStatus,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
   ThemeMode,
@@ -82,6 +87,12 @@ interface SettingsViewProps {
   onInstallDependency: (tool: DependencyTool) => void;
   onCheckDepsUpdates: () => void;
   onRemoveManagedDependency: (tool: DependencyTool) => void;
+  mcpStatus: McpServerStatus | null;
+  isTogglingMcp: boolean;
+  mcpError: string | null;
+  onToggleMcpServer: (enable: boolean) => void;
+  onDisconnectMcpClient: (sessionId: string) => void;
+  onCopyMcpConfig: (snippet: string) => void;
   appVersion: string;
 }
 
@@ -244,6 +255,12 @@ export function SettingsView({
   onInstallDependency,
   onCheckDepsUpdates,
   onRemoveManagedDependency,
+  mcpStatus,
+  isTogglingMcp,
+  mcpError,
+  onToggleMcpServer,
+  onDisconnectMcpClient,
+  onCopyMcpConfig,
   appVersion,
 }: SettingsViewProps) {
   const [geniusKey, setGeniusKey] = useState("");
@@ -255,6 +272,8 @@ export function SettingsView({
   const [showDiscogsToken, setShowDiscogsToken] = useState(false);
   const [showGeniusGuide, setShowGeniusGuide] = useState(false);
   const [showDiscogsGuide, setShowDiscogsGuide] = useState(false);
+  const [showMcpJsonPreview, setShowMcpJsonPreview] = useState(false);
+  const [copiedMcpConfig, setCopiedMcpConfig] = useState(false);
   const [isLoadingKeys, setIsLoadingKeys] = useState(false);
   const [isSavingKeys, setIsSavingKeys] = useState(false);
   const [isSavingDiscogs, setIsSavingDiscogs] = useState(false);
@@ -1338,6 +1357,224 @@ export function SettingsView({
           </div>
         )}
       </form>
+
+      {/* Developer & MCP (Pro) Section — Independent from Pro/DJ Mode */}
+      {(() => {
+        const mcpActive = Boolean(mcpStatus?.active);
+        const mcpPort = mcpStatus?.port ?? 47832;
+        const mcpClients = mcpStatus?.clients ?? [];
+        const mcpSnippet =
+          mcpStatus?.configSnippet ??
+          JSON.stringify(
+            {
+              mcpServers: {
+                tagcrate: {
+                  serverUrl: `http://127.0.0.1:${mcpPort}/mcp`,
+                },
+              },
+            },
+            null,
+            2,
+          );
+        const formatConnectedTime = (epochMs: number) =>
+          new Date(epochMs).toLocaleTimeString("fr-FR", {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+
+        return (
+          <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.02em] text-primary">
+                <Terminal className="text-semantic-accent h-4 w-4 shrink-0" />
+                <h3>Développeur &amp; MCP (Pro)</h3>
+              </div>
+
+              <span
+                className={`numeric-tabular inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                  mcpActive
+                    ? "badge-success"
+                    : "border-[var(--content-border)] bg-[var(--content-bg)] text-muted"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    mcpActive ? "bg-emerald-400" : "bg-current opacity-50"
+                  }`}
+                />
+                <span>
+                  {mcpActive ? `Actif · 127.0.0.1:${mcpPort}` : "Arrêté"}
+                </span>
+              </span>
+            </div>
+
+            <div className="mt-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={mcpActive}
+                disabled={isTogglingMcp || !isTauriEnvironment()}
+                onClick={() => onToggleMcpServer(!mcpActive)}
+                className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--glass-border-strong)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <div className="min-w-0">
+                  <p className="text-[12.5px] font-medium text-primary">
+                    {isTogglingMcp
+                      ? mcpActive
+                        ? "Arrêt du serveur MCP…"
+                        : "Démarrage du serveur MCP…"
+                      : mcpActive
+                        ? "Serveur MCP local activé"
+                        : "Activer le serveur MCP local (127.0.0.1)"}
+                  </p>
+                  <p className="truncate text-[11px] text-secondary">
+                    Streamable HTTP local pour Antigravity, Cursor ou tout client
+                    MCP compatible
+                  </p>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                    mcpActive
+                      ? "bg-[var(--accent-primary)]"
+                      : "border border-[var(--content-border)] bg-[var(--glass-pill-bg)]"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                      mcpActive ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+
+            {mcpActive && (
+              <div className="mt-3 space-y-3 border-t border-[var(--content-divider)] pt-3">
+                {/* Connected Agents Live Block */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    Agent connecté
+                  </span>
+                  {mcpClients.length > 0 ? (
+                    <ul className="space-y-1.5">
+                      {mcpClients.map((client) => (
+                        <li
+                          key={client.sessionId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="badge-success flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border">
+                              <Plug className="h-3.5 w-3.5" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-[12.5px] font-semibold text-primary">
+                                {client.name}
+                                {client.version ? (
+                                  <span className="numeric-tabular ml-1.5 text-[11px] font-normal text-muted">
+                                    v{client.version}
+                                  </span>
+                                ) : null}
+                              </p>
+                              <p className="numeric-tabular truncate text-[11px] text-secondary">
+                                Connecté à {formatConnectedTime(client.connectedAt)}
+                                {" · "}dernière activité{" "}
+                                {formatConnectedTime(client.lastSeenAt)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onDisconnectMcpClient(client.sessionId)
+                            }
+                            className="btn-semantic-danger inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-semibold"
+                          >
+                            <Unplug className="h-3 w-3" />
+                            <span>Déconnecter</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[12px] text-secondary">
+                      <span>En attente d&apos;une connexion locale</span>
+                      <code className="numeric-tabular text-[11px] text-muted">
+                        {mcpStatus?.url ?? `http://127.0.0.1:${mcpPort}/mcp`}
+                      </code>
+                    </div>
+                  )}
+                </div>
+
+                {/* 1-Click Copy Config + Collapsible JSON Preview */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCopyMcpConfig(mcpSnippet);
+                      setCopiedMcpConfig(true);
+                      window.setTimeout(() => setCopiedMcpConfig(false), 2200);
+                    }}
+                    className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-semibold"
+                  >
+                    {copiedMcpConfig ? (
+                      <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {copiedMcpConfig
+                        ? "Config copiée"
+                        : "Copier la config MCP"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-expanded={showMcpJsonPreview}
+                    onClick={() => setShowMcpJsonPreview((prev) => !prev)}
+                    className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[11.5px] font-medium hover:underline"
+                  >
+                    <span>
+                      {showMcpJsonPreview
+                        ? "Masquer l'aperçu JSON"
+                        : "Afficher l'aperçu JSON"}
+                    </span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${
+                        showMcpJsonPreview ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {showMcpJsonPreview && (
+                  <pre className="custom-scrollbar overflow-x-auto rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] p-3 font-mono text-[11.5px] leading-relaxed text-primary select-text">
+                    {mcpSnippet}
+                  </pre>
+                )}
+
+                {/* Discreet Security & Permissions Reminder */}
+                <p className="numeric-tabular text-[11px] leading-relaxed text-muted">
+                  Permissions actives : lecture de l&apos;index bibliothèque (
+                  {mcpStatus?.indexedTrackCount ?? 0} piste
+                  {(mcpStatus?.indexedTrackCount ?? 0) > 1 ? "s" : ""}) +
+                  création/édition de playlists par IDs stricts · aucune
+                  suppression destructive.
+                </p>
+              </div>
+            )}
+
+            {mcpError && (
+              <div className="badge-danger mt-3 rounded-[12px] border px-3 py-2 text-[11.5px]">
+                {mcpError}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Discreet About Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] px-4 py-3 text-[12px] text-secondary">

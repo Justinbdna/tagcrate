@@ -10,6 +10,7 @@ import {
   removeTrackFromPlaylist as removeTrackFromPlaylistApi,
   reorderPlaylists as reorderPlaylistsApi,
   reorderPlaylistTracks as reorderPlaylistTracksApi,
+  subscribeToPlaylistsUpdated,
   transferTrackBetweenPlaylists as transferTrackApi,
   renamePlaylist as renamePlaylistApi,
 } from "../services/tauriBridge";
@@ -120,6 +121,32 @@ export function usePlaylists() {
 
   useEffect(() => {
     void refreshPlaylists();
+  }, [refreshPlaylists]);
+
+  // Rafraîchit instantanément la vue Playlists quand le serveur MCP crée ou édite une playlist
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    subscribeToPlaylistsUpdated(() => {
+      if (active) {
+        void refreshPlaylists();
+      }
+    })
+      .then((fn) => {
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore if event bridge unavailable
+      });
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
   }, [refreshPlaylists]);
 
   const createPlaylist = useCallback(

@@ -5,6 +5,7 @@ pub mod duplicates;
 pub mod exporter;
 pub mod ffmpeg;
 pub mod key_detect;
+pub mod mcp;
 pub mod migration;
 pub mod models;
 pub mod pipeline;
@@ -1431,6 +1432,63 @@ async fn export_library_index(
     .map_err(|err| format!("Erreur interne d'export de l'index bibliothèque : {err}"))?
 }
 
+fn configure_mcp_runtime_for_app(app: &tauri::AppHandle, state: &mcp::McpRuntimeState) {
+    state.set_playlists_path(playlists::resolve_playlists_file_path(Some(app)));
+    let app_clone = app.clone();
+    state.set_event_sink(Arc::new(move |event| match event {
+        mcp::McpBackendEvent::StatusChanged(status) => {
+            let _ = app_clone.emit(mcp::MCP_STATUS_CHANGED_EVENT, &status);
+        }
+        mcp::McpBackendEvent::PlaylistsUpdated(payload) => {
+            let _ = app_clone.emit(mcp::PLAYLISTS_UPDATED_EVENT, &payload);
+        }
+    }));
+}
+
+#[tauri::command]
+async fn start_mcp_server(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+    port: Option<u16>,
+) -> Result<mcp::McpServerStatus, String> {
+    configure_mcp_runtime_for_app(&app, &state);
+    state.start_server(port).await
+}
+
+#[tauri::command]
+async fn stop_mcp_server(
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+) -> Result<mcp::McpServerStatus, String> {
+    state.stop_server().await
+}
+
+#[tauri::command]
+fn get_mcp_status(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+) -> mcp::McpServerStatus {
+    configure_mcp_runtime_for_app(&app, &state);
+    state.get_status()
+}
+
+#[tauri::command]
+fn disconnect_mcp_client(
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+    session_id: String,
+) -> Result<mcp::McpServerStatus, String> {
+    state.disconnect_client(&session_id)
+}
+
+#[tauri::command]
+fn sync_mcp_library_snapshot(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+    tracks: Vec<AudioTrackItem>,
+) -> usize {
+    configure_mcp_runtime_for_app(&app, &state);
+    state.sync_library_snapshot(&tracks)
+}
+
 #[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
     app.exit(0);
@@ -1440,11 +1498,16 @@ fn exit_app(app: tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .manage(LookupCancelState::default())
+        .manage(mcp::McpRuntimeState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // Migration non destructive des données locales Tagmaster DJ -> TagCrate avant initialisation.
             let _ = migration::migrate_legacy_app_data_on_startup(app.handle());
+
+            if let Some(mcp_state) = app.try_state::<mcp::McpRuntimeState>() {
+                configure_mcp_runtime_for_app(app.handle(), &mcp_state);
+            }
 
             if let Ok(app_data_dir) = app.path().app_data_dir() {
                 deps::init_managed_bin_dir(app_data_dir);
@@ -1517,6 +1580,11 @@ pub fn run() {
             transfer_track_between_playlists,
             export_playlist_m3u8,
             export_library_index,
+            start_mcp_server,
+            stop_mcp_server,
+            get_mcp_status,
+            disconnect_mcp_client,
+            sync_mcp_library_snapshot,
             sync_window_appearance,
             exit_app
         ])

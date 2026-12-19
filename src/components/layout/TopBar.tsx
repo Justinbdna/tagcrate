@@ -22,6 +22,10 @@ const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
     title: "Bibliothèque audio",
     subtitle: "Glissez vos dossiers ou morceaux pour préparer le tagging",
   },
+  playlists: {
+    title: "Playlists",
+    subtitle: "Organisez vos sets et exportez en .m3u8 pour iTunes, Musique ou PSP",
+  },
   review: {
     title: "File de révision",
     subtitle: "Édition manuelle des titres ambigus et versions alternatives",
@@ -57,7 +61,7 @@ export function TopBar({
             <button
               type="button"
               onClick={onBackToLibrary}
-              className="liquid-glass-pill flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary"
+              className="liquid-glass-pill flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary"
             >
               <ArrowLeft className="h-3.5 w-3.5 text-sky-400" />
               <span>Retour à la Bibliothèque</span>
@@ -65,7 +69,7 @@ export function TopBar({
           )}
 
         <div className="min-w-0">
-          <h2 className="truncate text-[17px] font-semibold tracking-tight text-primary">
+          <h2 className="truncate text-[17px] font-semibold tracking-[-0.02em] text-primary">
             {meta.title}
           </h2>
           <p className="truncate text-[12px] text-secondary">{meta.subtitle}</p>
@@ -92,7 +96,7 @@ export function TopBar({
             type="button"
             onClick={() => onChangeExportMode("dynamic")}
             title="Export / Artiste / Album / Artiste - Titre"
-            className={`relative z-10 flex cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-200 ${
+            className={`relative z-10 flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-200 ${
               exportMode === "dynamic"
                 ? "text-primary"
                 : "text-secondary hover:text-primary"
@@ -106,7 +110,7 @@ export function TopBar({
             type="button"
             onClick={() => onChangeExportMode("flat")}
             title="Export / Artiste - Titre (tout dans un seul dossier)"
-            className={`relative z-10 flex cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-200 ${
+            className={`relative z-10 flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-200 ${
               exportMode === "flat"
                 ? "text-primary"
                 : "text-secondary hover:text-primary"
@@ -135,7 +139,7 @@ export function TopBar({
             type="button"
             onClick={() => onChangeGlassTint("clear")}
             title="Effet verre translucide (Acrylic)"
-            className={`relative z-10 cursor-pointer rounded-full px-2.5 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+            className={`relative z-10 cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
               glassTint === "clear"
                 ? "text-primary"
                 : "text-secondary hover:text-primary"
@@ -147,7 +151,7 @@ export function TopBar({
             type="button"
             onClick={() => onChangeGlassTint("tinted")}
             title="Effet verre teinté plus lisible (Mica)"
-            className={`relative z-10 cursor-pointer rounded-full px-2.5 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+            className={`relative z-10 cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
               glassTint === "tinted"
                 ? "text-primary"
                 : "text-secondary hover:text-primary"

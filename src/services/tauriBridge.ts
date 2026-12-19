@@ -23,10 +23,16 @@ import type {
   HardwareProfile,
   HealthStatus,
   KeyFormat,
+  LibraryIndexExportResult,
+  LibraryIndexFormat,
+  M3u8ExportResult,
+  M3u8TargetMode,
   ManualExportInput,
   ManualExportResult,
   MetadataLookupResult,
   PipelineProgressEvent,
+  Playlist,
+  PlaylistTrackInput,
   QuickSearchSource,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -306,6 +312,114 @@ export async function detectDuplicateGroups(
   tracks: AudioTrackItem[],
 ): Promise<DuplicateGroup[]> {
   return invoke<DuplicateGroup[]>("detect_duplicate_groups", { tracks });
+}
+
+export async function listPlaylists(): Promise<Playlist[]> {
+  return invoke<Playlist[]>("list_playlists");
+}
+
+export async function createPlaylist(
+  name: string,
+  description?: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("create_playlist", { name, description });
+}
+
+export async function renamePlaylist(
+  playlistId: string,
+  name: string,
+  description?: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("rename_playlist", { playlistId, name, description });
+}
+
+export async function deletePlaylist(playlistId: string): Promise<Playlist[]> {
+  return invoke<Playlist[]>("delete_playlist", { playlistId });
+}
+
+export async function reorderPlaylists(
+  orderedIds: string[],
+): Promise<Playlist[]> {
+  return invoke<Playlist[]>("reorder_playlists", { orderedIds });
+}
+
+export async function addTracksToPlaylist(
+  playlistId: string,
+  tracks: PlaylistTrackInput[],
+): Promise<Playlist> {
+  return invoke<Playlist>("add_tracks_to_playlist", { playlistId, tracks });
+}
+
+export async function removeTrackFromPlaylist(
+  playlistId: string,
+  trackEntryId: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("remove_track_from_playlist", {
+    playlistId,
+    trackEntryId,
+  });
+}
+
+export async function reorderPlaylistTracks(
+  playlistId: string,
+  orderedTrackIds: string[],
+): Promise<Playlist> {
+  return invoke<Playlist>("reorder_playlist_tracks", {
+    playlistId,
+    orderedTrackIds,
+  });
+}
+
+export async function transferTrackBetweenPlaylists(
+  sourcePlaylistId: string,
+  targetPlaylistId: string,
+  trackEntryId: string,
+  copy: boolean,
+): Promise<Playlist[]> {
+  return invoke<Playlist[]>("transfer_track_between_playlists", {
+    sourcePlaylistId,
+    targetPlaylistId,
+    trackEntryId,
+    copy,
+  });
+}
+
+export async function exportPlaylistM3u8(options: {
+  playlistId?: string | null;
+  mode: M3u8TargetMode;
+  targetDir?: string | null;
+  exportDir?: string | null;
+}): Promise<M3u8ExportResult> {
+  return invoke<M3u8ExportResult>("export_playlist_m3u8", {
+    playlistId: options.playlistId ?? undefined,
+    mode: options.mode,
+    targetDir: options.targetDir || undefined,
+    exportDir: options.exportDir || undefined,
+  });
+}
+
+export async function exportLibraryIndex(options: {
+  tracks: AudioTrackItem[];
+  format: LibraryIndexFormat;
+  targetDir?: string | null;
+  exportDir?: string | null;
+}): Promise<LibraryIndexExportResult> {
+  return invoke<LibraryIndexExportResult>("export_library_index", {
+    tracks: options.tracks,
+    format: options.format,
+    targetDir: options.targetDir || undefined,
+    exportDir: options.exportDir || undefined,
+  });
+}
+
+export async function openPlaylistExportDirDialog(): Promise<string | null> {
+  const result = await open({
+    directory: true,
+    multiple: false,
+    title: "Choisir le dossier d'export des playlists (.m3u8)",
+  });
+  const normalized = normalizeDialogResult(result);
+  return normalized[0] ?? null;
 }
 
 export async function exitApp(): Promise<void> {

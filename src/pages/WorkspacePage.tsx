@@ -10,6 +10,7 @@ import { NetworkResilienceModal } from "../components/modals/NetworkResilienceMo
 import { SessionResumeModal } from "../components/modals/SessionResumeModal";
 import { WelcomeDepsModal } from "../components/modals/WelcomeDepsModal";
 import { FloatingActionDock } from "../components/progress/FloatingActionDock";
+import { PlaylistsView } from "../components/playlists/PlaylistsView";
 import { ReviewQueueView } from "../components/review/ReviewQueueView";
 import { SettingsView } from "../components/settings/SettingsView";
 import { TrackQueueList } from "../components/tracks/TrackQueueList";
@@ -19,6 +20,7 @@ import {
   type ToastPayload,
 } from "../components/ui/ToastNotification";
 import { useAppHealth } from "../hooks/useAppHealth";
+import { usePlaylists, toPlaylistTrackInput } from "../hooks/usePlaylists";
 import { useTheme } from "../hooks/useTheme";
 import { useTrackLibrary } from "../hooks/useTrackLibrary";
 import {
@@ -28,18 +30,23 @@ import {
   installOrUpdateDependency,
   isTauriEnvironment,
   openExportDirectoryDialog,
+  openPlaylistExportDirDialog,
   removeManagedDependency,
+  revealInFileManager,
   subscribeToDependencyProgress,
 } from "../services/tauriBridge";
 import type {
   AppView,
   AudioNormalizationMode,
+  AudioTrackItem,
   DependencyProgressEvent,
   DependencyTool,
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
   KeyFormat,
+  LibraryIndexFormat,
+  M3u8TargetMode,
   ManualExportResult,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -361,6 +368,7 @@ export function WorkspacePage() {
   const activeExportDir = customExportDir ?? defaultExportDir;
 
   const { health } = useAppHealth();
+  const playlistsState = usePlaylists();
   const { theme, setTheme, toggleTheme, glassTint, setGlassTint } = useTheme();
   const library = useTrackLibrary(
     exportMode,
@@ -661,6 +669,141 @@ export function WorkspacePage() {
     [library.removeTracks, showToast],
   );
 
+  const handleAddTracksToPlaylist = useCallback(
+    async (playlistId: string, tracks: AudioTrackItem[]) => {
+      const inputs = tracks.map(toPlaylistTrackInput);
+      const res = await playlistsState.addTracksToPlaylist(playlistId, inputs);
+      if (!res) return;
+      if (res.addedCount === 0) {
+        showToast(`Déjà présent dans « ${res.playlist.name} »`);
+      } else {
+        showToast(
+          `${res.addedCount} piste${res.addedCount > 1 ? "s" : ""} ajoutée${res.addedCount > 1 ? "s" : ""} à « ${res.playlist.name} »`,
+          {
+            actionLabel: "Voir",
+            onAction: () => {
+              playlistsState.setSelectedPlaylistId(res.playlist.id);
+              setActiveView("playlists");
+            },
+          },
+        );
+      }
+    },
+    [playlistsState.addTracksToPlaylist, playlistsState.setSelectedPlaylistId, showToast],
+  );
+
+  const handleCreatePlaylistAndAddTracks = useCallback(
+    async (name: string, tracks: AudioTrackItem[]) => {
+      const created = await playlistsState.createPlaylist(name);
+      if (!created) return;
+      const inputs = tracks.map(toPlaylistTrackInput);
+      const res = await playlistsState.addTracksToPlaylist(created.id, inputs);
+      const count = res?.addedCount ?? 0;
+      showToast(
+        count > 0
+          ? `Playlist « ${created.name} » créée (${count} piste${count > 1 ? "s" : ""})`
+          : `Playlist « ${created.name} » créée`,
+        {
+          actionLabel: "Voir",
+          onAction: () => {
+            playlistsState.setSelectedPlaylistId(created.id);
+            setActiveView("playlists");
+          },
+        },
+      );
+    },
+    [
+      playlistsState.addTracksToPlaylist,
+      playlistsState.createPlaylist,
+      playlistsState.setSelectedPlaylistId,
+      showToast,
+    ],
+  );
+
+  const handleCreateAndTransferTrack = useCallback(
+    async (
+      sourcePlaylistId: string,
+      trackEntryId: string,
+      newPlaylistName: string,
+      copy: boolean,
+    ) => {
+      const created = await playlistsState.createPlaylist(newPlaylistName);
+      if (!created) return;
+      const ok = await playlistsState.transferTrack(
+        sourcePlaylistId,
+        created.id,
+        trackEntryId,
+        copy,
+      );
+      if (ok) {
+        showToast(
+          `Piste ${copy ? "copiée" : "déplacée"} vers « ${created.name} »`,
+        );
+      }
+    },
+    [playlistsState.createPlaylist, playlistsState.transferTrack, showToast],
+  );
+
+  const handleExportPlaylistM3u8 = useCallback(
+    async (options: {
+      playlistId?: string | null;
+      mode: M3u8TargetMode;
+      chooseFolder?: boolean;
+    }) => {
+      let targetDir: string | null = null;
+      if (options.chooseFolder) {
+        try {
+          targetDir = await openPlaylistExportDirDialog();
+          if (!targetDir) return;
+        } catch {
+          return;
+        }
+      }
+      const res = await playlistsState.exportM3u8({
+        playlistId: options.playlistId,
+        mode: options.mode,
+        targetDir,
+        exportDir: customExportDir,
+      });
+      if (!res) return;
+      const modeLabel =
+        res.mode === "psp_relative" ? "PSP / relatif" : "iTunes / Musique";
+      showToast(
+        `${res.exportedFiles.length} fichier${res.exportedFiles.length > 1 ? "s" : ""} .m3u8 exporté${res.exportedFiles.length > 1 ? "s" : ""} (${modeLabel})`,
+        res.exportedFiles[0]
+          ? {
+              actionLabel: "Voir",
+              onAction: () => {
+                void revealInFileManager(res.exportedFiles[0]!);
+              },
+            }
+          : undefined,
+      );
+    },
+    [customExportDir, playlistsState.exportM3u8, showToast],
+  );
+
+  const handleExportLibraryIndex = useCallback(
+    async (format: LibraryIndexFormat) => {
+      const res = await playlistsState.exportIndex({
+        tracks: library.tracks,
+        format,
+        exportDir: customExportDir,
+      });
+      if (!res) return;
+      showToast(
+        `Index ${format.toUpperCase()} exporté (${res.entryCount} piste${res.entryCount > 1 ? "s" : ""})`,
+        {
+          actionLabel: "Voir",
+          onAction: () => {
+            void revealInFileManager(res.filePath);
+          },
+        },
+      );
+    },
+    [customExportDir, library.tracks, playlistsState.exportIndex, showToast],
+  );
+
   const hasMissingEssentialDep =
     depsStatus !== null &&
     (depsStatus.ffmpeg.source === "missing" ||
@@ -709,6 +852,7 @@ export function WorkspacePage() {
           activeView={activeView}
           onSelectView={setActiveView}
           trackCount={library.tracks.length}
+          playlistCount={playlistsState.playlists.length}
           reviewCount={library.reviewCount}
           duplicateGroupCount={library.duplicateGroups.length}
           health={health}
@@ -763,6 +907,23 @@ export function WorkspacePage() {
           </div>
         )}
 
+        {activeView === "playlists" && playlistsState.error && (
+          <div className="modal-surface text-semantic-danger flex shrink-0 items-center justify-between gap-3 rounded-[16px] border-rose-500/35 px-4 py-2.5 text-[12.5px] font-medium">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{playlistsState.error}</span>
+            </span>
+            <button
+              type="button"
+              onClick={playlistsState.clearError}
+              aria-label="Fermer l'alerte playlist"
+              className="cursor-pointer rounded-full p-1 hover:bg-black/10 dark:hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {activeView === "library" && (
           <>
             {library.tracks.length === 0 ? (
@@ -791,6 +952,13 @@ export function WorkspacePage() {
                   isResumedSession={library.isResumedSession}
                   keyFormat={keyFormat}
                   proDjMode={proDjMode}
+                  playlists={playlistsState.playlists}
+                  onAddTracksToPlaylist={(playlistId, tracks) =>
+                    void handleAddTracksToPlaylist(playlistId, tracks)
+                  }
+                  onCreatePlaylistAndAddTracks={(name, tracks) =>
+                    void handleCreatePlaylistAndAddTracks(name, tracks)
+                  }
                 />
 
                 <FloatingActionDock
@@ -815,6 +983,57 @@ export function WorkspacePage() {
               </>
             )}
           </>
+        )}
+
+        {activeView === "playlists" && (
+          <PlaylistsView
+            playlists={playlistsState.playlists}
+            selectedPlaylistId={playlistsState.selectedPlaylistId}
+            onSelectPlaylist={playlistsState.setSelectedPlaylistId}
+            onCreatePlaylist={async (name) => {
+              const created = await playlistsState.createPlaylist(name);
+              if (created) showToast(`Playlist « ${created.name} » créée`);
+              return created;
+            }}
+            onRenamePlaylist={async (id, name) => {
+              const updated = await playlistsState.renamePlaylist(id, name);
+              if (updated) showToast(`Playlist renommée en « ${updated.name} »`);
+              return updated;
+            }}
+            onDeletePlaylist={async (id) => {
+              const ok = await playlistsState.deletePlaylist(id);
+              if (ok) showToast("Playlist supprimée");
+              return ok;
+            }}
+            onReorderPlaylists={playlistsState.reorderPlaylists}
+            onRemoveTrack={playlistsState.removeTrackFromPlaylist}
+            onReorderTracks={playlistsState.reorderPlaylistTracks}
+            onTransferTrack={async (src, dst, entryId, copy) => {
+              const ok = await playlistsState.transferTrack(
+                src,
+                dst,
+                entryId,
+                copy,
+              );
+              if (ok) {
+                const targetName =
+                  playlistsState.playlists.find((p) => p.id === dst)?.name ??
+                  "la playlist";
+                showToast(
+                  `Piste ${copy ? "copiée" : "déplacée"} vers « ${targetName} »`,
+                );
+              }
+              return ok;
+            }}
+            onCreateAndTransferTrack={handleCreateAndTransferTrack}
+            onExportM3u8={handleExportPlaylistM3u8}
+            onExportLibraryIndex={handleExportLibraryIndex}
+            libraryTracks={library.tracks}
+            isExporting={playlistsState.isExporting}
+            proDjMode={proDjMode}
+            keyFormat={keyFormat}
+            onGoToLibrary={() => setActiveView("library")}
+          />
         )}
 
         {activeView === "review" && (

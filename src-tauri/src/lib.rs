@@ -1190,46 +1190,76 @@ async fn remove_managed_dependency(
         .map_err(|err| format!("Erreur interne de suppression du composant : {err}"))?
 }
 
-/// Synchronise le thème natif et la couleur de fond solide Apple HIG de la fenêtre
-/// (aucune transparence Acrylic/Mica pour garantir une lisibilité parfaite).
+/// Synchronise le thème natif de la fenêtre avec le thème de l'app :
+/// - Windows : thème DWM + matériau de transparence natif (Acrylic en Translucide, Mica en Teinté).
+/// - macOS : synchronise uniquement le thème de la barre de titre (`Theme::Light` / `Theme::Dark`)
+///   sans toucher aux effets `liquidGlassClear` / `hudWindow`.
 #[tauri::command]
 fn sync_window_appearance(
     window: tauri::WebviewWindow,
     theme: String,
-    glass_tint: Option<String>,
+    glass_tint: String,
 ) -> Result<String, String> {
-    let _ = glass_tint;
-    let is_light = theme.eq_ignore_ascii_case("light");
-    let native_theme = if is_light {
-        tauri::Theme::Light
-    } else {
-        tauri::Theme::Dark
-    };
-    let bg_color = if is_light {
-        tauri::window::Color(245, 245, 247, 255) // #F5F5F7
-    } else {
-        tauri::window::Color(22, 22, 24, 255) // #161618
-    };
-
     #[cfg(target_os = "windows")]
     {
+        use tauri::window::{Color, Effect, EffectsBuilder};
+
+        let is_light = theme.eq_ignore_ascii_case("light");
+        let is_tinted = glass_tint.eq_ignore_ascii_case("tinted");
+
+        let native_theme = if is_light {
+            tauri::Theme::Light
+        } else {
+            tauri::Theme::Dark
+        };
         let _ = window.set_theme(Some(native_theme));
+
+        // Réinitialise l'attribut DWM précédent pour éviter tout artefact lors du basculement Acrylic <-> Mica.
         let _ = window.set_effects(None);
-        let _ = window.set_background_color(Some(bg_color));
+
+        let effects = match (is_light, is_tinted) {
+            // Mode Translucide (Clear) : véritable verre dépoli Acrylic (floute le bureau & fenêtres derrière)
+            (false, false) => EffectsBuilder::new()
+                .effects([Effect::Acrylic, Effect::MicaDark, Effect::Blur])
+                .color(Color(12, 14, 20, 128))
+                .build(),
+            (true, false) => EffectsBuilder::new()
+                .effects([Effect::Acrylic, Effect::MicaLight, Effect::Blur])
+                .color(Color(244, 247, 252, 136))
+                .build(),
+            // Mode Teinté (Tinted) : Mica natif Windows 11 (ou Acrylic dense sous Windows 10)
+            (false, true) => EffectsBuilder::new()
+                .effects([Effect::MicaDark, Effect::Acrylic])
+                .color(Color(14, 15, 20, 224))
+                .build(),
+            (true, true) => EffectsBuilder::new()
+                .effects([Effect::MicaLight, Effect::Acrylic])
+                .color(Color(242, 246, 252, 230))
+                .build(),
+        };
+
+        window
+            .set_effects(effects)
+            .map_err(|err| format!("Impossible d'appliquer l'effet DWM Windows : {err}"))?;
+
         Ok("windows".to_string())
     }
 
     #[cfg(target_os = "macos")]
     {
+        let _ = glass_tint;
+        let native_theme = if theme.eq_ignore_ascii_case("light") {
+            tauri::Theme::Light
+        } else {
+            tauri::Theme::Dark
+        };
         let _ = window.set_theme(Some(native_theme));
-        let _ = window.set_effects(None);
-        let _ = window.set_background_color(Some(bg_color));
         Ok("macos".to_string())
     }
 
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
-        let _ = (window, native_theme, bg_color);
+        let _ = (window, theme, glass_tint);
         Ok("linux".to_string())
     }
 }

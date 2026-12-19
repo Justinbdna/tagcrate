@@ -7,6 +7,7 @@
 
 const LEGACY_TO_CURRENT_KEYS: ReadonlyArray<readonly [string, string]> = [
   ["tagmaster_dj_theme", "tagcrate_theme"],
+  ["tagmaster_dj_glass_tint", "tagcrate_glass_tint"],
   ["tagmaster_dj_format_mode", "tagcrate_format_mode"],
   ["tagmaster_dj_hardware_profile", "tagcrate_hardware_profile"],
   ["tagmaster_dj_normalization_mode", "tagcrate_normalization_mode"],

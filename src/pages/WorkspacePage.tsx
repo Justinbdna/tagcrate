@@ -361,7 +361,7 @@ export function WorkspacePage() {
   const activeExportDir = customExportDir ?? defaultExportDir;
 
   const { health } = useAppHealth();
-  const { theme, setTheme, toggleTheme } = useTheme();
+  const { theme, setTheme, toggleTheme, glassTint, setGlassTint } = useTheme();
   const library = useTrackLibrary(
     exportMode,
     setExportMode,
@@ -725,6 +725,8 @@ export function WorkspacePage() {
           onChangeExportMode={setExportMode}
           theme={theme}
           onToggleTheme={toggleTheme}
+          glassTint={glassTint}
+          onChangeGlassTint={setGlassTint}
           onBackToLibrary={() => {
             setSelectedReviewTrackId(null);
             setSelectedDuplicateGroupKey(null);
@@ -860,6 +862,8 @@ export function WorkspacePage() {
           <SettingsView
             theme={theme}
             onSelectTheme={setTheme}
+            glassTint={glassTint}
+            onSelectGlassTint={setGlassTint}
             proDjMode={proDjMode}
             onToggleProDjMode={setProDjMode}
             exportMode={exportMode}

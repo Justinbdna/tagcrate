@@ -38,6 +38,7 @@ import type {
   ExportFormatMode,
   ExportMode,
   FfmpegStatus,
+  GlassTint,
   HardwareProfile,
   KeyFormat,
   RuntimeDependenciesStatus,
@@ -53,6 +54,8 @@ import { ESSENTIAL_TOOLS_META } from "../modals/WelcomeDepsModal";
 interface SettingsViewProps {
   theme: ThemeMode;
   onSelectTheme: (theme: ThemeMode) => void;
+  glassTint: GlassTint;
+  onSelectGlassTint: (tint: GlassTint) => void;
   proDjMode: boolean;
   onToggleProDjMode: (enabled: boolean) => void;
   exportMode: ExportMode;
@@ -213,6 +216,8 @@ const NORMALIZATION_OPTIONS: ReadonlyArray<{
 export function SettingsView({
   theme,
   onSelectTheme,
+  glassTint,
+  onSelectGlassTint,
   proDjMode,
   onToggleProDjMode,
   exportMode,
@@ -423,7 +428,7 @@ export function SettingsView({
       <div className="rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
           <Sparkles className="h-4 w-4 text-sky-400" />
-          <h3>Apparence &amp; Expérience</h3>
+          <h3>Apparence Liquid Glass</h3>
         </div>
 
         <div className="mt-3.5 grid gap-3.5 md:grid-cols-2">
@@ -468,42 +473,83 @@ export function SettingsView({
             </div>
           </div>
 
-          {/* Mode Pro / DJ switch */}
+          {/* Glass density sliding toggle */}
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Mode Pro / DJ
+              Densité du verre
             </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={proDjMode}
-              onClick={() => onToggleProDjMode(!proDjMode)}
-              className="flex cursor-pointer items-center justify-between gap-3 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2 text-left transition-colors hover:border-[var(--glass-border-strong)]"
-            >
-              <div className="min-w-0">
-                <p className="text-[12.5px] font-medium text-primary">
-                  {proDjMode ? "Activé" : "Désactivé (interface simple)"}
-                </p>
-                <p className="truncate text-[11px] text-secondary">
-                  Normalisation LUFS/ReplayGain, BPM et tonalité (Key)
-                </p>
-              </div>
+            <div className="relative grid grid-cols-2 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1">
               <span
                 aria-hidden="true"
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                  proDjMode
-                    ? "bg-[var(--accent-primary)]"
-                    : "bg-[var(--glass-pill-bg)] border border-[var(--content-border)]"
+                className="liquid-glass-active pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-[10px] transition-transform duration-200 ease-out"
+                style={{
+                  transform:
+                    glassTint === "tinted"
+                      ? "translateX(100%)"
+                      : "translateX(0%)",
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => onSelectGlassTint("clear")}
+                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
+                  glassTint === "clear"
+                    ? "text-primary"
+                    : "text-secondary hover:text-primary"
                 }`}
               >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                    proDjMode ? "translate-x-6" : "translate-x-1"
-                  }`}
-                />
-              </span>
-            </button>
+                <span>Translucide</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectGlassTint("tinted")}
+                className={`relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 ${
+                  glassTint === "tinted"
+                    ? "text-primary"
+                    : "text-secondary hover:text-primary"
+                }`}
+              >
+                <span>Teinté</span>
+              </button>
+            </div>
           </div>
+        </div>
+
+        {/* Mode Pro / DJ switch */}
+        <div className="mt-3.5 flex flex-col gap-1.5 border-t border-[var(--content-divider)] pt-3.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+            Mode Pro / DJ
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={proDjMode}
+            onClick={() => onToggleProDjMode(!proDjMode)}
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--glass-border-strong)]"
+          >
+            <div className="min-w-0">
+              <p className="text-[12.5px] font-medium text-primary">
+                {proDjMode ? "Activé" : "Désactivé (interface simple)"}
+              </p>
+              <p className="truncate text-[11px] text-secondary">
+                Normalisation LUFS/ReplayGain, BPM et tonalité (Key)
+              </p>
+            </div>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                proDjMode
+                  ? "bg-[var(--accent-primary)]"
+                  : "border border-[var(--content-border)] bg-[var(--glass-pill-bg)]"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  proDjMode ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </span>
+          </button>
         </div>
       </div>
 

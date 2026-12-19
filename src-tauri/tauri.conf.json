@@ -10,6 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "title": "TagCrate",
@@ -18,7 +19,11 @@
         "minWidth": 960,
         "minHeight": 640,
         "center": true,
-        "transparent": false
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["liquidGlassClear", "hudWindow", "acrylic", "mica"],
+          "state": "active"
+        }
       }
     ],
     "security": {

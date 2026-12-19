@@ -92,56 +92,40 @@ fn apply_ytdlp_fallback(
 
             match ytdlp_result {
                 Ok(cands) if !cands.is_empty() => {
-                    let count = cands.len();
                     lookup.candidates = cands;
                     lookup.reason = Some(format!(
-                        "Mot-clé protégé « {kw} » détecté : {count} suggestion(s) YouTube / SoundCloud trouvée(s)."
+                        "Version protégée (« {kw} ») · Suggestions disponibles"
                     ));
                 }
                 Ok(_) => {
                     lookup.reason = Some(format!(
-                        "Mot-clé protégé « {kw} » détecté : aucune suggestion YouTube / SoundCloud trouvée (révision manuelle)."
+                        "Version protégée (« {kw} ») · À réviser"
                     ));
                 }
                 Err(ytdlp::YtDlpError::NotInstalled) => {
                     lookup.reason = Some(format!(
-                        "Mot-clé protégé « {kw} » détecté : yt-dlp absent du PATH (révision manuelle requise)."
+                        "Version protégée (« {kw} ») · À réviser (yt-dlp absent)"
                     ));
                 }
-                Err(err) => {
+                Err(_) => {
                     lookup.reason = Some(format!(
-                        "Mot-clé protégé « {kw} » détecté : {err}"
+                        "Version protégée (« {kw} ») · À réviser"
                     ));
                 }
             }
         }
         LookupStatus::NotFound => {
-            let base_reason = lookup
-                .reason
-                .clone()
-                .unwrap_or_else(|| "Aucune correspondance fiable trouvée.".to_string());
-
             match ytdlp_result {
                 Ok(yt_cands) if !yt_cands.is_empty() => {
-                    let yt_count = yt_cands.len();
                     let existing = std::mem::take(&mut lookup.candidates);
                     lookup.candidates =
                         merge_and_rank_candidates(existing, yt_cands, MAX_COMBINED_CANDIDATES);
-                    lookup.reason = Some(format!(
-                        "Suggestions alternatives trouvées (+{yt_count} YouTube / SoundCloud)."
-                    ));
+                    lookup.reason = Some("Suggestions disponibles".to_string());
                 }
                 Ok(_) => {}
-                Err(ytdlp::YtDlpError::NotInstalled) => {
+                Err(_) => {
                     if lookup.candidates.is_empty() {
-                        lookup.reason = Some(format!(
-                            "{base_reason} (yt-dlp absent du PATH)."
-                        ));
-                    }
-                }
-                Err(err) => {
-                    if lookup.candidates.is_empty() {
-                        lookup.reason = Some(format!("{base_reason} ({err})"));
+                        lookup.reason = Some("À réviser".to_string());
                     }
                 }
             }
@@ -214,11 +198,8 @@ pub async fn resolve_track_metadata_tier1(
     }
 
     if !should_escalate_to_tier2(&lookup) {
-        if !found_sources.is_empty() {
-            lookup.reason = Some(format!(
-                "Apple Music sans correspondance directe · suggestions trouvées sur {}.",
-                found_sources.join(", ")
-            ));
+        if !lookup.candidates.is_empty() {
+            lookup.reason = Some("Suggestions disponibles".to_string());
         }
         return Ok(Tier1Outcome::Resolved(lookup));
     }
@@ -268,11 +249,8 @@ pub async fn resolve_track_metadata_tier2(
             merge_and_rank_candidates(existing_cands, discogs_cands, MAX_COMBINED_CANDIDATES);
     }
 
-    if !found_sources.is_empty() {
-        lookup.reason = Some(format!(
-            "Apple Music sans correspondance directe · suggestions trouvées sur {}.",
-            found_sources.join(", ")
-        ));
+    if !lookup.candidates.is_empty() {
+        lookup.reason = Some("Suggestions disponibles".to_string());
     }
 
     if lookup.candidates.is_empty() {
@@ -461,7 +439,7 @@ mod tests {
                 .reason
                 .as_deref()
                 .unwrap()
-                .contains("YouTube / SoundCloud")
+                .contains("Suggestions disponibles")
         );
 
         let mut missing_bin = MetadataLookupResult {
@@ -475,7 +453,7 @@ mod tests {
         };
         apply_ytdlp_fallback(&mut missing_bin, Err(ytdlp::YtDlpError::NotInstalled));
         assert!(missing_bin.candidates.is_empty());
-        assert!(missing_bin.reason.as_deref().unwrap().contains("PATH"));
+        assert!(missing_bin.reason.as_deref().unwrap().contains("yt-dlp absent"));
     }
 
     #[test]

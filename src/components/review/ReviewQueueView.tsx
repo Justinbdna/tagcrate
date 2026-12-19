@@ -54,6 +54,7 @@ interface ReviewQueueViewProps {
   hardwareProfile: HardwareProfile;
   normalizationMode?: AudioNormalizationMode;
   keyFormat?: KeyFormat;
+  proDjMode?: boolean;
   exportDir?: string | null;
   onTrackValidated: (
     trackId: string,
@@ -256,22 +257,66 @@ function getTrackStatusInfo(track: AudioTrackItem): {
   };
 }
 
-function candidateToMetadata(candidate: TrackCandidate): TrackMetadata {
+interface PreservedMetadataExtras {
+  trackTotal?: number;
+  discTotal?: number;
+  isCompilation?: boolean;
+  lyrics?: string;
+  syncedLyrics?: string;
+  bpm?: number;
+  initialKey?: string;
+}
+
+function getHumanReviewNotice(track: AudioTrackItem): string | null {
+  if (track.status === "completed") return null;
+  if (track.status === "failed") {
+    return "Erreur lors de l'identification automatique — révision manuelle requise.";
+  }
+  if (track.status === "needs_review") {
+    if (track.candidates && track.candidates.length > 0) {
+      return track.hasProtectedKeyword
+        ? "Version protégée · Suggestions disponibles"
+        : "Suggestions disponibles";
+    }
+    return track.hasProtectedKeyword
+      ? "Version protégée — à vérifier"
+      : "À réviser";
+  }
+  return null;
+}
+
+function candidateToMetadata(
+  candidate: TrackCandidate,
+  existing?: TrackMetadata,
+  extras?: PreservedMetadataExtras,
+): TrackMetadata {
   return {
-    title: candidate.title,
-    artist: candidate.artist,
-    albumArtist: candidate.albumArtist || candidate.artist,
-    album: candidate.album || candidate.title,
-    trackNumber: candidate.trackNumber,
-    trackTotal: candidate.trackTotal,
-    discNumber: candidate.discNumber,
-    discTotal: candidate.discTotal,
-    year: candidate.year,
-    genre: candidate.genre,
-    artworkUrl: candidate.artworkUrl,
-    isCompilation: candidate.isCompilation,
+    title: candidate.title || existing?.title || "",
+    artist: candidate.artist || existing?.artist || "",
+    albumArtist:
+      candidate.albumArtist ||
+      candidate.artist ||
+      existing?.albumArtist ||
+      existing?.artist ||
+      "",
+    album: candidate.album || existing?.album || candidate.title || "",
+    trackNumber: candidate.trackNumber ?? existing?.trackNumber,
+    trackTotal: candidate.trackTotal ?? existing?.trackTotal ?? extras?.trackTotal,
+    discNumber: candidate.discNumber ?? existing?.discNumber,
+    discTotal: candidate.discTotal ?? existing?.discTotal ?? extras?.discTotal,
+    year: candidate.year ?? existing?.year,
+    genre: candidate.genre || existing?.genre,
+    artworkUrl: candidate.artworkUrl || existing?.artworkUrl,
+    isCompilation:
+      candidate.isCompilation ||
+      existing?.isCompilation ||
+      extras?.isCompilation ||
+      false,
     source: candidate.source ?? "apple_music",
-    bpm: candidate.bpm,
+    bpm: candidate.bpm ?? existing?.bpm ?? extras?.bpm,
+    initialKey: existing?.initialKey ?? extras?.initialKey,
+    lyrics: existing?.lyrics ?? extras?.lyrics,
+    syncedLyrics: existing?.syncedLyrics ?? extras?.syncedLyrics,
   };
 }
 
@@ -294,6 +339,7 @@ export function ReviewQueueView({
   hardwareProfile,
   normalizationMode = "off",
   keyFormat = "camelot",
+  proDjMode = false,
   exportDir,
   onTrackValidated,
   onTrackResolved,
@@ -344,6 +390,7 @@ export function ReviewQueueView({
   });
 
   const quickQueryDirtyRef = useRef(false);
+  const preservedExtrasRef = useRef<PreservedMetadataExtras>({});
   const sourceMenuRef = useRef<HTMLDivElement | null>(null);
   const rightPaneRef = useRef<HTMLElement | null>(null);
   const manualFormRef = useRef<HTMLFormElement | null>(null);
@@ -422,6 +469,15 @@ export function ReviewQueueView({
     // pré-remplir directement depuis celles-ci sans écraser avec les anciens tags disque.
     if (activeTrack.metadata) {
       const existingMeta = activeTrack.metadata;
+      preservedExtrasRef.current = {
+        trackTotal: existingMeta.trackTotal,
+        discTotal: existingMeta.discTotal,
+        isCompilation: existingMeta.isCompilation,
+        lyrics: existingMeta.lyrics,
+        syncedLyrics: existingMeta.syncedLyrics,
+        bpm: existingMeta.bpm,
+        initialKey: existingMeta.initialKey,
+      };
       const metaKeyword = detectProtectedKeywordLabel(existingMeta.title);
       if (metaKeyword) {
         setProtectedLabel((prev) => prev ?? metaKeyword);
@@ -461,6 +517,7 @@ export function ReviewQueueView({
       return;
     }
 
+    preservedExtrasRef.current = {};
     const initialClean = activeTrack.lastQueryUsed?.trim()
       ? stripExtensionAndDuplicateSuffix(activeTrack.lastQueryUsed)
       : stripExtensionAndDuplicateSuffix(activeTrack.fileName);
@@ -476,6 +533,16 @@ export function ReviewQueueView({
     readTrackTags(targetPath)
       .then((existing) => {
         if (cancelled) return;
+
+        preservedExtrasRef.current = {
+          trackTotal: existing.trackTotal,
+          discTotal: existing.discTotal,
+          isCompilation: existing.isCompilation,
+          lyrics: existing.lyrics,
+          syncedLyrics: existing.syncedLyrics,
+          bpm: existing.bpm,
+          initialKey: existing.initialKey,
+        };
 
         const tagKeyword = existing.title
           ? detectProtectedKeywordLabel(existing.title)
@@ -520,6 +587,14 @@ export function ReviewQueueView({
               existing.artist?.trim() ||
               prev.albumArtist,
             album: existing.album?.trim() || prev.album,
+            year: existing.year ? String(existing.year) : prev.year,
+            genre: existing.genre?.trim() || prev.genre,
+            trackNumber: existing.trackNumber
+              ? String(existing.trackNumber)
+              : prev.trackNumber,
+            discNumber: existing.discNumber
+              ? String(existing.discNumber)
+              : prev.discNumber,
             bpm: existing.bpm ? String(existing.bpm) : prev.bpm,
             initialKey: existing.initialKey?.trim() || prev.initialKey,
             localArtworkPath: nextLocal,
@@ -597,7 +672,15 @@ export function ReviewQueueView({
 
   const handleValidateCandidate = (candidate: TrackCandidate) => {
     setActionError(null);
-    onTrackValidated(activeTrack.id, candidateToMetadata(candidate));
+    const merged = candidateToMetadata(
+      candidate,
+      activeTrack.metadata,
+      preservedExtrasRef.current,
+    );
+    const fallbackLocalArtwork = merged.artworkUrl
+      ? undefined
+      : form.localArtworkPath || activeTrack.localArtworkPath;
+    onTrackValidated(activeTrack.id, merged, fallbackLocalArtwork);
   };
 
   const handleApplyCandidate = async (
@@ -615,29 +698,42 @@ export function ReviewQueueView({
     setActionError(null);
     setExportingKey(`candidate-${idx}`);
     try {
+      const merged = candidateToMetadata(
+        candidate,
+        activeTrack.metadata,
+        preservedExtrasRef.current,
+      );
+      const fallbackLocalArtwork = merged.artworkUrl
+        ? undefined
+        : form.localArtworkPath || activeTrack.localArtworkPath;
       const result = await exportManualTrack({
         sourcePath: activeTrack.sourcePath,
         exportMode,
         formatMode,
         hardwareProfile,
         normalizationMode,
+        keyFormat,
         exportDir: exportDir || undefined,
-        title: candidate.title,
-        artist: candidate.artist,
-        albumArtist: candidate.albumArtist,
-        album: candidate.album,
-        year: candidate.year,
-        genre: candidate.genre,
-        bpm: candidate.bpm,
-        trackNumber: candidate.trackNumber,
-        trackTotal: candidate.trackTotal,
-        discNumber: candidate.discNumber,
-        discTotal: candidate.discTotal,
-        isCompilation: candidate.isCompilation,
-        artworkUrl: candidate.artworkUrl,
-        source: candidate.source ?? "apple_music",
+        title: merged.title,
+        artist: merged.artist,
+        albumArtist: merged.albumArtist,
+        album: merged.album,
+        year: merged.year,
+        genre: merged.genre,
+        bpm: merged.bpm,
+        initialKey: merged.initialKey,
+        trackNumber: merged.trackNumber,
+        trackTotal: merged.trackTotal,
+        discNumber: merged.discNumber,
+        discTotal: merged.discTotal,
+        isCompilation: merged.isCompilation,
+        artworkUrl: merged.artworkUrl,
+        localArtworkPath: fallbackLocalArtwork,
+        lyrics: merged.lyrics,
+        syncedLyrics: merged.syncedLyrics,
+        source: merged.source ?? "apple_music",
       });
-      onTrackResolved(activeTrack.id, result);
+      onTrackResolved(activeTrack.id, result, fallbackLocalArtwork);
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -661,20 +757,33 @@ export function ReviewQueueView({
       nextTitle = `${candidate.title} (${protectedLabel})`;
     }
 
+    preservedExtrasRef.current = {
+      ...preservedExtrasRef.current,
+      trackTotal:
+        candidate.trackTotal ?? preservedExtrasRef.current.trackTotal,
+      discTotal: candidate.discTotal ?? preservedExtrasRef.current.discTotal,
+      isCompilation:
+        candidate.isCompilation || preservedExtrasRef.current.isCompilation,
+    };
+
     setPreviewLoadError(false);
     setForm((prev) => ({
-      title: nextTitle,
-      artist: candidate.artist,
-      albumArtist: candidate.albumArtist || candidate.artist,
-      album: candidate.album,
-      year: candidate.year ? String(candidate.year) : "",
-      genre: candidate.genre ?? "",
-      trackNumber: candidate.trackNumber ? String(candidate.trackNumber) : "",
-      discNumber: candidate.discNumber ? String(candidate.discNumber) : "",
+      title: nextTitle || prev.title,
+      artist: candidate.artist || prev.artist,
+      albumArtist: candidate.albumArtist || candidate.artist || prev.albumArtist,
+      album: candidate.album || prev.album,
+      year: candidate.year ? String(candidate.year) : prev.year,
+      genre: candidate.genre || prev.genre,
+      trackNumber: candidate.trackNumber
+        ? String(candidate.trackNumber)
+        : prev.trackNumber,
+      discNumber: candidate.discNumber
+        ? String(candidate.discNumber)
+        : prev.discNumber,
       bpm: candidate.bpm ? String(candidate.bpm) : prev.bpm,
       initialKey: prev.initialKey,
-      artworkUrl: candidate.artworkUrl ?? "",
-      localArtworkPath: "",
+      artworkUrl: candidate.artworkUrl || prev.artworkUrl,
+      localArtworkPath: candidate.artworkUrl ? "" : prev.localArtworkPath,
     }));
 
     if (highlightTimerRef.current !== null) {
@@ -736,7 +845,7 @@ export function ReviewQueueView({
     }
 
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      setDirectUrlError("Seules les URLs http:// ou https:// sont acceptées.");
+      setDirectUrlError("Seules les adresses http:// ou https:// sont acceptées.");
       return;
     }
 
@@ -843,6 +952,15 @@ export function ReviewQueueView({
     }
 
     setActionError(null);
+    const extras = preservedExtrasRef.current;
+    const effectiveBpm = proDjMode
+      ? parseOptionalInt(form.bpm)
+      : (parseOptionalInt(form.bpm) ?? extras.bpm);
+    const effectiveKey = proDjMode
+      ? (formatKeyPrimary(form.initialKey, keyFormat) ??
+        (form.initialKey.trim() || undefined))
+      : (form.initialKey.trim() || extras.initialKey || undefined);
+
     const metadata: TrackMetadata = {
       title,
       artist,
@@ -851,15 +969,17 @@ export function ReviewQueueView({
       year: parseOptionalInt(form.year),
       genre: form.genre.trim() || undefined,
       trackNumber: parseOptionalInt(form.trackNumber),
+      trackTotal: extras.trackTotal,
       discNumber: parseOptionalInt(form.discNumber),
-      bpm: parseOptionalInt(form.bpm),
-      initialKey:
-        formatKeyPrimary(form.initialKey, keyFormat) ??
-        (form.initialKey.trim() || undefined),
+      discTotal: extras.discTotal,
+      bpm: effectiveBpm,
+      initialKey: effectiveKey,
       artworkUrl: form.localArtworkPath
         ? undefined
         : form.artworkUrl.trim() || undefined,
-      isCompilation: false,
+      isCompilation: extras.isCompilation ?? false,
+      lyrics: extras.lyrics,
+      syncedLyrics: extras.syncedLyrics,
       source: "manual",
     };
 
@@ -889,6 +1009,14 @@ export function ReviewQueueView({
 
     setActionError(null);
     setExportingKey("manual");
+    const extras = preservedExtrasRef.current;
+    const effectiveBpm = proDjMode
+      ? parseOptionalInt(form.bpm)
+      : (parseOptionalInt(form.bpm) ?? extras.bpm);
+    const effectiveKey = proDjMode
+      ? form.initialKey.trim() || undefined
+      : form.initialKey.trim() || extras.initialKey || undefined;
+
     try {
       const result = await exportManualTrack({
         sourcePath: activeTrack.sourcePath,
@@ -904,14 +1032,19 @@ export function ReviewQueueView({
         album: form.album.trim() || undefined,
         year: parseOptionalInt(form.year),
         genre: form.genre.trim() || undefined,
-        bpm: parseOptionalInt(form.bpm),
-        initialKey: form.initialKey.trim() || undefined,
+        bpm: effectiveBpm,
+        initialKey: effectiveKey,
         trackNumber: parseOptionalInt(form.trackNumber),
+        trackTotal: extras.trackTotal,
         discNumber: parseOptionalInt(form.discNumber),
+        discTotal: extras.discTotal,
+        isCompilation: extras.isCompilation,
         artworkUrl: form.localArtworkPath
           ? undefined
           : form.artworkUrl.trim() || undefined,
         localArtworkPath: form.localArtworkPath || undefined,
+        lyrics: extras.lyrics,
+        syncedLyrics: extras.syncedLyrics,
         source: "manual",
       });
       onTrackResolved(
@@ -1056,9 +1189,9 @@ export function ReviewQueueView({
               Dossier : {activeTrack.parentFolder} ·{" "}
               {formatFileSize(activeTrack.sizeBytes)}
             </p>
-            {activeTrack.reviewReason && (
+            {getHumanReviewNotice(activeTrack) && (
               <p className="text-semantic-warning mt-1.5 text-[12px] font-medium">
-                {activeTrack.reviewReason}
+                {getHumanReviewNotice(activeTrack)}
               </p>
             )}
           </div>
@@ -1196,7 +1329,7 @@ export function ReviewQueueView({
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-primary">
               <Sparkles className="h-4 w-4 text-sky-400" />
-              <h4>Suggestions probables ({suggestions.length})</h4>
+              <h4>Suggestions ({suggestions.length})</h4>
             </div>
             <span className="text-[11px] text-muted">
               Éditer, valider en lot ou exporter directement
@@ -1214,7 +1347,6 @@ export function ReviewQueueView({
               {suggestions.map((cand, idx) => {
                 const key = `candidate-${idx}`;
                 const isBusy = exportingKey === key;
-                const confidencePct = Math.round(cand.confidenceScore * 100);
                 const platformLabel =
                   cand.platform ??
                   (cand.source === "deezer"
@@ -1225,7 +1357,7 @@ export function ReviewQueueView({
                         ? "Discogs"
                         : cand.source === "yt_dlp"
                           ? cand.storefront
-                          : `Apple Music ${cand.storefront}`);
+                          : "Apple Music");
                 const sourceBadgeClass =
                   platformLabel === "YouTube"
                     ? "badge-youtube"
@@ -1265,7 +1397,7 @@ export function ReviewQueueView({
                           <span
                             className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sourceBadgeClass}`}
                           >
-                            {platformLabel} · {confidencePct}%
+                            {platformLabel}
                           </span>
                         </div>
                         <p className="mt-1 text-[11.5px] text-secondary">
@@ -1504,7 +1636,7 @@ export function ReviewQueueView({
                 </label>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className={`grid gap-2 ${proDjMode ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2"}`}>
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-medium text-secondary">
                     N° de piste
@@ -1541,66 +1673,70 @@ export function ReviewQueueView({
                   />
                 </label>
 
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-secondary">
-                    BPM
-                  </span>
-                  <input
-                    type="number"
-                    min={20}
-                    max={300}
-                    value={form.bpm}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        bpm: e.target.value,
-                      }))
-                    }
-                    placeholder="120"
-                    className="rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-[11px] font-medium text-secondary">
-                      Tonalité (Key)
-                    </span>
-                    {formatKeyBadge(form.initialKey, keyFormat) && (
-                      <span className="badge-info rounded-full border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
-                        {formatKeyBadge(form.initialKey, keyFormat)}
+                {proDjMode && (
+                  <>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] font-medium text-secondary">
+                        BPM
                       </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={form.initialKey}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          initialKey: e.target.value,
-                        }))
-                      }
-                      placeholder={keyFormat === "camelot" ? "8A" : "Am"}
-                      className="min-w-0 flex-1 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleDetectKey()}
-                      disabled={isDetectingKey || !isTauriEnvironment()}
-                      title="Détecter la tonalité musicale localement (FFT / Camelot)"
-                      aria-label="Détecter la tonalité musicale"
-                      className="liquid-glass-pill flex h-[36px] w-[36px] shrink-0 cursor-pointer items-center justify-center rounded-[12px] text-sky-400 transition-colors hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      {isDetectingKey ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Wand2 className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </label>
+                      <input
+                        type="number"
+                        min={20}
+                        max={300}
+                        value={form.bpm}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            bpm: e.target.value,
+                          }))
+                        }
+                        placeholder="120"
+                        className="rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-medium text-secondary">
+                          Tonalité (Key)
+                        </span>
+                        {formatKeyBadge(form.initialKey, keyFormat) && (
+                          <span className="badge-info rounded-full border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
+                            {formatKeyBadge(form.initialKey, keyFormat)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={form.initialKey}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              initialKey: e.target.value,
+                            }))
+                          }
+                          placeholder={keyFormat === "camelot" ? "8A" : "Am"}
+                          className="min-w-0 flex-1 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleDetectKey()}
+                          disabled={isDetectingKey || !isTauriEnvironment()}
+                          title="Détecter la tonalité musicale localement (FFT / Camelot)"
+                          aria-label="Détecter la tonalité musicale"
+                          className="liquid-glass-pill flex h-[36px] w-[36px] shrink-0 cursor-pointer items-center justify-center rounded-[12px] text-sky-400 transition-colors hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          {isDetectingKey ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Wand2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </label>
+                  </>
+                )}
               </div>
             </div>
           </div>

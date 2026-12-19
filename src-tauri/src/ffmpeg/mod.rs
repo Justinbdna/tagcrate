@@ -4,7 +4,75 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static FFMPEG_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Génère un nom de fichier temporaire strictement unique (PID + compteur atomique + horodatage)
+/// afin d'éviter toute collision entre workers FFmpeg parallèles sous Windows.
+pub fn unique_ffmpeg_temp_path(dir: &Path, prefix: &str, ext: &str) -> PathBuf {
+    let seq = FFMPEG_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let clean_ext = ext.trim().trim_start_matches('.');
+    dir.join(format!(".{prefix}_{pid}_{seq}_{nanos}.{clean_ext}"))
+}
+
+/// Garde RAII garantissant la suppression d'un fichier temporaire sur toute sortie (retour, erreur ou panic).
+pub struct TempFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempFileGuard {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    pub fn path(&self) -> &Path {
+        self.path.as_deref().expect("TempFileGuard already disarmed")
+    }
+
+    pub fn disarm(&mut self) -> Option<PathBuf> {
+        self.path.take()
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.path.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+/// Cible d'encodage audio effective après application du profil matériel et du format choisi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscodeTarget {
+    /// Copie directe sans ré-encodage (conserve le conteneur et le codec source).
+    CopyOriginal,
+    /// Transcodage MP3 CBR (`libmp3lame`, 44,1 kHz, stéréo) au débit demandé (`320`, `192` ou `128`).
+    Mp3 { bitrate_kbps: u16 },
+    /// Transcodage AAC-LC dans un conteneur M4A (`aac`, 44,1 kHz, stéréo, `-movflags +faststart`).
+    AacM4a { bitrate_kbps: u16 },
+}
+
+impl TranscodeTarget {
+    pub fn target_extension<'a>(&self, source_ext: &'a str) -> &'a str {
+        match self {
+            Self::CopyOriginal => source_ext,
+            Self::Mp3 { .. } => "mp3",
+            Self::AacM4a { .. } => "m4a",
+        }
+    }
+
+    pub fn needs_transcode(&self) -> bool {
+        !matches!(self, Self::CopyOriginal)
+    }
+}
 
 use crate::api::apple_music::DownloadedArtwork;
 use crate::deps;
@@ -146,28 +214,63 @@ pub fn check_ffmpeg_status() -> FfmpegStatus {
     }
 }
 
-/// Détermine si un fichier source doit être transcodé en MP3 320 kbps selon le profil et le mode audio.
+/// Résout la cible d'encodage effective selon le profil matériel (`Standard`, `iPod`, `PSP`),
+/// le format audio choisi (5 formats) et l'extension du fichier source.
+pub fn resolve_transcode_target(
+    profile: &HardwareProfile,
+    format_mode: &ExportFormatMode,
+    source_ext: &str,
+) -> TranscodeTarget {
+    let ext = source_ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    match profile {
+        HardwareProfile::Psp => match format_mode {
+            ExportFormatMode::Mp3192 => TranscodeTarget::Mp3 { bitrate_kbps: 192 },
+            ExportFormatMode::Mp3128 => TranscodeTarget::Mp3 { bitrate_kbps: 128 },
+            // PSP XMB exige MP3 CBR 44.1kHz (ID3v2.3) : Original et AAC basculent en MP3 320k.
+            ExportFormatMode::Passthrough
+            | ExportFormatMode::ForceMp3
+            | ExportFormatMode::Aac256 => TranscodeTarget::Mp3 { bitrate_kbps: 320 },
+        },
+        HardwareProfile::Ipod => match format_mode {
+            ExportFormatMode::Passthrough => {
+                if matches!(ext.as_str(), "mp3" | "m4a" | "aac") {
+                    TranscodeTarget::CopyOriginal
+                } else {
+                    TranscodeTarget::Mp3 { bitrate_kbps: 320 }
+                }
+            }
+            ExportFormatMode::ForceMp3 => TranscodeTarget::Mp3 { bitrate_kbps: 320 },
+            ExportFormatMode::Mp3192 => TranscodeTarget::Mp3 { bitrate_kbps: 192 },
+            ExportFormatMode::Mp3128 => TranscodeTarget::Mp3 { bitrate_kbps: 128 },
+            ExportFormatMode::Aac256 => TranscodeTarget::AacM4a { bitrate_kbps: 256 },
+        },
+        HardwareProfile::Standard => match format_mode {
+            ExportFormatMode::Passthrough => TranscodeTarget::CopyOriginal,
+            ExportFormatMode::ForceMp3 => TranscodeTarget::Mp3 { bitrate_kbps: 320 },
+            ExportFormatMode::Mp3192 => TranscodeTarget::Mp3 { bitrate_kbps: 192 },
+            ExportFormatMode::Mp3128 => TranscodeTarget::Mp3 { bitrate_kbps: 128 },
+            ExportFormatMode::Aac256 => TranscodeTarget::AacM4a { bitrate_kbps: 256 },
+        },
+    }
+}
+
+/// Détermine si un fichier source doit être transcodé en MP3 selon le profil et le mode audio.
 pub fn should_transcode_to_mp3(
     profile: &HardwareProfile,
     format_mode: &ExportFormatMode,
     source_ext: &str,
 ) -> bool {
-    let ext = source_ext.trim().trim_start_matches('.').to_ascii_lowercase();
-    match profile {
-        HardwareProfile::Psp => true,
-        HardwareProfile::Ipod => {
-            *format_mode == ExportFormatMode::ForceMp3 || !matches!(ext.as_str(), "mp3" | "m4a" | "aac")
-        }
-        HardwareProfile::Standard => *format_mode == ExportFormatMode::ForceMp3,
-    }
+    matches!(
+        resolve_transcode_target(profile, format_mode, source_ext),
+        TranscodeTarget::Mp3 { .. }
+    )
 }
 
 /// Taille maximale (en pixels) de la pochette carrée pour un profil matériel.
 pub fn max_artwork_size_for_profile(profile: &HardwareProfile) -> u32 {
     match profile {
         HardwareProfile::Standard => 1000,
-        HardwareProfile::Ipod => 600,
-        HardwareProfile::Psp => 400,
+        HardwareProfile::Ipod | HardwareProfile::Psp => 500,
     }
 }
 
@@ -387,33 +490,23 @@ pub fn measure_loudnorm_with_binary(
     Ok(parse_loudnorm_json(&stderr, target_lufs))
 }
 
-/// Transcode un fichier audio source vers un MP3 CBR 320 kbps (`libmp3lame`, `44.1 kHz`, stéréo).
-pub fn transcode_to_mp3_320(source_path: &Path, dest_path: &Path) -> Result<(), FfmpegError> {
-    transcode_to_mp3_320_with_loudnorm(source_path, dest_path, None)
-}
-
-/// Transcode un fichier audio source vers un MP3 CBR 320 kbps avec passe 2 `loudnorm` optionnelle.
-pub fn transcode_to_mp3_320_with_loudnorm(
+/// Transcode un fichier audio source vers la cible demandée (MP3 320/192/128k ou AAC 256k M4A)
+/// avec passe 2 `loudnorm` optionnelle.
+pub fn transcode_audio_with_loudnorm(
     source_path: &Path,
     dest_path: &Path,
+    target: TranscodeTarget,
     loudnorm: Option<&LoudnormMeasurement>,
 ) -> Result<(), FfmpegError> {
     let bin = resolve_ffmpeg_binary().ok_or(FfmpegError::NotInstalled)?;
-    transcode_to_mp3_320_with_binary_and_loudnorm(&bin, source_path, dest_path, loudnorm)
+    transcode_audio_with_binary_and_loudnorm(&bin, source_path, dest_path, target, loudnorm)
 }
 
-pub fn transcode_to_mp3_320_with_binary(
+pub fn transcode_audio_with_binary_and_loudnorm(
     ffmpeg_bin: &Path,
     source_path: &Path,
     dest_path: &Path,
-) -> Result<(), FfmpegError> {
-    transcode_to_mp3_320_with_binary_and_loudnorm(ffmpeg_bin, source_path, dest_path, None)
-}
-
-pub fn transcode_to_mp3_320_with_binary_and_loudnorm(
-    ffmpeg_bin: &Path,
-    source_path: &Path,
-    dest_path: &Path,
+    target: TranscodeTarget,
     loudnorm: Option<&LoudnormMeasurement>,
 ) -> Result<(), FfmpegError> {
     let mut cmd = std_command(ffmpeg_bin);
@@ -426,17 +519,34 @@ pub fn transcode_to_mp3_320_with_binary_and_loudnorm(
         cmd.args(["-af", &filter]);
     }
 
+    match target {
+        TranscodeTarget::CopyOriginal => {
+            return Err(FfmpegError::ExecutionFailed(
+                "transcode_audio appelé sur CopyOriginal".to_string(),
+            ));
+        }
+        TranscodeTarget::Mp3 { bitrate_kbps } => {
+            let br = format!("{bitrate_kbps}k");
+            cmd.args(["-c:a", "libmp3lame", "-b:a", &br, "-ar", "44100", "-ac", "2"]);
+        }
+        TranscodeTarget::AacM4a { bitrate_kbps } => {
+            let br = format!("{bitrate_kbps}k");
+            cmd.args([
+                "-c:a",
+                "aac",
+                "-b:a",
+                &br,
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-movflags",
+                "+faststart",
+            ]);
+        }
+    }
+
     let output = cmd
-        .args([
-            "-c:a",
-            "libmp3lame",
-            "-b:a",
-            "320k",
-            "-ar",
-            "44100",
-            "-ac",
-            "2",
-        ])
         .arg(dest_path)
         .output()
         .map_err(|err| {
@@ -459,6 +569,48 @@ pub fn transcode_to_mp3_320_with_binary_and_loudnorm(
     Ok(())
 }
 
+/// Transcode un fichier audio source vers un MP3 CBR 320 kbps (`libmp3lame`, `44.1 kHz`, stéréo).
+pub fn transcode_to_mp3_320(source_path: &Path, dest_path: &Path) -> Result<(), FfmpegError> {
+    transcode_to_mp3_320_with_loudnorm(source_path, dest_path, None)
+}
+
+/// Transcode un fichier audio source vers un MP3 CBR 320 kbps avec passe 2 `loudnorm` optionnelle.
+pub fn transcode_to_mp3_320_with_loudnorm(
+    source_path: &Path,
+    dest_path: &Path,
+    loudnorm: Option<&LoudnormMeasurement>,
+) -> Result<(), FfmpegError> {
+    transcode_audio_with_loudnorm(
+        source_path,
+        dest_path,
+        TranscodeTarget::Mp3 { bitrate_kbps: 320 },
+        loudnorm,
+    )
+}
+
+pub fn transcode_to_mp3_320_with_binary(
+    ffmpeg_bin: &Path,
+    source_path: &Path,
+    dest_path: &Path,
+) -> Result<(), FfmpegError> {
+    transcode_to_mp3_320_with_binary_and_loudnorm(ffmpeg_bin, source_path, dest_path, None)
+}
+
+pub fn transcode_to_mp3_320_with_binary_and_loudnorm(
+    ffmpeg_bin: &Path,
+    source_path: &Path,
+    dest_path: &Path,
+    loudnorm: Option<&LoudnormMeasurement>,
+) -> Result<(), FfmpegError> {
+    transcode_audio_with_binary_and_loudnorm(
+        ffmpeg_bin,
+        source_path,
+        dest_path,
+        TranscodeTarget::Mp3 { bitrate_kbps: 320 },
+        loudnorm,
+    )
+}
+
 /// Redimensionne une pochette en carré (`<= max_size_px`) et l'encode en **JPEG baseline** (`SOF0`).
 pub fn resize_artwork_to_baseline_jpeg(
     artwork: &DownloadedArtwork,
@@ -479,11 +631,6 @@ pub fn resize_artwork_to_baseline_jpeg_with_binary(
         ));
     }
 
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id();
     let in_ext = if artwork.mime_type.contains("png") {
         "png"
     } else if artwork.mime_type.contains("webp") {
@@ -496,10 +643,10 @@ pub fn resize_artwork_to_baseline_jpeg_with_binary(
     fs::create_dir_all(&tmp_dir)
         .map_err(|err| FfmpegError::ExecutionFailed(format!("dossier temp impossible : {err}")))?;
 
-    let input_path = tmp_dir.join(format!("art_in_{pid}_{nanos}.{in_ext}"));
-    let output_path = tmp_dir.join(format!("art_out_{pid}_{nanos}.jpg"));
+    let input_guard = TempFileGuard::new(unique_ffmpeg_temp_path(&tmp_dir, "art_in", in_ext));
+    let output_guard = TempFileGuard::new(unique_ffmpeg_temp_path(&tmp_dir, "art_out", "jpg"));
 
-    fs::write(&input_path, &artwork.bytes)
+    fs::write(input_guard.path(), &artwork.bytes)
         .map_err(|err| FfmpegError::ExecutionFailed(format!("écriture temp impossible : {err}")))?;
 
     let vf = format!(
@@ -508,7 +655,7 @@ pub fn resize_artwork_to_baseline_jpeg_with_binary(
 
     let output = std_command(ffmpeg_bin)
         .args(["-y", "-v", "error", "-i"])
-        .arg(&input_path)
+        .arg(input_guard.path())
         .args([
             "-frames:v",
             "1",
@@ -521,25 +668,17 @@ pub fn resize_artwork_to_baseline_jpeg_with_binary(
             "-q:v",
             "3",
         ])
-        .arg(&output_path)
-        .output();
-
-    let _ = fs::remove_file(&input_path);
-
-    let output = match output {
-        Ok(out) => out,
-        Err(err) => {
-            let _ = fs::remove_file(&output_path);
-            return Err(if err.kind() == std::io::ErrorKind::NotFound {
+        .arg(output_guard.path())
+        .output()
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
                 FfmpegError::NotInstalled
             } else {
                 FfmpegError::ExecutionFailed(err.to_string())
-            });
-        }
-    };
+            }
+        })?;
 
     if !output.status.success() {
-        let _ = fs::remove_file(&output_path);
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(FfmpegError::ExecutionFailed(if stderr.is_empty() {
             format!("code de sortie {:?}", output.status.code())
@@ -548,10 +687,9 @@ pub fn resize_artwork_to_baseline_jpeg_with_binary(
         }));
     }
 
-    let resized_bytes = fs::read(&output_path).map_err(|err| {
+    let resized_bytes = fs::read(output_guard.path()).map_err(|err| {
         FfmpegError::ExecutionFailed(format!("lecture pochette redimensionnée impossible : {err}"))
     })?;
-    let _ = fs::remove_file(&output_path);
 
     if !is_baseline_jpeg(&resized_bytes) {
         return Err(FfmpegError::ExecutionFailed(
@@ -696,10 +834,10 @@ mod tests {
             &ExportFormatMode::Passthrough,
             "wav"
         ));
-        assert_eq!(max_artwork_size_for_profile(&HardwareProfile::Ipod), 600);
+        assert_eq!(max_artwork_size_for_profile(&HardwareProfile::Ipod), 500);
         assert!(requires_baseline_jpeg(&HardwareProfile::Ipod));
 
-        // PSP : Force MP3 320k toujours, pochette 400px baseline
+        // PSP : Force MP3 320k par défaut, pochette 500px baseline
         assert!(should_transcode_to_mp3(
             &HardwareProfile::Psp,
             &ExportFormatMode::Passthrough,
@@ -710,7 +848,7 @@ mod tests {
             &ExportFormatMode::Passthrough,
             "m4a"
         ));
-        assert_eq!(max_artwork_size_for_profile(&HardwareProfile::Psp), 400);
+        assert_eq!(max_artwork_size_for_profile(&HardwareProfile::Psp), 500);
         assert!(requires_baseline_jpeg(&HardwareProfile::Psp));
     }
 
@@ -888,5 +1026,66 @@ mod tests {
             None
         );
         assert_eq!(parse_ffmpeg_stats_duration_secs("time=00:00:00.00"), None);
+    }
+
+    #[test]
+    fn resolves_all_five_export_formats_across_standard_ipod_and_psp() {
+        // Standard : respecte exactement les 5 formats
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Standard, &ExportFormatMode::Passthrough, "flac"),
+            TranscodeTarget::CopyOriginal
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Standard, &ExportFormatMode::ForceMp3, "flac"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 320 }
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Standard, &ExportFormatMode::Mp3192, "wav"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 192 }
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Standard, &ExportFormatMode::Mp3128, "mp3"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 128 }
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Standard, &ExportFormatMode::Aac256, "flac"),
+            TranscodeTarget::AacM4a { bitrate_kbps: 256 }
+        );
+
+        // iPod : supporte MP3 (320/192/128), AAC 256k (M4A) et Original MP3/M4A (FLAC -> MP3 320k)
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Ipod, &ExportFormatMode::Passthrough, "m4a"),
+            TranscodeTarget::CopyOriginal
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Ipod, &ExportFormatMode::Passthrough, "flac"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 320 }
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Ipod, &ExportFormatMode::Aac256, "flac"),
+            TranscodeTarget::AacM4a { bitrate_kbps: 256 }
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Ipod, &ExportFormatMode::Mp3192, "flac"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 192 }
+        );
+
+        // PSP : MP3 CBR uniquement (Original & AAC basculent en MP3 320k, 192k et 128k respectés)
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Psp, &ExportFormatMode::Passthrough, "flac"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 320 }
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Psp, &ExportFormatMode::Aac256, "m4a"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 320 }
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Psp, &ExportFormatMode::Mp3192, "mp3"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 192 }
+        );
+        assert_eq!(
+            resolve_transcode_target(&HardwareProfile::Psp, &ExportFormatMode::Mp3128, "mp3"),
+            TranscodeTarget::Mp3 { bitrate_kbps: 128 }
+        );
     }
 }

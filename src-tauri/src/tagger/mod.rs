@@ -10,6 +10,9 @@ pub mod sanitizer;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static THUMB_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use lofty::TextEncoding;
 use lofty::config::{ParseOptions, WriteOptions};
@@ -200,7 +203,21 @@ fn extract_embedded_artwork_to_temp(source_path: &Path, picture: &Picture) -> Op
     let dest_path = cache_dir.join(format!("cover_{hash:016x}.{ext}"));
 
     if !dest_path.is_file() {
-        std::fs::write(&dest_path, data).ok()?;
+        let seq = THUMB_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = cache_dir.join(format!(
+            ".cover_{hash:016x}_{}_{seq}.{ext}.tmp",
+            std::process::id()
+        ));
+        if std::fs::write(&tmp_path, data).is_ok() {
+            if std::fs::rename(&tmp_path, &dest_path).is_err() {
+                let _ = std::fs::remove_file(&tmp_path);
+                if !dest_path.is_file() {
+                    let _ = std::fs::write(&dest_path, data);
+                }
+            }
+        } else {
+            return None;
+        }
     }
 
     Some(dest_path.to_string_lossy().into_owned())
@@ -264,6 +281,15 @@ pub fn read_existing_tags(path: &Path) -> Result<ExistingTrackTags, String> {
     let mut artist = None;
     let mut album_artist = None;
     let mut album = None;
+    let mut year: Option<u32> = None;
+    let mut genre: Option<String> = None;
+    let mut track_number: Option<u32> = None;
+    let mut track_total: Option<u32> = None;
+    let mut disc_number: Option<u32> = None;
+    let mut disc_total: Option<u32> = None;
+    let mut is_compilation: Option<bool> = None;
+    let mut lyrics: Option<String> = None;
+    let mut synced_lyrics: Option<String> = None;
     let mut bpm: Option<u16> = None;
     let mut initial_key: Option<String> = None;
     let mut embedded_picture: Option<&Picture> = None;
@@ -280,6 +306,62 @@ pub fn read_existing_tags(path: &Path) -> Result<ExistingTrackTags, String> {
         }
         if album.is_none() {
             album = non_blank(tag.album().map(|s| s.into_owned()));
+        }
+        if year.is_none() {
+            year = tag
+                .date()
+                .map(|d| u32::from(d.year))
+                .or_else(|| {
+                    tag.get_string(ItemKey::Year)
+                        .or_else(|| tag.get_string(ItemKey::RecordingDate))
+                        .or_else(|| tag.get_string(ItemKey::ReleaseDate))
+                        .and_then(|raw| raw.trim().get(0..4))
+                        .and_then(|y| y.parse::<u32>().ok())
+                })
+                .filter(|&y| (1900..=2100).contains(&y));
+        }
+        if genre.is_none() {
+            genre = non_blank(tag.genre().map(|s| s.into_owned()));
+        }
+        if track_number.is_none() {
+            track_number = tag.track().filter(|&n| n > 0);
+        }
+        if track_total.is_none() {
+            track_total = tag.track_total().filter(|&n| n > 0);
+        }
+        if disc_number.is_none() {
+            disc_number = tag.disk().filter(|&n| n > 0);
+        }
+        if disc_total.is_none() {
+            disc_total = tag.disk_total().filter(|&n| n > 0);
+        }
+        if is_compilation.is_none()
+            && let Some(flag) = tag.get_string(ItemKey::FlagCompilation)
+        {
+            let trimmed = flag.trim();
+            if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
+                is_compilation = Some(true);
+            }
+        }
+        if lyrics.is_none() {
+            let candidate_lyrics = non_blank(
+                tag.get_string(ItemKey::UnsyncLyrics)
+                    .or_else(|| tag.get_string(ItemKey::Lyrics))
+                    .map(str::to_string),
+            );
+            if let Some(raw_lyrics) = candidate_lyrics {
+                if synced_lyrics.is_none() && !parse_lrc_lines(&raw_lyrics).is_empty() {
+                    synced_lyrics = Some(raw_lyrics.clone());
+                    let plain = strip_lrc_timestamps(&raw_lyrics);
+                    lyrics = if plain.is_empty() {
+                        Some(raw_lyrics)
+                    } else {
+                        Some(plain)
+                    };
+                } else {
+                    lyrics = Some(raw_lyrics);
+                }
+            }
         }
         if bpm.is_none() {
             bpm = tag
@@ -304,6 +386,11 @@ pub fn read_existing_tags(path: &Path) -> Result<ExistingTrackTags, String> {
             && artist.is_some()
             && album_artist.is_some()
             && album.is_some()
+            && year.is_some()
+            && genre.is_some()
+            && track_number.is_some()
+            && disc_number.is_some()
+            && lyrics.is_some()
             && bpm.is_some()
             && initial_key.is_some()
             && embedded_picture.is_some()
@@ -358,6 +445,15 @@ pub fn read_existing_tags(path: &Path) -> Result<ExistingTrackTags, String> {
         artist,
         album_artist,
         album,
+        year,
+        genre,
+        track_number,
+        track_total,
+        disc_number,
+        disc_total,
+        is_compilation,
+        lyrics,
+        synced_lyrics,
         tag_count,
         has_dirty_tags,
         embedded_artwork_path,
@@ -459,8 +555,17 @@ pub fn write_clean_tags_for_profile_with_replaygain(
         tag.set_disk_total(disc_total);
     }
 
-    if let Some(year) = metadata.year {
-        tag.insert_text(ItemKey::Year, year.to_string());
+    if let Some(year) = metadata.year
+        && let Ok(y16) = u16::try_from(year)
+    {
+        tag.set_date(lofty::tag::items::Timestamp {
+            year: y16,
+            month: None,
+            day: None,
+            hour: None,
+            minute: None,
+            second: None,
+        });
     }
 
     if let Some(bpm) = metadata.bpm
@@ -564,7 +669,10 @@ pub fn write_clean_tags_for_profile_with_replaygain(
         }
     }
 
-    if primary_type == TagType::Id3v2 && (sylt_bytes_for_id3v2.is_some() || replaygain.is_some()) {
+    let is_id3v23_profile = matches!(profile, HardwareProfile::Ipod | HardwareProfile::Psp);
+    if primary_type == TagType::Id3v2
+        && (sylt_bytes_for_id3v2.is_some() || replaygain.is_some() || is_id3v23_profile)
+    {
         let mut id3v2: Id3v2Tag = tag.into();
         if let Some(bytes) = sylt_bytes_for_id3v2 {
             id3v2.insert(Frame::Binary(BinaryFrame::new(
@@ -572,17 +680,42 @@ pub fn write_clean_tags_for_profile_with_replaygain(
                 bytes,
             )));
         }
+        // ID3v2.3 (iPod / Sony PSP) n'autorise pas l'encodage UTF-8 (0x03) :
+        // les frames personnalisées `TXXX` doivent être encodées strictement en UTF-16 avec BOM (0x01).
+        let txxx_encoding = if is_id3v23_profile {
+            TextEncoding::UTF16
+        } else {
+            TextEncoding::UTF8
+        };
         if let Some(rg) = replaygain {
             id3v2.insert(Frame::UserText(ExtendedTextFrame::new(
-                TextEncoding::UTF8,
+                txxx_encoding,
                 "REPLAYGAIN_TRACK_GAIN".to_string(),
                 rg.track_gain.clone(),
             )));
             id3v2.insert(Frame::UserText(ExtendedTextFrame::new(
-                TextEncoding::UTF8,
+                txxx_encoding,
                 "REPLAYGAIN_TRACK_PEAK".to_string(),
                 rg.track_peak.clone(),
             )));
+        }
+        if is_id3v23_profile {
+            let upgraded_txxx: Vec<Frame<'static>> = (&id3v2)
+                .into_iter()
+                .filter_map(|frame| match frame {
+                    Frame::UserText(ext) if ext.encoding != TextEncoding::UTF16 => {
+                        Some(Frame::UserText(ExtendedTextFrame::new(
+                            TextEncoding::UTF16,
+                            ext.description.clone(),
+                            ext.content.clone(),
+                        )))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for frame in upgraded_txxx {
+                id3v2.insert(frame);
+            }
         }
         return id3v2.save_to_path(target_path, write_opts).map_err(|err| {
             format!(
@@ -1396,5 +1529,131 @@ mod tests {
         assert_eq!(existing_m4a.initial_key.as_deref(), Some("8A"));
 
         let _ = fs::remove_file(&m4a_path);
+    }
+
+    #[test]
+    fn encodes_id3v23_txxx_frames_strictly_in_utf16_with_bom_for_ipod_and_psp() {
+        for profile in [HardwareProfile::Ipod, HardwareProfile::Psp] {
+            let mp3_path = create_minimal_valid_mp3();
+            let meta = TrackMetadata {
+                title: "Étoile d'Été".to_string(),
+                artist: "Beyoncé".to_string(),
+                album_artist: "Beyoncé".to_string(),
+                album: "Renaissance".to_string(),
+                track_number: Some(2),
+                track_total: Some(16),
+                disc_number: Some(1),
+                disc_total: Some(1),
+                year: Some(2022),
+                genre: Some("Pop".to_string()),
+                artwork_url: None,
+                is_compilation: false,
+                source: Some(MetadataSource::AppleMusic),
+                lyrics: None,
+                synced_lyrics: None,
+                bpm: Some(118),
+                initial_key: Some("8A".to_string()),
+            };
+            let rg = ReplayGainValues {
+                track_gain: "-2.40 dB".to_string(),
+                track_peak: "0.950000".to_string(),
+            };
+
+            write_clean_tags_for_profile_with_replaygain(
+                &mp3_path,
+                &meta,
+                None,
+                &profile,
+                Some(&rg),
+            )
+            .expect("ID3v2.3 write with TXXX should succeed");
+
+            let raw = fs::read(&mp3_path).expect("read tagged mp3 bytes");
+            assert!(raw.len() > 20);
+            // En-tête ID3v2.3 : "ID3", version majeure 3, révision 0
+            assert_eq!(&raw[0..5], b"ID3\x03\x00", "ID3v2.3 header expected");
+
+            // Localiser chaque frame TXXX dans le flux binaire et vérifier l'octet d'encodage 0x01 + BOM UTF-16
+            let mut found_txxx = 0usize;
+            let mut cursor = 10usize;
+            while cursor + 10 <= raw.len() {
+                if &raw[cursor..cursor + 4] == b"TXXX" {
+                    let frame_size = u32::from_be_bytes([
+                        raw[cursor + 4],
+                        raw[cursor + 5],
+                        raw[cursor + 6],
+                        raw[cursor + 7],
+                    ]) as usize;
+                    let payload_start = cursor + 10;
+                    let payload_end = (payload_start + frame_size).min(raw.len());
+                    let payload = &raw[payload_start..payload_end];
+                    assert!(payload.len() >= 5, "TXXX payload too short");
+                    // Byte 0 = 0x01 (UTF-16 with BOM, strict ID3v2.3 — jamais 0x03 UTF-8)
+                    assert_eq!(
+                        payload[0], 0x01,
+                        "TXXX frame for {profile:?} must use UTF-16 BOM encoding (0x01), got 0x{:02x}",
+                        payload[0]
+                    );
+                    let bom = &payload[1..3];
+                    assert!(
+                        bom == [0xFF, 0xFE] || bom == [0xFE, 0xFF],
+                        "TXXX UTF-16 BOM missing for {profile:?}: {bom:?}"
+                    );
+                    found_txxx += 1;
+                    cursor = payload_end;
+                } else {
+                    cursor += 1;
+                }
+            }
+            assert!(
+                found_txxx >= 2,
+                "Expected at least 2 TXXX ReplayGain frames for {profile:?}, found {found_txxx}"
+            );
+
+            let _ = fs::remove_file(&mp3_path);
+        }
+    }
+
+    #[test]
+    fn reads_and_preserves_full_existing_metadata_fields_for_review_queue() {
+        let mp3_path = create_minimal_valid_mp3();
+        let meta = TrackMetadata {
+            title: "Midnight Groove".to_string(),
+            artist: "Justice".to_string(),
+            album_artist: "Justice".to_string(),
+            album: "Cross".to_string(),
+            track_number: Some(4),
+            track_total: Some(12),
+            disc_number: Some(2),
+            disc_total: Some(2),
+            year: Some(2007),
+            genre: Some("Electronic".to_string()),
+            artwork_url: None,
+            is_compilation: true,
+            source: Some(MetadataSource::Manual),
+            lyrics: Some("Dance floor lights".to_string()),
+            synced_lyrics: None,
+            bpm: Some(126),
+            initial_key: Some("9A".to_string()),
+        };
+
+        write_clean_tags(&mp3_path, &meta, None).expect("write full tags");
+        let existing = read_existing_tags(&mp3_path).expect("read existing tags");
+        assert_eq!(existing.title.as_deref(), Some("Midnight Groove"));
+        assert_eq!(existing.artist.as_deref(), Some("Justice"));
+        assert_eq!(existing.album_artist.as_deref(), Some("Justice"));
+        assert_eq!(existing.album.as_deref(), Some("Cross"));
+        assert_eq!(existing.year, Some(2007));
+        assert_eq!(existing.genre.as_deref(), Some("Electronic"));
+        assert_eq!(existing.track_number, Some(4));
+        assert_eq!(existing.track_total, Some(12));
+        assert_eq!(existing.disc_number, Some(2));
+        assert_eq!(existing.disc_total, Some(2));
+        assert_eq!(existing.is_compilation, Some(true));
+        assert_eq!(existing.lyrics.as_deref(), Some("Dance floor lights"));
+        assert_eq!(existing.bpm, Some(126));
+        assert_eq!(existing.initial_key.as_deref(), Some("9A"));
+
+        let _ = fs::remove_file(&mp3_path);
     }
 }

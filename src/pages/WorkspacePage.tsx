@@ -50,8 +50,17 @@ const FORMAT_STORAGE_KEY = "tagcrate_format_mode";
 const PROFILE_STORAGE_KEY = "tagcrate_hardware_profile";
 const NORMALIZATION_STORAGE_KEY = "tagcrate_normalization_mode";
 const KEY_FORMAT_STORAGE_KEY = "tagcrate_key_format";
-const EXPORT_DIR_STORAGE_KEY = "TagCrate_Export_dir";
+const PRO_DJ_MODE_STORAGE_KEY = "tagcrate_pro_dj_mode";
+const EXPORT_DIR_STORAGE_KEY = "tagcrate_export_dir";
 const WELCOME_DEPS_DISMISSED_KEY = "tagcrate_welcome_deps_dismissed";
+
+const VALID_EXPORT_FORMATS: ReadonlySet<ExportFormatMode> = new Set([
+  "passthrough",
+  "force_mp3",
+  "mp3_192",
+  "mp3_128",
+  "aac_256",
+]);
 
 export function WorkspacePage() {
   const [activeView, setActiveView] = useState<AppView>("library");
@@ -66,9 +75,14 @@ export function WorkspacePage() {
     "Documents/TagCrate_Export",
   );
   const [formatMode, setFormatModeState] = useState<ExportFormatMode>(() => {
-    const saved = window.localStorage.getItem(FORMAT_STORAGE_KEY);
-    return saved === "force_mp3" ? "force_mp3" : "passthrough";
+    const saved = window.localStorage.getItem(
+      FORMAT_STORAGE_KEY,
+    ) as ExportFormatMode | null;
+    return saved && VALID_EXPORT_FORMATS.has(saved) ? saved : "passthrough";
   });
+  const [proDjMode, setProDjModeState] = useState<boolean>(
+    () => window.localStorage.getItem(PRO_DJ_MODE_STORAGE_KEY) === "1",
+  );
   const [hardwareProfile, setHardwareProfileState] = useState<HardwareProfile>(
     () => {
       const saved = window.localStorage.getItem(PROFILE_STORAGE_KEY);
@@ -202,7 +216,19 @@ export function WorkspacePage() {
       try {
         const updated = await installOrUpdateDependency(tool);
         await refreshRuntimeDependencies();
-        void refreshDependencyUpdates();
+        setDepsUpdates((prev) => {
+          if (!prev) return prev;
+          const field = tool === "ffmpeg" ? "ffmpeg" : "ytdlp";
+          return {
+            ...prev,
+            [field]: {
+              ...prev[field],
+              installedVersion: updated.version ?? prev[field].installedVersion,
+              updateAvailable: false,
+            },
+          };
+        });
+        await refreshDependencyUpdates();
         if (!options?.silentToast) {
           const label = tool === "ffmpeg" ? "FFmpeg" : "yt-dlp";
           const versionText = updated.version ? ` v${updated.version}` : "";
@@ -325,6 +351,11 @@ export function WorkspacePage() {
   const setKeyFormat = useCallback((format: KeyFormat) => {
     setKeyFormatState(format);
     window.localStorage.setItem(KEY_FORMAT_STORAGE_KEY, format);
+  }, []);
+
+  const setProDjMode = useCallback((enabled: boolean) => {
+    setProDjModeState(enabled);
+    window.localStorage.setItem(PRO_DJ_MODE_STORAGE_KEY, enabled ? "1" : "0");
   }, []);
 
   const activeExportDir = customExportDir ?? defaultExportDir;
@@ -669,10 +700,10 @@ export function WorkspacePage() {
         }}
       />
 
-      {/* Full-window Liquid Glass Drag & Drop overlay */}
+      {/* Full-window opaque Drag & Drop overlay */}
       <DragOverlay visible={library.isDraggingOver} />
 
-      {/* Left Floating Liquid Glass Sidebar (hidden in Review & Duplicate Focus Modes) */}
+      {/* Left Navigation Sidebar (hidden in Review & Duplicate Focus Modes) */}
       {!isFocusMode && (
         <Sidebar
           activeView={activeView}
@@ -694,6 +725,8 @@ export function WorkspacePage() {
           onChangeExportMode={setExportMode}
           theme={theme}
           onToggleTheme={toggleTheme}
+          glassTint={glassTint}
+          onChangeGlassTint={setGlassTint}
           onBackToLibrary={() => {
             setSelectedReviewTrackId(null);
             setSelectedDuplicateGroupKey(null);
@@ -757,6 +790,7 @@ export function WorkspacePage() {
                   batchAction={library.batchAction}
                   isResumedSession={library.isResumedSession}
                   keyFormat={keyFormat}
+                  proDjMode={proDjMode}
                 />
 
                 <FloatingActionDock
@@ -793,6 +827,7 @@ export function WorkspacePage() {
             hardwareProfile={hardwareProfile}
             normalizationMode={normalizationMode}
             keyFormat={keyFormat}
+            proDjMode={proDjMode}
             exportDir={customExportDir}
             onTrackValidated={handleTrackValidatedFromReview}
             onTrackResolved={handleTrackResolvedFromReview}
@@ -829,6 +864,8 @@ export function WorkspacePage() {
             onSelectTheme={setTheme}
             glassTint={glassTint}
             onSelectGlassTint={setGlassTint}
+            proDjMode={proDjMode}
+            onToggleProDjMode={setProDjMode}
             exportMode={exportMode}
             onSelectExportMode={setExportMode}
             exportDirPath={activeExportDir}

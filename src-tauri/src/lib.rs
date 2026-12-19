@@ -5,6 +5,7 @@ pub mod duplicates;
 pub mod exporter;
 pub mod ffmpeg;
 pub mod key_detect;
+pub mod migration;
 pub mod models;
 pub mod pipeline;
 pub mod process_util;
@@ -255,7 +256,6 @@ async fn run_batch_pipeline(
         let stop_flag = Arc::clone(&stop_flag);
         let export_root = export_root.clone();
         let export_mode = export_mode.clone();
-        let format_mode = format_mode.clone();
         let hardware_profile = hardware_profile.clone();
 
         handles.push(tauri::async_runtime::spawn(async move {
@@ -321,6 +321,18 @@ async fn run_batch_pipeline(
                                 }
                                 if found_meta.initial_key.is_none() {
                                     found_meta.initial_key = existing.initial_key;
+                                }
+                                if found_meta.genre.is_none() {
+                                    found_meta.genre = existing.genre;
+                                }
+                                if found_meta.year.is_none() {
+                                    found_meta.year = existing.year;
+                                }
+                                if found_meta.lyrics.is_none() {
+                                    found_meta.lyrics = existing.lyrics;
+                                }
+                                if found_meta.synced_lyrics.is_none() {
+                                    found_meta.synced_lyrics = existing.synced_lyrics;
                                 }
                                 let mut st = state.lock().await;
                                 st.consecutive_network_errors = 0;
@@ -449,7 +461,6 @@ async fn run_batch_pipeline(
                 let source_for_export = source_path.clone();
                 let export_root_clone = export_root.clone();
                 let mode_clone = export_mode.clone();
-                let format_clone = format_mode.clone();
                 let profile_clone = hardware_profile.clone();
                 let meta_clone = metadata.clone();
 
@@ -458,7 +469,7 @@ async fn run_batch_pipeline(
                         &source_for_export,
                         &export_root_clone,
                         mode_clone,
-                        format_clone,
+                        format_mode,
                         profile_clone,
                         normalization_mode,
                         key_format,
@@ -654,6 +665,18 @@ async fn export_manual_track(
     metadata.bpm = input.bpm.filter(|&b| b > 0);
     metadata.initial_key = input
         .initial_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    metadata.lyrics = input
+        .lyrics
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    metadata.synced_lyrics = input
+        .synced_lyrics
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -1153,8 +1176,8 @@ async fn install_or_update_dependency(
 }
 
 #[tauri::command]
-async fn check_dependency_updates() -> RuntimeDependencyUpdates {
-    deps::check_dependency_updates().await
+async fn check_dependency_updates(app: tauri::AppHandle) -> RuntimeDependencyUpdates {
+    deps::check_dependency_updates(Some(&app)).await
 }
 
 #[tauri::command]
@@ -1253,6 +1276,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // Migration non destructive des données locales Tagmaster DJ -> TagCrate avant initialisation.
+            let _ = migration::migrate_legacy_app_data_on_startup(app.handle());
+
             if let Ok(app_data_dir) = app.path().app_data_dir() {
                 deps::init_managed_bin_dir(app_data_dir);
             }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addTracksToPlaylist as addTracksToPlaylistApi,
+  clearPlaylistCover as clearPlaylistCoverApi,
   createPlaylist as createPlaylistApi,
   deletePlaylist as deletePlaylistApi,
   exportLibraryIndex as exportLibraryIndexApi,
@@ -10,9 +11,11 @@ import {
   removeTrackFromPlaylist as removeTrackFromPlaylistApi,
   reorderPlaylists as reorderPlaylistsApi,
   reorderPlaylistTracks as reorderPlaylistTracksApi,
+  setPlaylistCover as setPlaylistCoverApi,
   subscribeToPlaylistsUpdated,
   transferTrackBetweenPlaylists as transferTrackApi,
   renamePlaylist as renamePlaylistApi,
+  updatePlaylistDetails as updatePlaylistDetailsApi,
 } from "../services/tauriBridge";
 import type {
   AudioTrackItem,
@@ -227,6 +230,122 @@ export function usePlaylists() {
       }
     },
     [playlists],
+  );
+
+  const updatePlaylistDetails = useCallback(
+    async (
+      playlistId: string,
+      name: string,
+      description: string | null,
+    ): Promise<Playlist | null> => {
+      const cleanName = name.trim();
+      if (!cleanName) return null;
+      const cleanDescription = description?.trim() ? description.trim() : null;
+      setError(null);
+      try {
+        let updated: Playlist;
+        if (isTauriEnvironment()) {
+          updated = await updatePlaylistDetailsApi(
+            playlistId,
+            cleanName,
+            cleanDescription,
+          );
+          commitPlaylists(
+            playlistsRef.current.map((p) => (p.id === playlistId ? updated : p)),
+          );
+        } else {
+          const next = playlistsRef.current.map((p) =>
+            p.id === playlistId
+              ? {
+                  ...p,
+                  name: cleanName,
+                  description: cleanDescription ?? undefined,
+                  updatedAt: Date.now(),
+                }
+              : p,
+          );
+          const found = next.find((p) => p.id === playlistId);
+          if (!found) return null;
+          updated = found;
+          writeBrowserPlaylists(next);
+          commitPlaylists(next);
+        }
+        return updated;
+      } catch (err) {
+        setError(
+          formatError(err, "Impossible de mettre à jour la playlist."),
+        );
+        return null;
+      }
+    },
+    [commitPlaylists],
+  );
+
+  const setPlaylistCover = useCallback(
+    async (
+      playlistId: string,
+      sourceImagePath: string,
+    ): Promise<Playlist | null> => {
+      if (!isTauriEnvironment()) {
+        setError(
+          "La personnalisation de pochette nécessite l'application desktop Tauri.",
+        );
+        return null;
+      }
+      setError(null);
+      try {
+        const updated = await setPlaylistCoverApi(playlistId, sourceImagePath);
+        commitPlaylists(
+          playlistsRef.current.map((p) => (p.id === playlistId ? updated : p)),
+        );
+        return updated;
+      } catch (err) {
+        setError(
+          formatError(
+            err,
+            "Impossible d'enregistrer la photo de couverture.",
+          ),
+        );
+        return null;
+      }
+    },
+    [commitPlaylists],
+  );
+
+  const clearPlaylistCover = useCallback(
+    async (playlistId: string): Promise<Playlist | null> => {
+      setError(null);
+      try {
+        let updated: Playlist;
+        if (isTauriEnvironment()) {
+          updated = await clearPlaylistCoverApi(playlistId);
+          commitPlaylists(
+            playlistsRef.current.map((p) => (p.id === playlistId ? updated : p)),
+          );
+        } else {
+          const next = playlistsRef.current.map((p) =>
+            p.id === playlistId
+              ? { ...p, coverPath: undefined, updatedAt: Date.now() }
+              : p,
+          );
+          const found = next.find((p) => p.id === playlistId);
+          if (!found) return null;
+          updated = found;
+          writeBrowserPlaylists(next);
+          commitPlaylists(next);
+        }
+        return updated;
+      } catch (err) {
+        setError(
+          formatError(
+            err,
+            "Impossible de réinitialiser la photo de couverture.",
+          ),
+        );
+        return null;
+      }
+    },
+    [commitPlaylists],
   );
 
   const deletePlaylist = useCallback(
@@ -553,6 +672,9 @@ export function usePlaylists() {
     refreshPlaylists,
     createPlaylist,
     renamePlaylist,
+    updatePlaylistDetails,
+    setPlaylistCover,
+    clearPlaylistCover,
     deletePlaylist,
     reorderPlaylists,
     addTracksToPlaylist,

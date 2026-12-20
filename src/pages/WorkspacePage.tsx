@@ -1081,7 +1081,6 @@ export function WorkspacePage() {
               <>
                 <TrackQueueList
                   tracks={library.tracks}
-                  duplicateGroups={library.duplicateGroups}
                   duplicateGroupByTrackId={library.duplicateGroupByTrackId}
                   onOpenDuplicates={openDuplicateComparator}
                   onRemoveTrack={library.removeTrack}
@@ -1145,6 +1144,28 @@ export function WorkspacePage() {
               if (updated) showToast(`Playlist renommée en « ${updated.name} »`);
               return updated;
             }}
+            onUpdatePlaylistDetails={async (id, name, description) => {
+              const updated = await playlistsState.updatePlaylistDetails(
+                id,
+                name,
+                description,
+              );
+              if (updated) showToast(`Playlist « ${updated.name} » mise à jour`);
+              return updated;
+            }}
+            onSetPlaylistCover={async (id, sourceImagePath) => {
+              const updated = await playlistsState.setPlaylistCover(
+                id,
+                sourceImagePath,
+              );
+              if (updated) showToast("Photo de couverture enregistrée");
+              return updated;
+            }}
+            onClearPlaylistCover={async (id) => {
+              const updated = await playlistsState.clearPlaylistCover(id);
+              if (updated) showToast("Pochette automatique restaurée");
+              return updated;
+            }}
             onDeletePlaylist={async (id) => {
               const ok = await playlistsState.deletePlaylist(id);
               if (ok) showToast("Playlist supprimée");
@@ -1172,12 +1193,29 @@ export function WorkspacePage() {
             }}
             onCreateAndTransferTrack={handleCreateAndTransferTrack}
             onExportM3u8={handleExportPlaylistM3u8}
-            onExportLibraryIndex={handleExportLibraryIndex}
+            onCreateAiPlaylist={async (name, description, tracks) => {
+              const created = await playlistsState.createPlaylist(
+                name,
+                description,
+              );
+              if (!created) return false;
+              const added = await playlistsState.addTracksToPlaylist(
+                created.id,
+                tracks,
+              );
+              playlistsState.setSelectedPlaylistId(created.id);
+              const count = added?.addedCount ?? tracks.length;
+              showToast(
+                `Playlist IA « ${created.name} » créée (${count} piste${count > 1 ? "s" : ""})`,
+              );
+              return true;
+            }}
             libraryTracks={library.tracks}
             isExporting={playlistsState.isExporting}
             proDjMode={proDjMode}
             keyFormat={keyFormat}
             onGoToLibrary={() => setActiveView("library")}
+            onOpenSettings={() => setActiveView("settings")}
           />
         )}
 
@@ -1264,6 +1302,8 @@ export function WorkspacePage() {
               void handleDisconnectMcpClient(sessionId)
             }
             onCopyMcpConfig={handleCopyMcpConfig}
+            libraryTrackCount={library.tracks.length}
+            onExportLibraryIndex={handleExportLibraryIndex}
             appVersion={health?.version ?? "0.5.0"}
           />
         )}
@@ -1299,7 +1339,7 @@ export function WorkspacePage() {
       <ToastNotification
         toast={toast}
         onClose={() => setToast(null)}
-        fullWidthCentered={isFocusMode}
+        hasBottomDock={activeView === "library" && library.tracks.length > 0}
       />
     </GlassShell>
   );

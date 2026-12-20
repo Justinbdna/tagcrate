@@ -307,11 +307,7 @@ function candidateToMetadata(
     year: candidate.year ?? existing?.year,
     genre: candidate.genre || existing?.genre,
     artworkUrl: candidate.artworkUrl || existing?.artworkUrl,
-    isCompilation:
-      candidate.isCompilation ||
-      existing?.isCompilation ||
-      extras?.isCompilation ||
-      false,
+    isCompilation: Boolean(candidate.isCompilation),
     source: candidate.source ?? "apple_music",
     bpm: candidate.bpm ?? existing?.bpm ?? extras?.bpm,
     initialKey: existing?.initialKey ?? extras?.initialKey,
@@ -762,8 +758,7 @@ export function ReviewQueueView({
       trackTotal:
         candidate.trackTotal ?? preservedExtrasRef.current.trackTotal,
       discTotal: candidate.discTotal ?? preservedExtrasRef.current.discTotal,
-      isCompilation:
-        candidate.isCompilation || preservedExtrasRef.current.isCompilation,
+      isCompilation: Boolean(candidate.isCompilation),
     };
 
     setPreviewLoadError(false);
@@ -977,7 +972,10 @@ export function ReviewQueueView({
       artworkUrl: form.localArtworkPath
         ? undefined
         : form.artworkUrl.trim() || undefined,
-      isCompilation: extras.isCompilation ?? false,
+      isCompilation:
+        (form.albumArtist.trim().toLowerCase() === "various artists" ||
+          !form.albumArtist.trim()) &&
+        Boolean(extras.isCompilation),
       lyrics: extras.lyrics,
       syncedLyrics: extras.syncedLyrics,
       source: "manual",
@@ -1038,7 +1036,10 @@ export function ReviewQueueView({
         trackTotal: extras.trackTotal,
         discNumber: parseOptionalInt(form.discNumber),
         discTotal: extras.discTotal,
-        isCompilation: extras.isCompilation,
+        isCompilation:
+          (form.albumArtist.trim().toLowerCase() === "various artists" ||
+            !form.albumArtist.trim()) &&
+          Boolean(extras.isCompilation),
         artworkUrl: form.localArtworkPath
           ? undefined
           : form.artworkUrl.trim() || undefined,

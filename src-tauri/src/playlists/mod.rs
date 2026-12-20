@@ -20,8 +20,11 @@ use crate::tagger::sanitizer::{SanitizeLevel, sanitize_path_segment_for_level};
 pub const PLAYLISTS_FILENAME: &str = "playlists.json";
 pub const PLAYLISTS_STORE_VERSION: u32 = 1;
 pub const PLAYLISTS_EXPORT_SUBDIR: &str = "Playlists";
+pub const PLAYLIST_COVERS_SUBDIR: &str = "playlist_covers";
+pub const PLAYLIST_COVER_MAX_SIZE_PX: u32 = 600;
 pub const LIBRARY_INDEX_JSON_FILENAME: &str = "tagcrate_library_index.json";
 pub const LIBRARY_INDEX_CSV_FILENAME: &str = "tagcrate_library_index.csv";
+const ALLOWED_COVER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
 /// Masque JS `Number.MAX_SAFE_INTEGER` (53 bits) pour des IDs numériques stables JSON/JS.
 const STABLE_ID_MASK: u64 = 0x001F_FFFF_FFFF_FFFF;
@@ -117,6 +120,8 @@ pub struct Playlist {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_path: Option<String>,
     pub order: usize,
     pub created_at: u64,
     pub updated_at: u64,
@@ -206,6 +211,63 @@ pub fn resolve_playlists_file_path(app: Option<&tauri::AppHandle>) -> PathBuf {
         .join(PLAYLISTS_FILENAME)
 }
 
+/// Résout le dossier interne dédié aux pochettes personnalisées des playlists (`<app_data>/playlist_covers`).
+pub fn resolve_playlist_covers_dir(store_path: &Path) -> PathBuf {
+    store_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .join(PLAYLIST_COVERS_SUBDIR)
+}
+
+fn cleanup_playlist_cover_files(covers_dir: &Path, playlist_id: &str, keep_path: Option<&Path>) {
+    let safe_id = sanitize_filename_segment(playlist_id);
+    for ext in ALLOWED_COVER_EXTENSIONS {
+        let candidate = covers_dir.join(format!("{safe_id}.{ext}"));
+        if let Some(keep) = keep_path
+            && candidate == keep
+        {
+            continue;
+        }
+        if candidate.is_file() {
+            let _ = fs::remove_file(&candidate);
+        }
+    }
+}
+
+fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "Impossible de créer le dossier {} : {err}",
+                parent.display()
+            )
+        })?;
+    }
+
+    let tmp_path = path.with_extension("cover.tmp");
+    fs::write(&tmp_path, bytes).map_err(|err| {
+        format!(
+            "Impossible d'écrire la pochette temporaire {} : {err}",
+            tmp_path.display()
+        )
+    })?;
+
+    if fs::rename(&tmp_path, path).is_err() {
+        fs::write(path, bytes).map_err(|err| {
+            let _ = fs::remove_file(&tmp_path);
+            format!(
+                "Impossible d'enregistrer la pochette {} : {err}",
+                path.display()
+            )
+        })?;
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    Ok(())
+}
 fn write_file_atomically(path: &Path, content: &str, tmp_extension: &str) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -368,6 +430,7 @@ pub fn create_playlist_at_path(
         id: generate_uuid_v4(),
         name: clean_name,
         description: normalize_optional_text(description),
+        cover_path: None,
         order: store.playlists.len(),
         created_at: now,
         updated_at: now,
@@ -402,6 +465,105 @@ pub fn rename_playlist_at_path(
     Ok(updated)
 }
 
+pub fn update_playlist_details_at_path(
+    path: &Path,
+    playlist_id: &str,
+    name: &str,
+    description: Option<String>,
+) -> Result<Playlist, String> {
+    let clean_name = normalize_playlist_name(name)?;
+    let _guard = PLAYLISTS_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut store = load_store_unlocked(path)?;
+    let Some(playlist) = store.playlists.iter_mut().find(|p| p.id == playlist_id) else {
+        return Err("Playlist introuvable.".to_string());
+    };
+    playlist.name = clean_name;
+    playlist.description = normalize_optional_text(description);
+    playlist.updated_at = now_epoch_ms();
+    let updated = playlist.clone();
+    save_store_unlocked(path, &mut store)?;
+    Ok(updated)
+}
+
+pub fn set_playlist_cover_at_path(
+    path: &Path,
+    playlist_id: &str,
+    source_image_path: &Path,
+) -> Result<Playlist, String> {
+    if !source_image_path.is_file() {
+        return Err(format!(
+            "Image introuvable : {}",
+            source_image_path.display()
+        ));
+    }
+    let ext = source_image_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !ALLOWED_COVER_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(
+            "Format d'image non pris en charge (formats acceptés : PNG, JPG, JPEG, WEBP)."
+                .to_string(),
+        );
+    }
+
+    let raw_artwork = crate::tagger::load_local_artwork(source_image_path)?;
+    let (final_bytes, final_ext) =
+        match crate::ffmpeg::resize_artwork_to_baseline_jpeg(&raw_artwork, PLAYLIST_COVER_MAX_SIZE_PX)
+        {
+            Ok(processed) => (processed.bytes, "jpg"),
+            Err(_) => {
+                let fallback_ext = match ext.as_str() {
+                    "png" => "png",
+                    "webp" => "webp",
+                    _ => "jpg",
+                };
+                (raw_artwork.bytes, fallback_ext)
+            }
+        };
+
+    let _guard = PLAYLISTS_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut store = load_store_unlocked(path)?;
+    let Some(playlist) = store.playlists.iter_mut().find(|p| p.id == playlist_id) else {
+        return Err("Playlist introuvable.".to_string());
+    };
+
+    let covers_dir = resolve_playlist_covers_dir(path);
+    let safe_id = sanitize_filename_segment(playlist_id);
+    let dest_path = covers_dir.join(format!("{safe_id}.{final_ext}"));
+    write_bytes_atomically(&dest_path, &final_bytes)?;
+    cleanup_playlist_cover_files(&covers_dir, playlist_id, Some(&dest_path));
+
+    playlist.cover_path = Some(dest_path.to_string_lossy().into_owned());
+    playlist.updated_at = now_epoch_ms();
+    let updated = playlist.clone();
+    save_store_unlocked(path, &mut store)?;
+    Ok(updated)
+}
+
+pub fn clear_playlist_cover_at_path(path: &Path, playlist_id: &str) -> Result<Playlist, String> {
+    let _guard = PLAYLISTS_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut store = load_store_unlocked(path)?;
+    let Some(playlist) = store.playlists.iter_mut().find(|p| p.id == playlist_id) else {
+        return Err("Playlist introuvable.".to_string());
+    };
+
+    let covers_dir = resolve_playlist_covers_dir(path);
+    cleanup_playlist_cover_files(&covers_dir, playlist_id, None);
+    playlist.cover_path = None;
+    playlist.updated_at = now_epoch_ms();
+    let updated = playlist.clone();
+    save_store_unlocked(path, &mut store)?;
+    Ok(updated)
+}
+
 pub fn delete_playlist_at_path(path: &Path, playlist_id: &str) -> Result<Vec<Playlist>, String> {
     let _guard = PLAYLISTS_IO_LOCK
         .lock()
@@ -412,6 +574,8 @@ pub fn delete_playlist_at_path(path: &Path, playlist_id: &str) -> Result<Vec<Pla
     if store.playlists.len() == before {
         return Err("Playlist introuvable.".to_string());
     }
+    let covers_dir = resolve_playlist_covers_dir(path);
+    cleanup_playlist_cover_files(&covers_dir, playlist_id, None);
     save_store_unlocked(path, &mut store)?;
     Ok(store.playlists)
 }
@@ -632,8 +796,21 @@ fn strip_windows_verbatim_prefix(raw: &str) -> String {
     }
 }
 
-fn sanitize_extinf_text(raw: &str) -> String {
-    raw.replace(['\r', '\n'], " ").trim().to_string()
+fn sanitize_m3u8_text(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn sanitize_m3u8_path_line(raw: &str) -> String {
+    strip_windows_verbatim_prefix(raw)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn sanitize_fat32_filename_keep_ext(file_name: &str) -> String {
@@ -729,22 +906,41 @@ fn compute_psp_relative_path(output_dir: &Path, raw_track_path: &str) -> String 
 }
 
 /// Génère le contenu texte UTF-8 d'un fichier `.m3u8` conforme `#EXTM3U`.
+/// - Mode `iTunes / Musique` : `#EXTM3U`, directive standard `#PLAYLIST:<nom>`, `#EXTINF:<durée>,<Artiste> - <Titre>`, chemins absolus propres.
+/// - Mode `Sony PSP / Relatif` : format minimaliste strict (`#EXTM3U`, `#EXTINF`, chemins relatifs `/` sans antislash ni caractères illégaux FAT32).
 pub fn format_playlist_m3u8(
     playlist: &Playlist,
     output_dir: &Path,
     mode: M3u8TargetMode,
 ) -> String {
     let mut out = String::from("#EXTM3U\n");
-    for track in &playlist.tracks {
-        let duration = track.duration_secs.map(|d| d as i64).unwrap_or(-1);
-        let artist = sanitize_extinf_text(&track.artist);
-        let title = sanitize_extinf_text(&track.title);
-        out.push_str(&format!("#EXTINF:{duration},{artist} - {title}\n"));
+    if mode == M3u8TargetMode::ItunesMusic {
+        let clean_name = sanitize_m3u8_text(&playlist.name);
+        if !clean_name.is_empty() {
+            out.push_str(&format!("#PLAYLIST:{clean_name}\n"));
+        }
+    }
 
+    for track in &playlist.tracks {
         let track_line = match mode {
-            M3u8TargetMode::ItunesMusic => strip_windows_verbatim_prefix(&track.file_path),
-            M3u8TargetMode::PspRelative => compute_psp_relative_path(output_dir, &track.file_path),
+            M3u8TargetMode::ItunesMusic => sanitize_m3u8_path_line(&track.file_path),
+            M3u8TargetMode::PspRelative => {
+                compute_psp_relative_path(output_dir, &track.file_path).replace('\\', "/")
+            }
         };
+        if track_line.is_empty() {
+            continue;
+        }
+        let duration = track.duration_secs.map(|d| d as i64).unwrap_or(-1);
+        let artist = sanitize_m3u8_text(&track.artist);
+        let title = sanitize_m3u8_text(&track.title);
+        let label = match (artist.is_empty(), title.is_empty()) {
+            (false, false) => format!("{artist} - {title}"),
+            (true, false) => title,
+            (false, true) => artist,
+            (true, true) => "Sans titre".to_string(),
+        };
+        out.push_str(&format!("#EXTINF:{duration},{label}\n"));
         out.push_str(&track_line);
         out.push('\n');
     }
@@ -752,14 +948,26 @@ pub fn format_playlist_m3u8(
 }
 
 fn build_m3u8_filename(playlist_name: &str, mode: M3u8TargetMode) -> String {
-    let stem = match mode {
-        M3u8TargetMode::ItunesMusic => sanitize_filename_segment(playlist_name),
+    let cleaned_name = sanitize_m3u8_text(playlist_name);
+    let raw_stem = match mode {
+        M3u8TargetMode::ItunesMusic => sanitize_filename_segment(&cleaned_name),
         M3u8TargetMode::PspRelative => sanitize_filename_segment(&sanitize_path_segment_for_level(
-            playlist_name,
+            &cleaned_name,
             SanitizeLevel::Fat32,
         )),
     };
-    format!("{stem}.m3u8")
+    let capped: String = raw_stem
+        .chars()
+        .take(80)
+        .collect::<String>()
+        .trim_end_matches(['.', ' '])
+        .to_string();
+    let final_stem = if capped.is_empty() {
+        "Playlist".to_string()
+    } else {
+        capped
+    };
+    format!("{final_stem}.m3u8")
 }
 
 /// Exporte une playlist (`Some(id)`) ou toutes les playlists (`None`) en `.m3u8` UTF-8.
@@ -973,6 +1181,33 @@ pub fn rename_playlist(
 ) -> Result<Playlist, String> {
     let path = resolve_playlists_file_path(Some(app));
     rename_playlist_at_path(&path, playlist_id, name, description)
+}
+
+pub fn update_playlist_details(
+    app: &tauri::AppHandle,
+    playlist_id: &str,
+    name: &str,
+    description: Option<String>,
+) -> Result<Playlist, String> {
+    let path = resolve_playlists_file_path(Some(app));
+    update_playlist_details_at_path(&path, playlist_id, name, description)
+}
+
+pub fn set_playlist_cover(
+    app: &tauri::AppHandle,
+    playlist_id: &str,
+    source_image_path: &Path,
+) -> Result<Playlist, String> {
+    let path = resolve_playlists_file_path(Some(app));
+    set_playlist_cover_at_path(&path, playlist_id, source_image_path)
+}
+
+pub fn clear_playlist_cover(
+    app: &tauri::AppHandle,
+    playlist_id: &str,
+) -> Result<Playlist, String> {
+    let path = resolve_playlists_file_path(Some(app));
+    clear_playlist_cover_at_path(&path, playlist_id)
 }
 
 pub fn delete_playlist(app: &tauri::AppHandle, playlist_id: &str) -> Result<Vec<Playlist>, String> {
@@ -1261,11 +1496,11 @@ mod tests {
         assert_eq!(itunes_res.track_count, 2);
 
         let itunes_content = fs::read_to_string(&itunes_res.exported_files[0]).unwrap();
-        assert!(itunes_content.starts_with("#EXTM3U\n"));
+        assert!(itunes_content.starts_with("#EXTM3U\n#PLAYLIST:Été 2026 🔥\n"));
         assert!(itunes_content.contains("#EXTINF:205,Beyoncé - Été d'amour\n"));
         assert!(itunes_content.contains(&track_a.to_string_lossy().to_string()));
 
-        // 2. Sony PSP (relative POSIX paths, FAT32-cleaned filenames without emoji)
+        // 2. Sony PSP (relative POSIX paths, FAT32-cleaned filenames without emoji, no #PLAYLIST)
         let psp_res = export_playlists_m3u8_at_path(
             &store_path,
             &playlists_dir,
@@ -1282,9 +1517,130 @@ mod tests {
 
         let psp_content = fs::read_to_string(&psp_res.exported_files[0]).unwrap();
         assert!(psp_content.starts_with("#EXTM3U\n"));
+        assert!(!psp_content.contains("#PLAYLIST:"));
+        assert!(!psp_content.contains('\\'), "PSP relative paths must never contain backslashes");
         assert!(psp_content.contains("../MUSIC/Été d'amour - Beyoncé.mp3\n"));
         assert!(psp_content.contains("../MUSIC/Cœur Live.mp3\n"));
         assert!(!psp_content.contains("Cœur 🔥 Live.mp3"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hardens_m3u8_against_control_chars_and_windows_forbidden_playlist_names() {
+        let dir = temp_dir("m3u8_harden");
+        let store_path = dir.join(PLAYLISTS_FILENAME);
+        let playlists_dir = dir.join("PLAYLISTS");
+
+        let pl = create_playlist_at_path(
+            &store_path,
+            "L'Été: Best/Mix? *2026*\nInjected",
+            Some("Description test".into()),
+        )
+        .unwrap();
+        add_tracks_to_playlist_at_path(
+            &store_path,
+            &pl.id,
+            vec![sample_track_input(
+                r"\\?\C:\Music\Artist\01 Track.mp3",
+                "Artiste\r\nFake",
+                "Titre\tTest\0Clean",
+                184,
+            )],
+        )
+        .unwrap();
+
+        let itunes_res = export_playlists_m3u8_at_path(
+            &store_path,
+            &playlists_dir,
+            Some(&pl.id),
+            M3u8TargetMode::ItunesMusic,
+        )
+        .expect("hardened itunes export");
+        let file_name = Path::new(&itunes_res.exported_files[0])
+            .file_name()
+            .unwrap()
+            .to_string_lossy();
+        assert!(
+            !file_name.contains([':', '/', '\\', '?', '*', '"', '<', '>', '|', '\n']),
+            "forbidden char leaked in m3u8 filename: {file_name}"
+        );
+        let content = fs::read_to_string(&itunes_res.exported_files[0]).unwrap();
+        assert!(content.contains("#PLAYLIST:L'Été: Best/Mix? *2026* Injected\n"));
+        assert!(content.contains("#EXTINF:184,Artiste Fake - Titre Test Clean\n"));
+        assert!(content.contains("C:\\Music\\Artist\\01 Track.mp3\n"));
+        assert!(!content.contains('\r'));
+        assert!(!content.contains('\0'));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn updates_playlist_details_and_manages_custom_cover_lifecycle() {
+        let dir = temp_dir("cover_edit");
+        fs::create_dir_all(&dir).unwrap();
+        let store_path = dir.join(PLAYLISTS_FILENAME);
+        let img_path = dir.join("custom_cover.jpg");
+        let bad_path = dir.join("not_an_image.txt");
+
+        // Minimal baseline JPEG SOI + SOF0 + EOI valid bytes (or real ffmpeg PNG if available)
+        if let Some(ffmpeg_bin) = crate::ffmpeg::resolve_ffmpeg_binary() {
+            let status = crate::process_util::std_command(&ffmpeg_bin)
+                .args([
+                    "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=#38bdf8:s=320x200",
+                    "-frames:v", "1",
+                ])
+                .arg(&img_path)
+                .status()
+                .expect("generate cover jpg");
+            assert!(status.success());
+        } else {
+            fs::write(&img_path, [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x02, 0xFF, 0xD9]).unwrap();
+        }
+        fs::write(&bad_path, b"hello").unwrap();
+
+        let pl = create_playlist_at_path(&store_path, "Initial", Some("Old desc".into())).unwrap();
+
+        // Update name & description (and allow clearing description)
+        let edited = update_playlist_details_at_path(
+            &store_path,
+            &pl.id,
+            "Mon Mix Été",
+            Some("Sélection solaire pour le coucher du soleil".into()),
+        )
+        .expect("update details");
+        assert_eq!(edited.name, "Mon Mix Été");
+        assert_eq!(
+            edited.description.as_deref(),
+            Some("Sélection solaire pour le coucher du soleil")
+        );
+
+        let cleared_desc =
+            update_playlist_details_at_path(&store_path, &pl.id, "Mon Mix Été", Some("  ".into()))
+                .expect("clear desc");
+        assert_eq!(cleared_desc.description, None);
+
+        // Reject invalid extension
+        assert!(set_playlist_cover_at_path(&store_path, &pl.id, &bad_path).is_err());
+
+        // Set custom cover
+        let with_cover = set_playlist_cover_at_path(&store_path, &pl.id, &img_path)
+            .expect("set playlist cover");
+        let saved_cover = with_cover
+            .cover_path
+            .as_deref()
+            .expect("cover_path expected");
+        assert!(Path::new(saved_cover).is_file());
+        assert!(saved_cover.contains(PLAYLIST_COVERS_SUBDIR));
+
+        // Clear custom cover removes file on disk
+        let cleared_cover =
+            clear_playlist_cover_at_path(&store_path, &pl.id).expect("clear cover");
+        assert_eq!(cleared_cover.cover_path, None);
+        assert!(
+            !Path::new(saved_cover).exists(),
+            "old cover file must be cleaned up on clear"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1332,5 +1688,169 @@ mod tests {
         assert!(csv_content.contains("\"D.A.N.C.E., \"\"Live\"\"\""));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn isolated_temp_pipeline_tags_audio_edits_cover_and_exports_m3u8_both_modes() {
+        let Some(ffmpeg_bin) = crate::ffmpeg::resolve_ffmpeg_binary() else {
+            return;
+        };
+
+        let dir = temp_dir("e2e_audio_m3u8");
+        let music_dir = dir.join("MUSIC").join("Lady Gaga").join("ARTPOP");
+        let playlist_dir = dir.join("PLAYLIST");
+        let itunes_dir = dir.join("ITUNES_OUT");
+        let store_path = dir.join(PLAYLISTS_FILENAME);
+        fs::create_dir_all(&music_dir).unwrap();
+        fs::create_dir_all(&playlist_dir).unwrap();
+        fs::create_dir_all(&itunes_dir).unwrap();
+
+        let mp3_one = music_dir.join("01 Do What U Want.mp3");
+        let mp3_two = music_dir.join("02 Applause.mp3");
+        let cover_png = dir.join("cover_src.png");
+
+        // 1. Générer 2 mini MP3 temporaires + 1 mini PNG temporaire
+        for (idx, path) in [&mp3_one, &mp3_two].iter().enumerate() {
+            let freq = if idx == 0 { 440 } else { 528 };
+            let status = crate::process_util::std_command(&ffmpeg_bin)
+                .args([
+                    "-y",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("sine=frequency={freq}:duration=1"),
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    "128k",
+                ])
+                .arg(path)
+                .status()
+                .expect("generate temp mp3");
+            assert!(status.success(), "ffmpeg failed generating temp mp3");
+        }
+
+        let img_status = crate::process_util::std_command(&ffmpeg_bin)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=#0a84ff:s=240x160",
+                "-frames:v",
+                "1",
+            ])
+            .arg(&cover_png)
+            .status()
+            .expect("generate temp png");
+        assert!(img_status.success(), "ffmpeg failed generating temp png");
+
+        // 2. Taguer proprement les 2 fichiers et relire leurs tags sur disque
+        let meta_one = TrackMetadata {
+            title: "Do What U Want".to_string(),
+            artist: "Lady Gaga".to_string(),
+            album_artist: "Lady Gaga".to_string(),
+            album: "ARTPOP".to_string(),
+            track_number: Some(1),
+            track_total: Some(15),
+            disc_number: Some(1),
+            disc_total: Some(1),
+            year: Some(2013),
+            genre: Some("Pop".to_string()),
+            artwork_url: None,
+            is_compilation: false,
+            source: Some(MetadataSource::AppleMusic),
+            lyrics: None,
+            synced_lyrics: None,
+            bpm: Some(98),
+            initial_key: Some("6A".to_string()),
+        };
+        let meta_two = TrackMetadata {
+            title: "Applause".to_string(),
+            track_number: Some(2),
+            bpm: Some(140),
+            ..meta_one.clone()
+        };
+        crate::tagger::write_clean_tags(&mp3_one, &meta_one, None).expect("write tags 1");
+        crate::tagger::write_clean_tags(&mp3_two, &meta_two, None).expect("write tags 2");
+
+        let read_one = crate::tagger::read_existing_tags(&mp3_one).expect("read tags 1");
+        assert_eq!(read_one.artist.as_deref(), Some("Lady Gaga"));
+        assert_eq!(read_one.title.as_deref(), Some("Do What U Want"));
+        assert_eq!(read_one.album.as_deref(), Some("ARTPOP"));
+        assert_eq!(read_one.genre.as_deref(), Some("Pop"));
+
+        // 3. Créer la playlist, ajouter les 2 pistes, éditer nom/description + cover custom
+        let pl = create_playlist_at_path(&store_path, "Brouillon", None).expect("create");
+        let t1 = sample_track_input(
+            &mp3_one.to_string_lossy(),
+            "Lady Gaga",
+            "Do What U Want",
+            1,
+        );
+        let t2 = sample_track_input(&mp3_two.to_string_lossy(), "Lady Gaga", "Applause", 1);
+        add_tracks_to_playlist_at_path(&store_path, &pl.id, vec![t1, t2]).expect("add tracks");
+        let edited = update_playlist_details_at_path(
+            &store_path,
+            &pl.id,
+            "Soirée d'Été : Pop",
+            Some("Sélection Pop validée en bac à sable".into()),
+        )
+        .expect("edit details");
+        assert_eq!(edited.name, "Soirée d'Été : Pop");
+        assert_eq!(
+            edited.description.as_deref(),
+            Some("Sélection Pop validée en bac à sable")
+        );
+
+        let with_cover = set_playlist_cover_at_path(&store_path, &pl.id, &cover_png)
+            .expect("set custom cover");
+        let cover_saved = with_cover.cover_path.as_deref().expect("cover saved");
+        assert!(Path::new(cover_saved).is_file());
+        assert!(cover_saved.ends_with(".jpg"));
+
+        // 4. Export .m3u8 mode iTunes / Musique + mode Sony PSP / Relatif
+        let itunes_res = export_playlists_m3u8_at_path(
+            &store_path,
+            &itunes_dir,
+            Some(&pl.id),
+            M3u8TargetMode::ItunesMusic,
+        )
+        .expect("export itunes m3u8");
+        assert_eq!(itunes_res.track_count, 2);
+        assert_eq!(itunes_res.exported_files.len(), 1);
+        let itunes_text =
+            fs::read_to_string(&itunes_res.exported_files[0]).expect("read itunes m3u8");
+        assert!(itunes_text.starts_with("#EXTM3U\n"));
+        assert!(itunes_text.contains("#PLAYLIST:Soirée d'Été : Pop\n"));
+        assert!(itunes_text.contains("#EXTINF:1,Lady Gaga - Do What U Want\n"));
+        assert!(itunes_text.contains("#EXTINF:1,Lady Gaga - Applause\n"));
+        assert!(!itunes_text.contains('\r'));
+
+        let psp_res = export_playlists_m3u8_at_path(
+            &store_path,
+            &playlist_dir,
+            Some(&pl.id),
+            M3u8TargetMode::PspRelative,
+        )
+        .expect("export psp m3u8");
+        assert_eq!(psp_res.track_count, 2);
+        assert_eq!(psp_res.exported_files.len(), 1);
+        let psp_text = fs::read_to_string(&psp_res.exported_files[0]).expect("read psp m3u8");
+        assert!(psp_text.starts_with("#EXTM3U\n"));
+        assert!(!psp_text.contains("#PLAYLIST:"));
+        assert!(psp_text.contains("#EXTINF:1,Lady Gaga - Do What U Want\n"));
+        assert!(psp_text.contains("../MUSIC/Lady Gaga/ARTPOP/01 Do What U Want.mp3\n"));
+        assert!(psp_text.contains("../MUSIC/Lady Gaga/ARTPOP/02 Applause.mp3\n"));
+        assert!(!psp_text.contains('\\'), "PSP M3U8 must never contain backslashes");
+        assert!(!psp_text.contains('\r'));
+
+        // 5. Nettoyage complet du bac à sable temporaire
+        fs::remove_dir_all(&dir).expect("cleanup temp dir");
+        assert!(!dir.exists());
     }
 }

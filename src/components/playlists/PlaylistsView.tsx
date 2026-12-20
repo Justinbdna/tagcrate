@@ -3,32 +3,41 @@ import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   ArrowRightLeft,
+  Camera,
   Check,
   ChevronDown,
   Copy,
   Download,
-  FileSpreadsheet,
   FolderOpen,
   GripVertical,
+  ImagePlus,
+  Info,
   ListMusic,
   Music,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
-import { toLocalAssetUrl } from "../../services/tauriBridge";
+import {
+  isTauriEnvironment,
+  openArtworkFileDialog,
+  toLocalAssetUrl,
+} from "../../services/tauriBridge";
 import type {
   AudioTrackItem,
   KeyFormat,
-  LibraryIndexFormat,
   M3u8TargetMode,
   Playlist,
+  PlaylistTrackInput,
   PlaylistTrackRef,
 } from "../../types/track";
 import { formatDuration } from "../../utils/format";
 import { formatKeyBadge } from "../../utils/musicalKey";
+import { AiPlaylistGeneratorModal } from "./AiPlaylistGeneratorModal";
 
 interface PlaylistsViewProps {
   playlists: Playlist[];
@@ -36,6 +45,16 @@ interface PlaylistsViewProps {
   onSelectPlaylist: (id: string) => void;
   onCreatePlaylist: (name: string) => Promise<Playlist | null>;
   onRenamePlaylist: (id: string, name: string) => Promise<Playlist | null>;
+  onUpdatePlaylistDetails: (
+    id: string,
+    name: string,
+    description: string | null,
+  ) => Promise<Playlist | null>;
+  onSetPlaylistCover: (
+    id: string,
+    sourceImagePath: string,
+  ) => Promise<Playlist | null>;
+  onClearPlaylistCover: (id: string) => Promise<Playlist | null>;
   onDeletePlaylist: (id: string) => Promise<boolean>;
   onReorderPlaylists: (orderedIds: string[]) => Promise<boolean>;
   onRemoveTrack: (playlistId: string, trackEntryId: string) => Promise<boolean>;
@@ -60,12 +79,17 @@ interface PlaylistsViewProps {
     mode: M3u8TargetMode;
     chooseFolder?: boolean;
   }) => Promise<void>;
-  onExportLibraryIndex: (format: LibraryIndexFormat) => Promise<void>;
+  onCreateAiPlaylist: (
+    name: string,
+    description: string | undefined,
+    tracks: PlaylistTrackInput[],
+  ) => Promise<boolean>;
   libraryTracks: AudioTrackItem[];
   isExporting: boolean;
   proDjMode: boolean;
   keyFormat: KeyFormat;
   onGoToLibrary: () => void;
+  onOpenSettings: () => void;
 }
 
 const frenchPlural = new Intl.PluralRules("fr-FR");
@@ -95,12 +119,75 @@ function resolvePlaylistTrackArtwork(
   return undefined;
 }
 
-function moveItem<T>(list: T[], fromIndex: number, toIndex: number): T[] {
+function resolvePlaylistCustomCover(playlist: Playlist): string | undefined {
+  if (!playlist.coverPath) return undefined;
+  const base = toLocalAssetUrl(playlist.coverPath);
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}v=${playlist.updatedAt}`;
+}
+
+function resolvePlaylistDisplayCover(
+  playlist: Playlist,
+  libraryByPath: ReadonlyMap<string, AudioTrackItem>,
+  brokenArtworkUrls: ReadonlySet<string>,
+): string | undefined {
+  const custom = resolvePlaylistCustomCover(playlist);
+  if (custom && !brokenArtworkUrls.has(custom)) return custom;
+  for (const track of playlist.tracks) {
+    const src = resolvePlaylistTrackArtwork(track, libraryByPath);
+    if (src && !brokenArtworkUrls.has(src)) return src;
+  }
+  return undefined;
+}
+
+function moveItemToEdge<T>(
+  list: T[],
+  fromIndex: number,
+  targetIndex: number,
+  position: "before" | "after",
+): T[] {
+  if (fromIndex === -1 || targetIndex === -1) return list;
   const next = list.slice();
   const [moved] = next.splice(fromIndex, 1);
   if (moved === undefined) return list;
-  next.splice(toIndex, 0, moved);
+  let insertIndex = position === "before" ? targetIndex : targetIndex + 1;
+  if (fromIndex < insertIndex) {
+    insertIndex -= 1;
+  }
+  const bounded = Math.max(0, Math.min(next.length, insertIndex));
+  next.splice(bounded, 0, moved);
   return next;
+}
+
+interface DropEdgeTarget {
+  id: string;
+  position: "before" | "after";
+}
+
+type DragGhostPayload =
+  | {
+      kind: "playlist";
+      playlist: Playlist;
+      artworkSrc?: string;
+    }
+  | {
+      kind: "track";
+      track: PlaylistTrackRef;
+      artworkSrc?: string;
+    };
+
+function InsertionIndicator({ position }: { position: "before" | "after" }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none absolute inset-x-1.5 z-20 flex items-center ${
+        position === "before" ? "-top-[3px]" : "-bottom-[3px]"
+      }`}
+    >
+      <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)] ring-2 ring-sky-400/30" />
+      <span className="h-[2px] flex-1 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.65)]" />
+    </div>
+  );
 }
 
 interface TransferMenuState {
@@ -114,6 +201,9 @@ export function PlaylistsView({
   onSelectPlaylist,
   onCreatePlaylist,
   onRenamePlaylist,
+  onUpdatePlaylistDetails,
+  onSetPlaylistCover,
+  onClearPlaylistCover,
   onDeletePlaylist,
   onReorderPlaylists,
   onRemoveTrack,
@@ -121,19 +211,28 @@ export function PlaylistsView({
   onTransferTrack,
   onCreateAndTransferTrack,
   onExportM3u8,
-  onExportLibraryIndex,
+  onCreateAiPlaylist,
   libraryTracks,
   isExporting,
   proDjMode,
   keyFormat,
   onGoToLibrary,
+  onOpenSettings,
 }: PlaylistsViewProps) {
   const [isCreating, setIsCreating] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(
     null,
   );
   const [editingName, setEditingName] = useState("");
+  const [editModalPlaylistId, setEditModalPlaylistId] = useState<string | null>(
+    null,
+  );
+  const [editModalName, setEditModalName] = useState("");
+  const [editModalDescription, setEditModalDescription] = useState("");
+  const [isSavingDetails, setIsSavingDetails] = useState(false);
+  const [isUpdatingCover, setIsUpdatingCover] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -145,26 +244,28 @@ export function PlaylistsView({
     () => new Set(),
   );
 
-  // Pointer-Events drag state (never interferes with OS file DragOverlay)
+  // Pointer-Events drag state with floating ghost card & blue insertion line
   const [draggingPlaylistId, setDraggingPlaylistId] = useState<string | null>(
     null,
   );
-  const [playlistDropTargetId, setPlaylistDropTargetId] = useState<
-    string | null
-  >(null);
+  const [playlistDropTarget, setPlaylistDropTarget] =
+    useState<DropEdgeTarget | null>(null);
   const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
-  const [trackDropTargetId, setTrackDropTargetId] = useState<string | null>(
-    null,
-  );
+  const [trackDropTarget, setTrackDropTarget] =
+    useState<DropEdgeTarget | null>(null);
   const [trackDropOntoPlaylistId, setTrackDropOntoPlaylistId] = useState<
     string | null
   >(null);
+  const [dragGhost, setDragGhost] = useState<DragGhostPayload | null>(null);
 
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const transferPopoverRef = useRef<HTMLDivElement | null>(null);
   const newPlaylistInputRef = useRef<HTMLInputElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const editModalNameInputRef = useRef<HTMLInputElement | null>(null);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
+  const ghostElRef = useRef<HTMLDivElement | null>(null);
+  const ghostPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   useEffect(() => {
     return () => {
@@ -211,12 +312,97 @@ export function PlaylistsView({
 
   const coverArtwork = useMemo(() => {
     if (!selectedPlaylist) return undefined;
-    for (const track of selectedPlaylist.tracks) {
-      const src = resolvePlaylistTrackArtwork(track, libraryByPath);
-      if (src && !brokenArtworkUrls.has(src)) return src;
-    }
-    return undefined;
+    return resolvePlaylistDisplayCover(
+      selectedPlaylist,
+      libraryByPath,
+      brokenArtworkUrls,
+    );
   }, [selectedPlaylist, libraryByPath, brokenArtworkUrls]);
+
+  const editModalPlaylist = useMemo(
+    () =>
+      editModalPlaylistId
+        ? (playlists.find((p) => p.id === editModalPlaylistId) ?? null)
+        : null,
+    [playlists, editModalPlaylistId],
+  );
+
+  const editModalCoverArtwork = useMemo(() => {
+    if (!editModalPlaylist) return undefined;
+    return resolvePlaylistDisplayCover(
+      editModalPlaylist,
+      libraryByPath,
+      brokenArtworkUrls,
+    );
+  }, [editModalPlaylist, libraryByPath, brokenArtworkUrls]);
+
+  useEffect(() => {
+    if (!editModalPlaylistId) return;
+    const timer = window.setTimeout(() => {
+      editModalNameInputRef.current?.focus();
+      editModalNameInputRef.current?.select();
+    }, 30);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isSavingDetails && !isUpdatingCover) {
+        setEditModalPlaylistId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [editModalPlaylistId, isSavingDetails, isUpdatingCover]);
+
+  const openEditModal = (playlist: Playlist) => {
+    setConfirmDeleteId(null);
+    setEditingPlaylistId(null);
+    setEditModalPlaylistId(playlist.id);
+    setEditModalName(playlist.name);
+    setEditModalDescription(playlist.description ?? "");
+  };
+
+  const handleSavePlaylistDetails = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editModalPlaylist || isSavingDetails) return;
+    const cleaned = editModalName.trim();
+    if (!cleaned) return;
+    setIsSavingDetails(true);
+    try {
+      const updated = await onUpdatePlaylistDetails(
+        editModalPlaylist.id,
+        cleaned,
+        editModalDescription.trim() || null,
+      );
+      if (updated) {
+        setEditModalPlaylistId(null);
+      }
+    } finally {
+      setIsSavingDetails(false);
+    }
+  };
+
+  const handlePickPlaylistCover = async (playlistId: string) => {
+    if (!isTauriEnvironment() || isUpdatingCover) return;
+    try {
+      const picked = await openArtworkFileDialog();
+      if (!picked) return;
+      setIsUpdatingCover(true);
+      await onSetPlaylistCover(playlistId, picked);
+    } finally {
+      setIsUpdatingCover(false);
+    }
+  };
+
+  const handleClearPlaylistCover = async (playlistId: string) => {
+    if (isUpdatingCover) return;
+    setIsUpdatingCover(true);
+    try {
+      await onClearPlaylistCover(playlistId);
+    } finally {
+      setIsUpdatingCover(false);
+    }
+  };
 
   const canReorderTracks = searchQuery.trim().length === 0;
 
@@ -318,44 +504,84 @@ export function PlaylistsView({
     await onRenamePlaylist(playlistId, cleaned);
   };
 
-  // Pointer-Events drag for reordering playlists
+  const updateGhostTransform = (x: number, y: number) => {
+    ghostPosRef.current = { x, y };
+    if (ghostElRef.current) {
+      ghostElRef.current.style.transform = `translate3d(${Math.round(x + 14)}px, ${Math.round(y + 14)}px, 0) scale(1.02)`;
+    }
+  };
+
+  // Pointer-Events drag for reordering playlists (ghost card + blue insertion bar)
   const handlePlaylistDragStart = (
     event: React.PointerEvent<HTMLButtonElement>,
-    sourceId: string,
+    sourcePlaylist: Playlist,
   ) => {
     if (event.button !== 0 || playlists.length < 2) return;
     event.stopPropagation();
     activeDragCleanupRef.current?.();
+    const sourceId = sourcePlaylist.id;
+    const startX = event.clientX;
     const startY = event.clientY;
     let active = false;
-    let latestTargetId: string | null = null;
+    let latestTarget: DropEdgeTarget | null = null;
 
     const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("blur", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
       setDraggingPlaylistId(null);
-      setPlaylistDropTargetId(null);
+      setPlaylistDropTarget(null);
+      setDragGhost(null);
       if (activeDragCleanupRef.current === cleanup) {
         activeDragCleanupRef.current = null;
       }
     };
 
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === "Escape") {
+        cleanup();
+      }
+    };
+
     const onMove = (moveEvent: PointerEvent) => {
-      if (!active && Math.abs(moveEvent.clientY - startY) < 6) return;
+      const dist = Math.hypot(
+        moveEvent.clientX - startX,
+        moveEvent.clientY - startY,
+      );
+      if (!active && dist < 5) return;
       if (!active) {
         active = true;
+        ghostPosRef.current = { x: moveEvent.clientX, y: moveEvent.clientY };
         setDraggingPlaylistId(sourceId);
+        setDragGhost({
+          kind: "playlist",
+          playlist: sourcePlaylist,
+          artworkSrc: resolvePlaylistDisplayCover(
+            sourcePlaylist,
+            libraryByPath,
+            brokenArtworkUrls,
+          ),
+        });
       }
+      updateGhostTransform(moveEvent.clientX, moveEvent.clientY);
+
       const el = document.elementFromPoint(
         moveEvent.clientX,
         moveEvent.clientY,
       );
       const item = el?.closest<HTMLElement>("[data-playlist-item-id]");
       const targetId = item?.dataset.playlistItemId ?? null;
-      latestTargetId = targetId && targetId !== sourceId ? targetId : null;
-      setPlaylistDropTargetId(latestTargetId);
+      if (item && targetId && targetId !== sourceId) {
+        const rect = item.getBoundingClientRect();
+        const position: "before" | "after" =
+          moveEvent.clientY < rect.top + rect.height / 2 ? "before" : "after";
+        latestTarget = { id: targetId, position };
+      } else {
+        latestTarget = null;
+      }
+      setPlaylistDropTarget(latestTarget);
     };
 
     const onCancel = () => {
@@ -363,13 +589,19 @@ export function PlaylistsView({
     };
 
     const onUp = () => {
+      const drop = latestTarget;
       cleanup();
 
-      if (active && latestTargetId && latestTargetId !== sourceId) {
+      if (active && drop && drop.id !== sourceId) {
         const fromIdx = playlists.findIndex((p) => p.id === sourceId);
-        const toIdx = playlists.findIndex((p) => p.id === latestTargetId);
+        const toIdx = playlists.findIndex((p) => p.id === drop.id);
         if (fromIdx !== -1 && toIdx !== -1) {
-          const reordered = moveItem(playlists, fromIdx, toIdx).map((p) => p.id);
+          const reordered = moveItemToEdge(
+            playlists,
+            fromIdx,
+            toIdx,
+            drop.position,
+          ).map((p) => p.id);
           void onReorderPlaylists(reordered);
         }
       }
@@ -380,20 +612,22 @@ export function PlaylistsView({
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
     window.addEventListener("blur", onCancel);
+    window.addEventListener("keydown", onKeyDown);
   };
 
-  // Pointer-Events drag for reordering tracks OR moving a track onto a playlist in left column
+  // Pointer-Events drag for reordering tracks OR moving a track onto a playlist (ghost card + blue insertion bar)
   const handleTrackDragStart = (
     event: React.PointerEvent<HTMLButtonElement>,
-    sourceTrackId: string,
+    sourceTrack: PlaylistTrackRef,
   ) => {
     if (event.button !== 0 || !selectedPlaylist) return;
     event.stopPropagation();
     activeDragCleanupRef.current?.();
+    const sourceTrackId = sourceTrack.id;
     const startX = event.clientX;
     const startY = event.clientY;
     let active = false;
-    let latestTrackTarget: string | null = null;
+    let latestTrackTarget: DropEdgeTarget | null = null;
     let latestPlaylistTarget: string | null = null;
 
     const cleanup = () => {
@@ -401,11 +635,19 @@ export function PlaylistsView({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("blur", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
       setDraggingTrackId(null);
-      setTrackDropTargetId(null);
+      setTrackDropTarget(null);
       setTrackDropOntoPlaylistId(null);
+      setDragGhost(null);
       if (activeDragCleanupRef.current === cleanup) {
         activeDragCleanupRef.current = null;
+      }
+    };
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === "Escape") {
+        cleanup();
       }
     };
 
@@ -414,11 +656,20 @@ export function PlaylistsView({
         moveEvent.clientX - startX,
         moveEvent.clientY - startY,
       );
-      if (!active && dist < 6) return;
+      if (!active && dist < 5) return;
       if (!active) {
         active = true;
+        ghostPosRef.current = { x: moveEvent.clientX, y: moveEvent.clientY };
         setDraggingTrackId(sourceTrackId);
+        const art = resolvePlaylistTrackArtwork(sourceTrack, libraryByPath);
+        setDragGhost({
+          kind: "track",
+          track: sourceTrack,
+          artworkSrc: art && !brokenArtworkUrls.has(art) ? art : undefined,
+        });
       }
+      updateGhostTransform(moveEvent.clientX, moveEvent.clientY);
+
       const el = document.elementFromPoint(
         moveEvent.clientX,
         moveEvent.clientY,
@@ -429,7 +680,7 @@ export function PlaylistsView({
         latestPlaylistTarget = dropPlaylistId;
         latestTrackTarget = null;
         setTrackDropOntoPlaylistId(dropPlaylistId);
-        setTrackDropTargetId(null);
+        setTrackDropTarget(null);
         return;
       }
 
@@ -439,11 +690,15 @@ export function PlaylistsView({
       if (canReorderTracks) {
         const trackRow = el?.closest<HTMLElement>("[data-track-row-id]");
         const targetTrackId = trackRow?.dataset.trackRowId ?? null;
-        latestTrackTarget =
-          targetTrackId && targetTrackId !== sourceTrackId
-            ? targetTrackId
-            : null;
-        setTrackDropTargetId(latestTrackTarget);
+        if (trackRow && targetTrackId && targetTrackId !== sourceTrackId) {
+          const rect = trackRow.getBoundingClientRect();
+          const position: "before" | "after" =
+            moveEvent.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          latestTrackTarget = { id: targetTrackId, position };
+        } else {
+          latestTrackTarget = null;
+        }
+        setTrackDropTarget(latestTrackTarget);
       }
     };
 
@@ -452,36 +707,35 @@ export function PlaylistsView({
     };
 
     const onUp = () => {
+      const targetPl = latestPlaylistTarget;
+      const targetTr = latestTrackTarget;
       cleanup();
 
       if (!active) return;
 
-      if (latestPlaylistTarget && latestPlaylistTarget !== selectedPlaylist.id) {
+      if (targetPl && targetPl !== selectedPlaylist.id) {
         void onTransferTrack(
           selectedPlaylist.id,
-          latestPlaylistTarget,
+          targetPl,
           sourceTrackId,
           false,
         );
         return;
       }
 
-      if (
-        canReorderTracks &&
-        latestTrackTarget &&
-        latestTrackTarget !== sourceTrackId
-      ) {
+      if (canReorderTracks && targetTr && targetTr.id !== sourceTrackId) {
         const fromIdx = selectedPlaylist.tracks.findIndex(
           (t) => t.id === sourceTrackId,
         );
         const toIdx = selectedPlaylist.tracks.findIndex(
-          (t) => t.id === latestTrackTarget,
+          (t) => t.id === targetTr.id,
         );
         if (fromIdx !== -1 && toIdx !== -1) {
-          const reorderedIds = moveItem(
+          const reorderedIds = moveItemToEdge(
             selectedPlaylist.tracks,
             fromIdx,
             toIdx,
+            targetTr.position,
           ).map((t) => t.id);
           void onReorderTracks(selectedPlaylist.id, reorderedIds);
         }
@@ -493,6 +747,7 @@ export function PlaylistsView({
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
     window.addEventListener("blur", onCancel);
+    window.addEventListener("keydown", onKeyDown);
   };
 
   const otherPlaylists = selectedPlaylist
@@ -607,26 +862,32 @@ export function PlaylistsView({
                 const isEditing = editingPlaylistId === playlist.id;
                 const isConfirmingDelete = confirmDeleteId === playlist.id;
                 const isBeingDragged = draggingPlaylistId === playlist.id;
-                const isPlaylistDropTarget =
-                  playlistDropTargetId === playlist.id;
+                const dropEdge =
+                  playlistDropTarget?.id === playlist.id
+                    ? playlistDropTarget.position
+                    : null;
                 const isTrackDropTarget =
                   trackDropOntoPlaylistId === playlist.id;
+                const playlistThumb = resolvePlaylistDisplayCover(
+                  playlist,
+                  libraryByPath,
+                  brokenArtworkUrls,
+                );
 
                 return (
                   <li
                     key={playlist.id}
                     data-playlist-item-id={playlist.id}
                     data-playlist-drop-id={playlist.id}
-                    className={`group relative rounded-[14px] border transition-colors ${
+                    className={`group relative rounded-[14px] border transition-all duration-150 ${
                       isTrackDropTarget
-                        ? "border-sky-400/70 bg-sky-500/18"
-                        : isPlaylistDropTarget
-                          ? "border-sky-400/60 bg-sky-500/12"
-                          : isSelected
-                            ? "liquid-glass-active"
-                            : "border-transparent hover:bg-[var(--content-card-hover)]"
-                    } ${isBeingDragged ? "opacity-55" : ""}`}
+                        ? "border-sky-400/75 bg-sky-500/18 shadow-[0_0_0_1px_rgba(56,189,248,0.28)]"
+                        : isSelected
+                          ? "liquid-glass-active"
+                          : "border-transparent hover:bg-[var(--content-card-hover)]"
+                    } ${isBeingDragged ? "opacity-40" : ""}`}
                   >
+                    {dropEdge && <InsertionIndicator position={dropEdge} />}
                     {isEditing ? (
                       <form
                         onSubmit={(e) => {
@@ -677,15 +938,15 @@ export function PlaylistsView({
                         </div>
                       </div>
                     ) : (
-                      <div className="flex items-center gap-1.5 px-2 py-2">
+                      <div className="flex items-center gap-2 px-2 py-2">
                         <button
                           type="button"
                           onPointerDown={(e) =>
-                            handlePlaylistDragStart(e, playlist.id)
+                            handlePlaylistDragStart(e, playlist)
                           }
                           title="Glisser pour réordonner"
                           aria-label={`Réordonner ${playlist.name}`}
-                          className="flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded-[6px] text-muted opacity-50 transition-opacity hover:opacity-100 active:cursor-grabbing"
+                          className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded-[6px] text-muted opacity-45 transition-opacity hover:opacity-100 active:cursor-grabbing"
                         >
                           <GripVertical className="h-3.5 w-3.5" />
                         </button>
@@ -693,27 +954,40 @@ export function PlaylistsView({
                         <button
                           type="button"
                           onClick={() => onSelectPlaylist(playlist.id)}
-                          className="flex min-w-0 flex-1 cursor-pointer flex-col items-start rounded-[8px] text-left"
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[8px] text-left"
                         >
-                          <span className="w-full truncate text-[13px] font-medium text-primary">
-                            {playlist.name}
-                          </span>
-                          <span className="numeric-tabular text-[11px] text-muted">
-                            {formatTrackCount(playlist.tracks.length)}
-                            {isTrackDropTarget ? " · Déposer ici" : ""}
-                          </span>
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[8px] border border-[var(--content-border)] bg-[var(--content-card-bg)]">
+                            {playlistThumb ? (
+                              <img
+                                src={playlistThumb}
+                                alt=""
+                                onError={() => handleArtworkError(playlistThumb)}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <ListMusic
+                                className="h-3.5 w-3.5 text-sky-400"
+                                strokeWidth={1.9}
+                              />
+                            )}
+                          </div>
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="w-full truncate text-[13px] font-medium text-primary">
+                              {playlist.name}
+                            </span>
+                            <span className="numeric-tabular text-[11px] text-muted">
+                              {formatTrackCount(playlist.tracks.length)}
+                              {isTrackDropTarget ? " · Déposer ici" : ""}
+                            </span>
+                          </div>
                         </button>
 
                         <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                           <button
                             type="button"
-                            onClick={() => {
-                              setConfirmDeleteId(null);
-                              setEditingPlaylistId(playlist.id);
-                              setEditingName(playlist.name);
-                            }}
-                            title="Renommer"
-                            aria-label={`Renommer ${playlist.name}`}
+                            onClick={() => openEditModal(playlist)}
+                            title="Modifier nom, description et photo"
+                            aria-label={`Modifier ${playlist.name}`}
                             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-white/10 hover:text-primary"
                           >
                             <Pencil className="h-3 w-3" />
@@ -763,21 +1037,44 @@ export function PlaylistsView({
               <span className="font-mono text-primary">.m3u8</span> propres pour
               iTunes, Musique (macOS) ou Sony PSP.
             </p>
-            <button
-              type="button"
-              onClick={() => setIsCreating(true)}
-              className="liquid-glass-primary mt-5 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-5 py-2.5 text-[13px] font-semibold"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.2} />
-              <span>Nouvelle playlist</span>
-            </button>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsCreating(true)}
+                className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-5 py-2.5 text-[13px] font-semibold transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.2} />
+                <span>Nouvelle playlist</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(true)}
+                className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2.5 text-[13px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+              >
+                <Sparkles className="h-4 w-4 text-sky-400" strokeWidth={2} />
+                <span>Générer avec l&apos;IA</span>
+              </button>
+            </div>
           </div>
         ) : (
           <>
             {/* Playlist Header */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--content-divider)] px-5 py-4">
               <div className="flex min-w-0 items-center gap-3.5">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-[var(--content-border)] bg-[var(--content-card-bg)] shadow-sm">
+                <button
+                  type="button"
+                  disabled={isUpdatingCover}
+                  onClick={() => {
+                    if (isTauriEnvironment()) {
+                      void handlePickPlaylistCover(selectedPlaylist.id);
+                    } else {
+                      openEditModal(selectedPlaylist);
+                    }
+                  }}
+                  title="Changer la photo de couverture"
+                  aria-label="Changer la photo de couverture de la playlist"
+                  className="group/cover relative flex h-16 w-16 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-[12px] border border-[var(--content-border)] bg-[var(--content-card-bg)] shadow-sm transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-wait"
+                >
                   {coverArtwork ? (
                     <img
                       src={coverArtwork}
@@ -791,7 +1088,10 @@ export function PlaylistsView({
                       strokeWidth={1.8}
                     />
                   )}
-                </div>
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/cover:opacity-100 group-focus-visible/cover:opacity-100">
+                    <Camera className="h-5 w-5" strokeWidth={1.9} />
+                  </span>
+                </button>
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -800,18 +1100,21 @@ export function PlaylistsView({
                     </h3>
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditingPlaylistId(selectedPlaylist.id);
-                        setEditingName(selectedPlaylist.name);
-                      }}
-                      title="Renommer la playlist"
-                      aria-label="Renommer la playlist sélectionnée"
-                      className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
+                      onClick={() => openEditModal(selectedPlaylist)}
+                      title="Modifier le nom, la description ou la photo"
+                      aria-label="Modifier la playlist sélectionnée"
+                      className="liquid-glass-pill inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium text-secondary transition-all hover:text-primary active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                     >
-                      <Pencil className="h-3.5 w-3.5" />
+                      <Pencil className="h-3 w-3" />
+                      <span>Modifier</span>
                     </button>
                   </div>
-                  <p className="numeric-tabular mt-0.5 text-[12px] text-secondary">
+                  {selectedPlaylist.description && (
+                    <p className="mt-0.5 line-clamp-1 max-w-[54ch] text-[12px] text-secondary">
+                      {selectedPlaylist.description}
+                    </p>
+                  )}
+                  <p className="numeric-tabular mt-0.5 text-[11.5px] text-muted">
                     {formatTrackCount(selectedPlaylist.tracks.length)}
                     {totalDurationSecs > 0
                       ? ` · ${formatDuration(totalDurationSecs)}`
@@ -842,6 +1145,15 @@ export function PlaylistsView({
                   )}
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => setAiModalOpen(true)}
+                  className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-sky-400" strokeWidth={2} />
+                  <span>Générer avec l&apos;IA</span>
+                </button>
+
                 <div ref={exportMenuRef} className="relative">
                   <button
                     type="button"
@@ -863,8 +1175,8 @@ export function PlaylistsView({
                   {exportMenuOpen && (
                     <div
                       role="menu"
-                      aria-label="Options d'export .m3u8 et index"
-                      className="modal-surface origin-top-right absolute right-0 top-full z-40 mt-1.5 w-[268px] rounded-[16px] p-1.5"
+                      aria-label="Options d'export .m3u8"
+                      className="modal-surface-solid animate-hig-popover origin-top-right absolute right-0 top-full z-40 mt-1.5 w-[268px] rounded-[16px] p-1.5"
                     >
                       <button
                         type="button"
@@ -968,43 +1280,6 @@ export function PlaylistsView({
                           </button>
                         </>
                       )}
-
-                      {libraryTracks.length > 0 && (
-                        <>
-                          <div className="my-1 border-t border-[var(--content-divider)]" />
-                          <div className="px-3 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted">
-                            Index bibliothèque (MCP)
-                          </div>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setExportMenuOpen(false);
-                              void onExportLibraryIndex("json");
-                            }}
-                            className="flex w-full cursor-pointer items-center gap-2 rounded-[10px] px-3 py-1.5 text-left text-[12px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
-                          >
-                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                            <span className="whitespace-nowrap">
-                              Exporter l&apos;index JSON
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setExportMenuOpen(false);
-                              void onExportLibraryIndex("csv");
-                            }}
-                            className="flex w-full cursor-pointer items-center gap-2 rounded-[10px] px-3 py-1.5 text-left text-[12px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
-                          >
-                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                            <span className="whitespace-nowrap">
-                              Exporter l&apos;index CSV
-                            </span>
-                          </button>
-                        </>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1070,28 +1345,26 @@ export function PlaylistsView({
                       keyFormat,
                     );
                     const isDragged = draggingTrackId === track.id;
-                    const isDropTarget = trackDropTargetId === track.id;
+                    const dropEdge =
+                      trackDropTarget?.id === track.id
+                        ? trackDropTarget.position
+                        : null;
 
                     return (
                       <li
                         key={track.id}
                         data-track-row-id={track.id}
-                        className={`group grid items-center gap-3 rounded-[12px] border px-2.5 py-2 transition-colors ${
+                        className={`group relative grid items-center gap-3 rounded-[12px] border border-transparent px-2.5 py-2 transition-colors duration-150 hover:bg-[var(--content-card-hover)] ${
                           proDjMode
                             ? "grid-cols-[44px_minmax(0,1fr)_110px_60px_62px_62px_72px]"
                             : "grid-cols-[44px_minmax(0,1fr)_120px_64px_72px]"
-                        } ${
-                          isDropTarget
-                            ? "border-sky-400/60 bg-sky-500/12"
-                            : "border-transparent hover:bg-[var(--content-card-hover)]"
-                        } ${isDragged ? "opacity-45" : ""}`}
+                        } ${isDragged ? "opacity-40" : ""}`}
                       >
+                        {dropEdge && <InsertionIndicator position={dropEdge} />}
                         <div className="flex items-center justify-center gap-0.5">
                           <button
                             type="button"
-                            onPointerDown={(e) =>
-                              handleTrackDragStart(e, track.id)
-                            }
+                            onPointerDown={(e) => handleTrackDragStart(e, track)}
                             title={
                               canReorderTracks
                                 ? "Glisser pour réordonner ou déplacer vers une playlist"
@@ -1223,7 +1496,7 @@ export function PlaylistsView({
               left: transferPopoverLeft,
               width: "264px",
             }}
-            className={`modal-surface fixed z-[60] rounded-[16px] p-1.5 ${
+            className={`modal-surface-solid animate-hig-popover fixed z-[60] rounded-[16px] p-1.5 ${
               transferOpenUp ? "origin-bottom-right" : "origin-top-right"
             }`}
           >
@@ -1316,6 +1589,228 @@ export function PlaylistsView({
           </div>,
           document.body,
         )}
+
+      {/* Edit Playlist Details & Cover Modal */}
+      {editModalPlaylist &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-playlist-modal-title"
+            onMouseDown={(event) => {
+              if (
+                event.target === event.currentTarget &&
+                !isSavingDetails &&
+                !isUpdatingCover
+              ) {
+                setEditModalPlaylistId(null);
+              }
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md"
+          >
+            <form
+              onSubmit={(e) => void handleSavePlaylistDetails(e)}
+              className="modal-surface-solid animate-hig-modal relative flex w-full max-w-lg flex-col gap-4 rounded-[24px] p-5 sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2
+                  id="edit-playlist-modal-title"
+                  className="text-[16.5px] font-semibold tracking-[-0.02em] text-primary"
+                >
+                  Modifier la playlist
+                </h2>
+                <button
+                  type="button"
+                  disabled={isSavingDetails || isUpdatingCover}
+                  onClick={() => setEditModalPlaylistId(null)}
+                  aria-label="Fermer"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Cover Picker Row */}
+              <div className="modal-subcard-solid flex items-center gap-3.5 rounded-[16px] p-3">
+                <div className="modal-field-solid flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[12px]">
+                  {editModalCoverArtwork ? (
+                    <img
+                      src={editModalCoverArtwork}
+                      alt={editModalPlaylist.name}
+                      onError={() => handleArtworkError(editModalCoverArtwork)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <ListMusic
+                      className="h-7 w-7 text-sky-400"
+                      strokeWidth={1.8}
+                    />
+                  )}
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <span className="text-[12px] font-semibold text-primary">
+                    Photo de couverture
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isUpdatingCover || !isTauriEnvironment()}
+                      onClick={() =>
+                        void handlePickPlaylistCover(editModalPlaylist.id)
+                      }
+                      className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5 text-sky-400" />
+                      <span>
+                        {isUpdatingCover
+                          ? "Enregistrement…"
+                          : "Choisir une photo…"}
+                      </span>
+                    </button>
+                    {editModalPlaylist.coverPath && (
+                      <button
+                        type="button"
+                        disabled={isUpdatingCover}
+                        onClick={() =>
+                          void handleClearPlaylistCover(editModalPlaylist.id)
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[var(--content-border)] px-2.5 py-1 text-[11px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Revenir à la pochette automatique</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Name Input */}
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="edit-playlist-name-input"
+                  className="text-[11px] font-semibold uppercase tracking-wider text-muted"
+                >
+                  Nom
+                </label>
+                <input
+                  ref={editModalNameInputRef}
+                  id="edit-playlist-name-input"
+                  type="text"
+                  value={editModalName}
+                  onChange={(e) => setEditModalName(e.target.value)}
+                  placeholder="Nom de la playlist…"
+                  className="modal-field-solid w-full rounded-[12px] px-3 py-2 text-[13px] font-medium text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                />
+              </div>
+
+              {/* Description Textarea */}
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="edit-playlist-description-input"
+                  className="text-[11px] font-semibold uppercase tracking-wider text-muted"
+                >
+                  Description
+                </label>
+                <textarea
+                  id="edit-playlist-description-input"
+                  rows={2}
+                  value={editModalDescription}
+                  onChange={(e) => setEditModalDescription(e.target.value)}
+                  placeholder="Décrivez l'ambiance ou l'occasion (optionnel)…"
+                  className="modal-field-solid w-full resize-none rounded-[12px] px-3 py-2 text-[12.5px] leading-relaxed text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                />
+              </div>
+
+              {/* Discreet M3U8 note */}
+              <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span>
+                  La photo de couverture et la description sont propres à
+                  TagCrate (le format{" "}
+                  <code className="text-secondary">.m3u8</code> standard
+                  n&apos;embarque pas d&apos;image).
+                </span>
+              </p>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--content-divider)] pt-3.5">
+                <button
+                  type="button"
+                  disabled={isSavingDetails || isUpdatingCover}
+                  onClick={() => setEditModalPlaylistId(null)}
+                  className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-4 py-2 text-[12px] font-medium text-secondary hover:text-primary active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:opacity-50"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isSavingDetails ||
+                    isUpdatingCover ||
+                    !editModalName.trim()
+                  }
+                  className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12px] font-semibold transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                  <span>{isSavingDetails ? "Enregistrement…" : "Enregistrer"}</span>
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
+
+      {/* Floating Apple HIG Drag Ghost Card (GPU translate3d, pointer-events-none) */}
+      {dragGhost &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={ghostElRef}
+            aria-hidden="true"
+            style={{
+              transform: `translate3d(${Math.round(ghostPosRef.current.x + 14)}px, ${Math.round(ghostPosRef.current.y + 14)}px, 0) scale(1.02)`,
+            }}
+            className="modal-surface-solid pointer-events-none fixed left-0 top-0 z-[70] flex w-[248px] items-center gap-2.5 rounded-[14px] border border-sky-400/45 px-3 py-2 shadow-2xl will-change-transform"
+          >
+            <div className="modal-field-solid flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[8px]">
+              {dragGhost.artworkSrc ? (
+                <img
+                  src={dragGhost.artworkSrc}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
+              ) : dragGhost.kind === "playlist" ? (
+                <ListMusic className="h-4 w-4 text-sky-400" strokeWidth={1.9} />
+              ) : (
+                <Music className="h-4 w-4 text-sky-400" strokeWidth={1.9} />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[12.5px] font-semibold text-primary">
+                {dragGhost.kind === "playlist"
+                  ? dragGhost.playlist.name
+                  : dragGhost.track.title}
+              </p>
+              <p className="numeric-tabular truncate text-[11px] text-secondary">
+                {dragGhost.kind === "playlist"
+                  ? formatTrackCount(dragGhost.playlist.tracks.length)
+                  : dragGhost.track.artist}
+              </p>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      <AiPlaylistGeneratorModal
+        open={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        libraryTracks={libraryTracks}
+        proDjMode={proDjMode}
+        keyFormat={keyFormat}
+        onCreateFromProposal={onCreateAiPlaylist}
+        onOpenSettings={onOpenSettings}
+        onGoToLibrary={onGoToLibrary}
+      />
     </div>
   );
 }

@@ -375,10 +375,10 @@ export function DuplicateComparatorView({
         </div>
         <div>
           <h3 className="text-[17px] font-semibold text-primary">
-            Aucun doublon ou multiple en attente
+            Aucun doublon en attente
           </h3>
           <p className="mt-1 text-[13px] text-secondary">
-            Toutes les pistes de la file ont été arbitrées.
+            Tous les doublons ont été traités.
           </p>
         </div>
         <button

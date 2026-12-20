@@ -861,10 +861,17 @@ pub fn extract_primary_artist(artist: &str) -> String {
     trimmed
 }
 
-fn is_compilation_artist_value(value: &str) -> bool {
+pub fn is_compilation_artist_value(value: &str) -> bool {
     matches!(
         normalize_for_match(value).as_str(),
-        "various artists" | "multi interpretes" | "compilation" | "va"
+        "various artists"
+            | "various"
+            | "multi interpretes"
+            | "multi artistes"
+            | "compilation"
+            | "va"
+            | "v a"
+            | "divers"
     )
 }
 
@@ -875,29 +882,149 @@ fn is_generic_album_placeholder(value: &str) -> bool {
     )
 }
 
+fn is_soundtrack_album(album: &str) -> bool {
+    let lower = album.to_lowercase();
+    lower.contains("original motion picture soundtrack")
+        || lower.contains("original soundtrack")
+        || lower.contains("(ost)")
+        || lower.contains("[ost]")
+}
+
+/// Détecte un titre d'album rétrospectif d'un seul artiste (`Best of`, `Greatest Hits`, etc.).
+/// Ces albums conservent l'artiste principal comme `TPE2` (jamais `Various Artists`),
+/// mais reçoivent une légère pénalité en scoring API face à l'album studio original.
+pub fn looks_like_artist_retrospective_album(album: &str) -> bool {
+    let norm = normalize_for_match(album);
+    if norm.is_empty() {
+        return false;
+    }
+    const RETROSPECTIVE_MARKERS: &[&str] = &[
+        "best of",
+        "greatest hits",
+        "very best of",
+        "ultimate collection",
+        "essential collection",
+        "the essential",
+        "the collection",
+        "the singles",
+        "singles collection",
+        "platinum collection",
+        "hits collection",
+        "complete collection",
+        "anthology",
+    ];
+    RETROSPECTIVE_MARKERS.iter().any(|m| norm.contains(m))
+}
+
+/// Détecte un titre d'album typique de compilation multi-artistes (`NOW That's What I Call...`,
+/// `NRJ Hits`, `Grammy Nominees`, `Pop Party`, bandes originales multi-artistes, etc.),
+/// en excluant les albums qui portent le nom de l'artiste principal.
+pub fn looks_like_multi_artist_compilation_album(album: &str, primary_artist: &str) -> bool {
+    let alb_norm = normalize_for_match(album);
+    if alb_norm.is_empty() {
+        return false;
+    }
+    let primary_norm = normalize_for_match(primary_artist);
+    if !primary_norm.is_empty() && primary_norm.len() >= 3 && alb_norm.contains(&primary_norm) {
+        return false;
+    }
+
+    if is_soundtrack_album(album) {
+        return true;
+    }
+
+    const MULTI_ARTIST_MARKERS: &[&str] = &[
+        "various artists",
+        "now that s what i call",
+        "now thats what i call",
+        "nrj hits",
+        "nrj music",
+        "bravo hits",
+        "ministry of sound",
+        "grammy nominees",
+        "hit connection",
+        "pop party",
+        "party hits",
+        "summer hits",
+        "winter hits",
+        "club hits",
+        "dance hits",
+        "mega hits",
+        "top hits",
+        "100 hits",
+        "hits 19",
+        "hits 20",
+        "compilation",
+    ];
+    MULTI_ARTIST_MARKERS.iter().any(|m| alb_norm.contains(m))
+}
+
+/// Ajustement de score API selon le type de sortie :
+/// - Forte pénalité (`-0.28`) pour les compilations multi-artistes (`Various Artists`, etc.)
+///   afin qu'un album studio, EP ou single de l'artiste principal l'emporte toujours.
+/// - Légère pénalité (`-0.06`) pour les `Best of` / `Greatest Hits` d'artiste unique.
+/// - Léger bonus (`+0.03`) pour un album studio / EP / single de l'artiste.
+pub fn album_release_score_adjustment(
+    collection_artist: Option<&str>,
+    album: Option<&str>,
+    primary_artist: &str,
+    is_compilation: bool,
+) -> f32 {
+    let col_is_va = collection_artist.is_some_and(is_compilation_artist_value);
+    let album_is_va_comp =
+        album.is_some_and(|a| looks_like_multi_artist_compilation_album(a, primary_artist));
+
+    if is_compilation || col_is_va || album_is_va_comp {
+        return -0.28;
+    }
+
+    if album.is_some_and(looks_like_artist_retrospective_album) {
+        return -0.06;
+    }
+
+    0.03
+}
+
 fn detect_compilation_fields(
     is_compilation_flag: bool,
     collection_artist: Option<&str>,
     album: Option<&str>,
+    primary_artist: &str,
 ) -> bool {
+    if let Some(col_artist) = collection_artist.map(str::trim).filter(|s| !s.is_empty()) {
+        if is_compilation_artist_value(col_artist) {
+            return true;
+        }
+        // Un album attribué à un artiste principal ou duo nommé (ex. "Lady Gaga",
+        // "Tony Bennett", "Tony Bennett & Lady Gaga") ne doit jamais être forcé en
+        // "Various Artists" / TCMP=1 à cause d'un flag parasite ou d'un titre "Best of".
+        if !is_generic_artist_placeholder(col_artist) {
+            return false;
+        }
+    }
+
+    let primary_norm = normalize_for_match(primary_artist);
+    let album_mentions_primary = album.is_some_and(|alb| {
+        let alb_norm = normalize_for_match(alb);
+        !primary_norm.is_empty() && primary_norm.len() >= 3 && alb_norm.contains(&primary_norm)
+    });
+
     if is_compilation_flag {
+        if let Some(alb) = album
+            && (album_mentions_primary || looks_like_artist_retrospective_album(alb))
+        {
+            return false;
+        }
         return true;
     }
-    if let Some(col_artist) = collection_artist
-        && is_compilation_artist_value(col_artist)
+
+    if let Some(alb) = album
+        && is_soundtrack_album(alb)
+        && !album_mentions_primary
     {
         return true;
     }
-    if let Some(alb) = album {
-        let lower = alb.to_lowercase();
-        if lower.contains("original motion picture soundtrack")
-            || lower.contains("original soundtrack")
-            || lower.contains("(ost)")
-            || lower.contains("[ost]")
-        {
-            return true;
-        }
-    }
+
     false
 }
 
@@ -1011,10 +1138,12 @@ pub fn normalize_track_metadata(raw: RawMetadataInput) -> TrackMetadata {
     };
 
     // 3. Compilation / BO vs Album Artist (`TPE2`) toujours renseigné
+    let primary_artist = extract_primary_artist(&artist);
     let is_compilation = detect_compilation_fields(
         raw.is_compilation,
         raw.collection_artist.as_deref(),
         raw.album.as_deref(),
+        &primary_artist,
     );
     let album_artist = if is_compilation {
         "Various Artists".to_string()
@@ -1024,12 +1153,12 @@ pub fn normalize_track_metadata(raw: RawMetadataInput) -> TrackMetadata {
     {
         let primary = extract_primary_artist(&col_artist);
         if primary.is_empty() {
-            extract_primary_artist(&artist)
+            primary_artist
         } else {
             primary
         }
     } else {
-        extract_primary_artist(&artist)
+        primary_artist
     };
 
     // 4. Séparation stricte Albums / EPs / Singles dans `TALB` (jamais d'album vide)
@@ -1651,7 +1780,7 @@ mod tests {
         let explicit_comp = normalize_track_metadata(RawMetadataInput {
             title: "Club Anthem".to_string(),
             artist: "DJ Alpha ft. Singer Beta".to_string(),
-            collection_artist: Some("DJ Alpha".to_string()),
+            collection_artist: None,
             album: Some("Ibiza 2026".to_string()),
             track_number: Some(3),
             track_total: Some(20),
@@ -1667,5 +1796,87 @@ mod tests {
         assert_eq!(explicit_comp.album_artist, "Various Artists");
         assert_eq!(explicit_comp.artist, "DJ Alpha");
         assert_eq!(explicit_comp.title, "Club Anthem (feat. Singer Beta)");
+    }
+
+    #[test]
+    fn never_forces_various_artists_for_lady_gaga_or_tony_bennett_duet_or_best_of() {
+        // Cas 1 : Lady Gaga — Do What U Want (Non R. Kelly Version) avec flag cpil=1 parasite
+        let gaga_studio = normalize_track_metadata(RawMetadataInput {
+            title: "Do What U Want (Non R. Kelly Version)".to_string(),
+            artist: "Lady Gaga".to_string(),
+            collection_artist: Some("Lady Gaga".to_string()),
+            album: Some("ARTPOP".to_string()),
+            track_number: Some(1),
+            track_total: Some(15),
+            disc_number: Some(1),
+            disc_total: Some(1),
+            year: Some(2013),
+            genre: Some("Pop".to_string()),
+            artwork_url: None,
+            is_compilation: true, // flag parasite d'un .m4a iTunes
+            source: MetadataSource::Manual,
+        });
+        assert!(!gaga_studio.is_compilation);
+        assert_eq!(gaga_studio.album_artist, "Lady Gaga");
+        assert_eq!(gaga_studio.artist, "Lady Gaga");
+
+        // Cas 2 : Album "Best of" d'un seul artiste (avec ou sans flag cpil=1) -> jamais Various Artists
+        let gaga_best_of = normalize_track_metadata(RawMetadataInput {
+            title: "Do What U Want".to_string(),
+            artist: "Lady Gaga".to_string(),
+            collection_artist: None,
+            album: Some("Best of Lady Gaga".to_string()),
+            track_number: Some(4),
+            track_total: Some(18),
+            disc_number: None,
+            disc_total: None,
+            year: Some(2020),
+            genre: Some("Pop".to_string()),
+            artwork_url: None,
+            is_compilation: true,
+            source: MetadataSource::AppleMusic,
+        });
+        assert!(!gaga_best_of.is_compilation);
+        assert_eq!(gaga_best_of.album_artist, "Lady Gaga");
+
+        // Cas 3 : Tony Bennett — The Lady Is A Tramp (Ft. Lady Gaga) (duo / featuring)
+        let bennett_duet = normalize_track_metadata(RawMetadataInput {
+            title: "The Lady Is A Tramp (Ft. Lady Gaga)".to_string(),
+            artist: "Tony Bennett".to_string(),
+            collection_artist: Some("Tony Bennett & Lady Gaga".to_string()),
+            album: Some("Duets II".to_string()),
+            track_number: Some(1),
+            track_total: Some(17),
+            disc_number: Some(1),
+            disc_total: Some(1),
+            year: Some(2011),
+            genre: Some("Jazz".to_string()),
+            artwork_url: None,
+            is_compilation: true,
+            source: MetadataSource::AppleMusic,
+        });
+        assert!(!bennett_duet.is_compilation);
+        assert_eq!(bennett_duet.artist, "Tony Bennett");
+        assert_eq!(bennett_duet.album_artist, "Tony Bennett");
+        assert_eq!(bennett_duet.title, "The Lady Is A Tramp (feat. Lady Gaga)");
+
+        // Cas 4 : Best of sans collection_artist -> toujours Tony Bennett, jamais Various Artists
+        let bennett_best_of = normalize_track_metadata(RawMetadataInput {
+            title: "The Lady Is A Tramp (feat. Lady Gaga)".to_string(),
+            artist: "Tony Bennett".to_string(),
+            collection_artist: None,
+            album: Some("The Best of Duets".to_string()),
+            track_number: Some(1),
+            track_total: Some(12),
+            disc_number: None,
+            disc_total: None,
+            year: Some(2014),
+            genre: Some("Jazz".to_string()),
+            artwork_url: None,
+            is_compilation: false,
+            source: MetadataSource::Deezer,
+        });
+        assert!(!bennett_best_of.is_compilation);
+        assert_eq!(bennett_best_of.album_artist, "Tony Bennett");
     }
 }

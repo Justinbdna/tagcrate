@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   FolderOpen,
   FolderTree,
   HelpCircle,
@@ -45,6 +46,7 @@ import type {
   GlassTint,
   HardwareProfile,
   KeyFormat,
+  LibraryIndexFormat,
   McpServerStatus,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -55,6 +57,7 @@ import {
   HardwareProfileIcon,
 } from "../ui/HardwareIcons";
 import { ESSENTIAL_TOOLS_META } from "../modals/WelcomeDepsModal";
+import { AiAssistantCard } from "./AiAssistantCard";
 
 interface SettingsViewProps {
   theme: ThemeMode;
@@ -93,6 +96,8 @@ interface SettingsViewProps {
   onToggleMcpServer: (enable: boolean) => void;
   onDisconnectMcpClient: (sessionId: string) => void;
   onCopyMcpConfig: (snippet: string) => void;
+  libraryTrackCount: number;
+  onExportLibraryIndex: (format: LibraryIndexFormat) => Promise<void>;
   appVersion: string;
 }
 
@@ -261,6 +266,8 @@ export function SettingsView({
   onToggleMcpServer,
   onDisconnectMcpClient,
   onCopyMcpConfig,
+  libraryTrackCount,
+  onExportLibraryIndex,
   appVersion,
 }: SettingsViewProps) {
   const [geniusKey, setGeniusKey] = useState("");
@@ -272,6 +279,10 @@ export function SettingsView({
   const [showDiscogsToken, setShowDiscogsToken] = useState(false);
   const [showGeniusGuide, setShowGeniusGuide] = useState(false);
   const [showDiscogsGuide, setShowDiscogsGuide] = useState(false);
+  const [showMcpGuide, setShowMcpGuide] = useState(false);
+  const [mcpConfigFormat, setMcpConfigFormat] = useState<
+    "antigravity" | "standard"
+  >("antigravity");
   const [showMcpJsonPreview, setShowMcpJsonPreview] = useState(false);
   const [copiedMcpConfig, setCopiedMcpConfig] = useState(false);
   const [isLoadingKeys, setIsLoadingKeys] = useState(false);
@@ -1181,7 +1192,7 @@ export function SettingsView({
             </button>
 
             {showGeniusGuide && (
-              <div className="mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
+              <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                 <p>
                   Les paroles synchronisées (<code className="text-primary">SYLT</code> +{" "}
                   <code className="text-primary">.lrc</code>) fonctionnent sans
@@ -1315,7 +1326,7 @@ export function SettingsView({
               </button>
 
               {showDiscogsGuide && (
-                <div className="mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
+                <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                   <p>
                     Utile pour identifier vinyles, maxis club et pressages
                     physiques (stocké de façon sécurisée dans :{" "}
@@ -1358,12 +1369,15 @@ export function SettingsView({
         )}
       </form>
 
+      {/* AI Assistant Section (LM Studio local & BYOK keyring) — Independent from Pro/DJ Mode */}
+      <AiAssistantCard storageBackend={storageBackend} />
+
       {/* Developer & MCP (Pro) Section — Independent from Pro/DJ Mode */}
       {(() => {
         const mcpActive = Boolean(mcpStatus?.active);
         const mcpPort = mcpStatus?.port ?? 47832;
         const mcpClients = mcpStatus?.clients ?? [];
-        const mcpSnippet =
+        const antigravitySnippet =
           mcpStatus?.configSnippet ??
           JSON.stringify(
             {
@@ -1376,6 +1390,23 @@ export function SettingsView({
             null,
             2,
           );
+        const standardSnippet =
+          mcpStatus?.standardConfigSnippet ??
+          JSON.stringify(
+            {
+              mcpServers: {
+                tagcrate: {
+                  url: `http://127.0.0.1:${mcpPort}/mcp`,
+                },
+              },
+            },
+            null,
+            2,
+          );
+        const mcpSnippet =
+          mcpConfigFormat === "antigravity"
+            ? antigravitySnippet
+            : standardSnippet;
         const formatConnectedTime = (epochMs: number) =>
           new Date(epochMs).toLocaleTimeString("fr-FR", {
             hour: "2-digit",
@@ -1384,10 +1415,17 @@ export function SettingsView({
 
         return (
           <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.02em] text-primary">
-                <Terminal className="text-semantic-accent h-4 w-4 shrink-0" />
-                <h3>Développeur &amp; MCP (Pro)</h3>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.02em] text-primary">
+                  <Terminal className="text-semantic-accent h-4 w-4 shrink-0" />
+                  <h3>Connecteur Agentique (MCP)</h3>
+                </div>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
+                  Mode agentique : permet à un agent IA externe (Antigravity,
+                  Claude Desktop, Claude Code, Cursor, Hermes…) de piloter
+                  TagCrate et de faire le tri à votre place.
+                </p>
               </div>
 
               <span
@@ -1429,8 +1467,8 @@ export function SettingsView({
                         : "Activer le serveur MCP local (127.0.0.1)"}
                   </p>
                   <p className="truncate text-[11px] text-secondary">
-                    Streamable HTTP local pour Antigravity, Cursor ou tout client
-                    MCP compatible
+                    Streamable HTTP local pour Antigravity, Claude, Cursor,
+                    Hermes ou tout client MCP compatible
                   </p>
                 </div>
                 <span
@@ -1508,46 +1546,98 @@ export function SettingsView({
                   )}
                 </div>
 
-                {/* 1-Click Copy Config + Collapsible JSON Preview */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onCopyMcpConfig(mcpSnippet);
-                      setCopiedMcpConfig(true);
-                      window.setTimeout(() => setCopiedMcpConfig(false), 2200);
-                    }}
-                    className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-semibold"
-                  >
-                    {copiedMcpConfig ? (
-                      <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {copiedMcpConfig
-                        ? "Config copiée"
-                        : "Copier la config MCP"}
+                {/* Format Selector + 1-Click Copy Config + Collapsible JSON Preview */}
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Format du snippet JSON
                     </span>
-                  </button>
+                    <div
+                      role="group"
+                      aria-label="Format de configuration MCP"
+                      className="relative grid grid-cols-2 rounded-[10px] border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="liquid-glass-active pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-[8px] transition-transform duration-200 ease-out"
+                        style={{
+                          transform:
+                            mcpConfigFormat === "standard"
+                              ? "translateX(100%)"
+                              : "translateX(0%)",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMcpConfigFormat("antigravity");
+                          setCopiedMcpConfig(false);
+                        }}
+                        className={`relative z-10 cursor-pointer whitespace-nowrap rounded-[8px] px-3 py-1 text-[11.5px] font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 ${
+                          mcpConfigFormat === "antigravity"
+                            ? "text-primary"
+                            : "text-secondary hover:text-primary"
+                        }`}
+                      >
+                        Antigravity
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMcpConfigFormat("standard");
+                          setCopiedMcpConfig(false);
+                        }}
+                        className={`relative z-10 cursor-pointer whitespace-nowrap rounded-[8px] px-3 py-1 text-[11.5px] font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 ${
+                          mcpConfigFormat === "standard"
+                            ? "text-primary"
+                            : "text-secondary hover:text-primary"
+                        }`}
+                      >
+                        Standard MCP (url)
+                      </button>
+                    </div>
+                  </div>
 
-                  <button
-                    type="button"
-                    aria-expanded={showMcpJsonPreview}
-                    onClick={() => setShowMcpJsonPreview((prev) => !prev)}
-                    className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[11.5px] font-medium hover:underline"
-                  >
-                    <span>
-                      {showMcpJsonPreview
-                        ? "Masquer l'aperçu JSON"
-                        : "Afficher l'aperçu JSON"}
-                    </span>
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform ${
-                        showMcpJsonPreview ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCopyMcpConfig(mcpSnippet);
+                        setCopiedMcpConfig(true);
+                        window.setTimeout(() => setCopiedMcpConfig(false), 2200);
+                      }}
+                      className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                    >
+                      {copiedMcpConfig ? (
+                        <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {copiedMcpConfig
+                          ? "Config copiée"
+                          : "Copier la config MCP"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-expanded={showMcpJsonPreview}
+                      onClick={() => setShowMcpJsonPreview((prev) => !prev)}
+                      className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[11.5px] font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                    >
+                      <span>
+                        {showMcpJsonPreview
+                          ? "Masquer l'aperçu JSON"
+                          : "Afficher l'aperçu JSON"}
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          showMcpJsonPreview ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 {showMcpJsonPreview && (
@@ -1566,6 +1656,98 @@ export function SettingsView({
                 </p>
               </div>
             )}
+
+            {/* Discreet Collapsible MCP Connection Guide */}
+            <div className="mt-3 border-t border-[var(--content-divider)] pt-3">
+              <button
+                type="button"
+                onClick={() => setShowMcpGuide((prev) => !prev)}
+                aria-expanded={showMcpGuide}
+                className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+              >
+                <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>Comment connecter un agent MCP ?</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${
+                    showMcpGuide ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {showMcpGuide && (
+                <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
+                  <p>
+                    <strong className="text-primary">Antigravity</strong> :
+                    choisissez le format{" "}
+                    <code className="text-primary">Antigravity</code> (
+                    <code className="text-primary">serverUrl</code>) puis collez
+                    le JSON dans{" "}
+                    <code className="text-primary">mcp_config.json</code>.
+                  </p>
+                  <p>
+                    <strong className="text-primary">
+                      Standard MCP (Claude Desktop, Claude Code, Cursor, Hermes…)
+                    </strong>{" "}
+                    : choisissez le format{" "}
+                    <code className="text-primary">Standard MCP (url)</code>{" "}
+                    puis collez le
+                    JSON dans le fichier de configuration MCP de votre client (
+                    <code className="text-primary">mcp.json</code> /{" "}
+                    <code className="text-primary">claude_desktop_config.json</code>
+                    ).
+                  </p>
+                  <p>
+                    <strong className="text-primary">
+                      Sans serveur MCP
+                    </strong>{" "}
+                    : pour générer des playlists directement dans TagCrate sans
+                    activer ce connecteur, utilisez simplement la carte{" "}
+                    <strong className="text-primary">
+                      Assistant IA (Local &amp; API)
+                    </strong>{" "}
+                    juste au-dessus.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Library Index Export (JSON / CSV) */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
+              <div className="min-w-0">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Index bibliothèque (MCP)
+                </span>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
+                  Export manuel de votre catalogue en fichier brut (tableur,
+                  sauvegarde ou IA web sans connecteur MCP).
+                </p>
+                <p className="numeric-tabular mt-0.5 text-[11px] text-muted">
+                  {libraryTrackCount > 0
+                    ? `${libraryTrackCount} piste${libraryTrackCount > 1 ? "s" : ""} prête${libraryTrackCount > 1 ? "s" : ""} à exporter`
+                    : "Importez des pistes pour exporter l'index"}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={libraryTrackCount === 0 || !isTauriEnvironment()}
+                  onClick={() => void onExportLibraryIndex("json")}
+                  className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>Exporter l&apos;index JSON</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={libraryTrackCount === 0 || !isTauriEnvironment()}
+                  onClick={() => void onExportLibraryIndex("csv")}
+                  className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span>Exporter l&apos;index CSV</span>
+                </button>
+              </div>
+            </div>
 
             {mcpError && (
               <div className="badge-danger mt-3 rounded-[12px] border px-3 py-2 text-[11.5px]">

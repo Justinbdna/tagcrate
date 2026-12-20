@@ -3,6 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  AiConfig,
+  AiConnectionTestResult,
+  AiPlaylistProposal,
+  AiProvider,
   ApiKeysSettings,
   ArtworkCandidate,
   ArtworkExtractInput,
@@ -23,10 +27,18 @@ import type {
   HardwareProfile,
   HealthStatus,
   KeyFormat,
+  LibraryIndexExportResult,
+  LibraryIndexFormat,
+  M3u8ExportResult,
+  M3u8TargetMode,
+  McpServerStatus,
   ManualExportInput,
   ManualExportResult,
   MetadataLookupResult,
   PipelineProgressEvent,
+  Playlist,
+  PlaylistTrackInput,
+  PlaylistsUpdatedEvent,
   QuickSearchSource,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -44,6 +56,8 @@ const PIPELINE_PROGRESS_EVENT = "pipeline://progress";
 const PIPELINE_PROGRESS_BATCH_EVENT = "pipeline://progress-batch";
 const TRACK_ARTWORKS_EVENT = "tracks://artworks";
 const DEPS_PROGRESS_EVENT = "deps://progress";
+const MCP_STATUS_CHANGED_EVENT = "mcp-status-changed";
+const PLAYLISTS_UPDATED_EVENT = "playlists-updated";
 
 export function isTauriEnvironment(): boolean {
   return isTauri();
@@ -306,6 +320,245 @@ export async function detectDuplicateGroups(
   tracks: AudioTrackItem[],
 ): Promise<DuplicateGroup[]> {
   return invoke<DuplicateGroup[]>("detect_duplicate_groups", { tracks });
+}
+
+export async function listPlaylists(): Promise<Playlist[]> {
+  return invoke<Playlist[]>("list_playlists");
+}
+
+export async function createPlaylist(
+  name: string,
+  description?: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("create_playlist", { name, description });
+}
+
+export async function renamePlaylist(
+  playlistId: string,
+  name: string,
+  description?: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("rename_playlist", { playlistId, name, description });
+}
+
+export async function updatePlaylistDetails(
+  playlistId: string,
+  name: string,
+  description: string | null,
+): Promise<Playlist> {
+  return invoke<Playlist>("update_playlist_details", {
+    playlistId,
+    name,
+    description,
+  });
+}
+
+export async function setPlaylistCover(
+  playlistId: string,
+  sourceImagePath: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("set_playlist_cover", {
+    playlistId,
+    sourceImagePath,
+  });
+}
+
+export async function clearPlaylistCover(
+  playlistId: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("clear_playlist_cover", { playlistId });
+}
+
+export async function deletePlaylist(playlistId: string): Promise<Playlist[]> {
+  return invoke<Playlist[]>("delete_playlist", { playlistId });
+}
+
+export async function reorderPlaylists(
+  orderedIds: string[],
+): Promise<Playlist[]> {
+  return invoke<Playlist[]>("reorder_playlists", { orderedIds });
+}
+
+export async function addTracksToPlaylist(
+  playlistId: string,
+  tracks: PlaylistTrackInput[],
+): Promise<Playlist> {
+  return invoke<Playlist>("add_tracks_to_playlist", { playlistId, tracks });
+}
+
+export async function removeTrackFromPlaylist(
+  playlistId: string,
+  trackEntryId: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("remove_track_from_playlist", {
+    playlistId,
+    trackEntryId,
+  });
+}
+
+export async function reorderPlaylistTracks(
+  playlistId: string,
+  orderedTrackIds: string[],
+): Promise<Playlist> {
+  return invoke<Playlist>("reorder_playlist_tracks", {
+    playlistId,
+    orderedTrackIds,
+  });
+}
+
+export async function transferTrackBetweenPlaylists(
+  sourcePlaylistId: string,
+  targetPlaylistId: string,
+  trackEntryId: string,
+  copy: boolean,
+): Promise<Playlist[]> {
+  return invoke<Playlist[]>("transfer_track_between_playlists", {
+    sourcePlaylistId,
+    targetPlaylistId,
+    trackEntryId,
+    copy,
+  });
+}
+
+export async function exportPlaylistM3u8(options: {
+  playlistId?: string | null;
+  mode: M3u8TargetMode;
+  targetDir?: string | null;
+  exportDir?: string | null;
+}): Promise<M3u8ExportResult> {
+  return invoke<M3u8ExportResult>("export_playlist_m3u8", {
+    playlistId: options.playlistId ?? undefined,
+    mode: options.mode,
+    targetDir: options.targetDir || undefined,
+    exportDir: options.exportDir || undefined,
+  });
+}
+
+export async function exportLibraryIndex(options: {
+  tracks: AudioTrackItem[];
+  format: LibraryIndexFormat;
+  targetDir?: string | null;
+  exportDir?: string | null;
+}): Promise<LibraryIndexExportResult> {
+  return invoke<LibraryIndexExportResult>("export_library_index", {
+    tracks: options.tracks,
+    format: options.format,
+    targetDir: options.targetDir || undefined,
+    exportDir: options.exportDir || undefined,
+  });
+}
+
+export async function openPlaylistExportDirDialog(): Promise<string | null> {
+  const result = await open({
+    directory: true,
+    multiple: false,
+    title: "Choisir le dossier d'export des playlists (.m3u8)",
+  });
+  const normalized = normalizeDialogResult(result);
+  return normalized[0] ?? null;
+}
+
+export async function startMcpServer(port?: number): Promise<McpServerStatus> {
+  return invoke<McpServerStatus>("start_mcp_server", {
+    port: port ?? undefined,
+  });
+}
+
+export async function stopMcpServer(): Promise<McpServerStatus> {
+  return invoke<McpServerStatus>("stop_mcp_server");
+}
+
+export async function getMcpStatus(): Promise<McpServerStatus> {
+  return invoke<McpServerStatus>("get_mcp_status");
+}
+
+export async function disconnectMcpClient(
+  sessionId: string,
+): Promise<McpServerStatus> {
+  return invoke<McpServerStatus>("disconnect_mcp_client", { sessionId });
+}
+
+export async function syncMcpLibrarySnapshot(
+  tracks: AudioTrackItem[],
+): Promise<number> {
+  if (!isTauri()) return tracks.length;
+  return invoke<number>("sync_mcp_library_snapshot", { tracks });
+}
+
+export async function subscribeToMcpStatus(
+  onStatus: (status: McpServerStatus) => void,
+): Promise<() => void> {
+  if (!isTauri()) {
+    return () => {};
+  }
+  const unlisten = await listen<McpServerStatus>(
+    MCP_STATUS_CHANGED_EVENT,
+    (event) => {
+      if (event.payload) {
+        onStatus(event.payload);
+      }
+    },
+  );
+  return unlisten;
+}
+
+export async function subscribeToPlaylistsUpdated(
+  onUpdated: (payload: PlaylistsUpdatedEvent) => void,
+): Promise<() => void> {
+  if (!isTauri()) {
+    return () => {};
+  }
+  const unlisten = await listen<PlaylistsUpdatedEvent>(
+    PLAYLISTS_UPDATED_EVENT,
+    (event) => {
+      if (event.payload) {
+        onUpdated(event.payload);
+      }
+    },
+  );
+  return unlisten;
+}
+
+export async function aiGetConfig(): Promise<AiConfig> {
+  return invoke<AiConfig>("ai_get_config");
+}
+
+export async function aiSaveConfig(config: AiConfig): Promise<AiConfig> {
+  return invoke<AiConfig>("ai_save_config", { config });
+}
+
+export async function aiSetApiKey(
+  provider: AiProvider,
+  apiKey: string,
+): Promise<boolean> {
+  return invoke<boolean>("ai_set_api_key", { provider, apiKey });
+}
+
+export async function aiDeleteApiKey(provider: AiProvider): Promise<boolean> {
+  return invoke<boolean>("ai_delete_api_key", { provider });
+}
+
+export async function aiHasApiKey(provider: AiProvider): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke<boolean>("ai_has_api_key", { provider });
+}
+
+export async function aiTestConnection(
+  config?: AiConfig,
+): Promise<AiConnectionTestResult> {
+  return invoke<AiConnectionTestResult>("ai_test_connection", {
+    config: config ?? undefined,
+  });
+}
+
+export async function aiGeneratePlaylistProposal(
+  prompt: string,
+  config?: AiConfig,
+): Promise<AiPlaylistProposal> {
+  return invoke<AiPlaylistProposal>("ai_generate_playlist_proposal", {
+    prompt,
+    config: config ?? undefined,
+  });
 }
 
 export async function exitApp(): Promise<void> {

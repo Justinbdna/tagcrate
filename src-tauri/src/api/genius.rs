@@ -18,10 +18,94 @@ use crate::models::ApiKeysSettings;
 use crate::tagger::rules::{detect_protected_keyword, normalize_for_match, strip_feat_from_title};
 
 pub const GENIUS_ENV_KEY: &str = "GENIUS_API_KEY";
+pub const KEYRING_SERVICE_NAME: &str = "com.justinbdna.tagcrate";
 pub const GENIUS_SEARCH_URL: &str = "https://api.genius.com/search";
 pub const LRCLIB_GET_URL: &str = "https://lrclib.net/api/get";
 const GENIUS_TIMEOUT_SECS: u64 = 10;
 const LRCLIB_TIMEOUT_SECS: u64 = 8;
+
+/// Nom lisible du coffre-fort système utilisé pour persister les clés API.
+pub fn storage_backend_label() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "Gestionnaire d'informations d'identification Windows"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "Trousseau macOS"
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        "Coffre-fort système"
+    }
+}
+
+fn sanitize_secret_value(raw: &str) -> Option<String> {
+    let clean: String = raw
+        .chars()
+        .filter(|c| *c != '\r' && *c != '\n')
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if clean.is_empty() || ENV_PLACEHOLDERS.contains(&clean.as_str()) {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+/// Lit un secret dans le coffre-fort natif (`keyring`).
+pub fn read_secret_from_keyring(account: &str) -> Option<String> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE_NAME, account).ok()?;
+    match entry.get_password() {
+        Ok(secret) => sanitize_secret_value(&secret),
+        Err(_) => None,
+    }
+}
+
+/// Enregistre ou supprime un secret dans le coffre-fort natif (`keyring`).
+pub fn write_secret_to_keyring(account: &str, value: &str) -> Result<(), String> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE_NAME, account)
+        .map_err(|err| format!("Impossible d'accéder au coffre-fort système ({account}) : {err}"))?;
+
+    match sanitize_secret_value(value) {
+        Some(clean) => entry
+            .set_password(&clean)
+            .map_err(|err| format!("Impossible d'enregistrer {account} dans le coffre-fort : {err}")),
+        None => match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(format!(
+                "Impossible de supprimer {account} du coffre-fort : {err}"
+            )),
+        },
+    }
+}
+
+/// Migre silencieusement les clés présentes dans un ancien fichier `.env` vers `keyring`
+/// sans jamais écraser une clé déjà enregistrée dans le coffre-fort.
+pub fn migrate_legacy_env_keys_to_keyring(env_path: &Path) -> usize {
+    let mut migrated = 0usize;
+    for key in [GENIUS_ENV_KEY, DISCOGS_ENV_KEY] {
+        if read_secret_from_keyring(key).is_some() {
+            continue;
+        }
+        if let Some(val) = read_env_key_from_file(env_path, key)
+            && write_secret_to_keyring(key, &val).is_ok()
+        {
+            migrated += 1;
+        }
+    }
+    migrated
+}
+
+fn clear_legacy_env_key_if_present(env_path: &Path, key: &str) {
+    if !env_path.is_file() {
+        return;
+    }
+    if read_env_key_from_file(env_path, key).is_some() {
+        let _ = write_env_key_to_file(env_path, key, "");
+    }
+}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ResolvedLyrics {
@@ -215,53 +299,45 @@ pub fn write_env_key_to_file(path: &Path, key: &str, value: &str) -> Result<(), 
 }
 
 pub fn load_genius_api_key(app: Option<&tauri::AppHandle>) -> Option<String> {
+    if let Some(secret) = read_secret_from_keyring(GENIUS_ENV_KEY) {
+        return Some(secret);
+    }
+
     let env_path = resolve_env_file_path(app);
     read_env_key_from_file(&env_path, GENIUS_ENV_KEY).or_else(|| {
         std::env::var(GENIUS_ENV_KEY)
             .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
+            .and_then(|v| sanitize_secret_value(&v))
     })
 }
 
 pub const DISCOGS_ENV_KEY: &str = "DISCOGS_TOKEN";
 
 pub fn load_discogs_token(app: Option<&tauri::AppHandle>) -> Option<String> {
+    if let Some(secret) = read_secret_from_keyring(DISCOGS_ENV_KEY) {
+        return Some(secret);
+    }
+
     let env_path = resolve_env_file_path(app);
     read_env_key_from_file(&env_path, DISCOGS_ENV_KEY).or_else(|| {
         std::env::var(DISCOGS_ENV_KEY)
             .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty() && !ENV_PLACEHOLDERS.contains(&v.as_str()))
+            .and_then(|v| sanitize_secret_value(&v))
     })
 }
 
 pub fn get_api_keys_settings(app: &tauri::AppHandle) -> ApiKeysSettings {
-    let env_path = resolve_env_file_path(Some(app));
-    let key = read_env_key_from_file(&env_path, GENIUS_ENV_KEY)
-        .or_else(|| {
-            std::env::var(GENIUS_ENV_KEY)
-                .ok()
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty() && !ENV_PLACEHOLDERS.contains(&v.as_str()))
-        })
-        .unwrap_or_default();
-
-    let discogs_token = read_env_key_from_file(&env_path, DISCOGS_ENV_KEY)
-        .or_else(|| {
-            std::env::var(DISCOGS_ENV_KEY)
-                .ok()
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty() && !ENV_PLACEHOLDERS.contains(&v.as_str()))
-        })
-        .unwrap_or_default();
+    let key = load_genius_api_key(Some(app)).unwrap_or_default();
+    let discogs_token = load_discogs_token(Some(app)).unwrap_or_default();
+    let backend = storage_backend_label().to_string();
 
     ApiKeysSettings {
         has_genius_api_key: !key.is_empty(),
         genius_api_key: key,
         has_discogs_token: !discogs_token.is_empty(),
         discogs_token,
-        env_file_path: env_path.to_string_lossy().into_owned(),
+        env_file_path: backend.clone(),
+        storage_backend: backend,
     }
 }
 
@@ -269,8 +345,11 @@ pub fn save_genius_api_key(
     app: &tauri::AppHandle,
     api_key: &str,
 ) -> Result<ApiKeysSettings, String> {
-    let env_path = resolve_env_file_path(Some(app));
-    write_env_key_to_file(&env_path, GENIUS_ENV_KEY, api_key)?;
+    write_secret_to_keyring(GENIUS_ENV_KEY, api_key)?;
+    if sanitize_secret_value(api_key).is_none() {
+        let env_path = resolve_env_file_path(Some(app));
+        clear_legacy_env_key_if_present(&env_path, GENIUS_ENV_KEY);
+    }
     Ok(get_api_keys_settings(app))
 }
 
@@ -278,8 +357,11 @@ pub fn save_discogs_token(
     app: &tauri::AppHandle,
     token: &str,
 ) -> Result<ApiKeysSettings, String> {
-    let env_path = resolve_env_file_path(Some(app));
-    write_env_key_to_file(&env_path, DISCOGS_ENV_KEY, token)?;
+    write_secret_to_keyring(DISCOGS_ENV_KEY, token)?;
+    if sanitize_secret_value(token).is_none() {
+        let env_path = resolve_env_file_path(Some(app));
+        clear_legacy_env_key_if_present(&env_path, DISCOGS_ENV_KEY);
+    }
     Ok(get_api_keys_settings(app))
 }
 

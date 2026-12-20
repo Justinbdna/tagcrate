@@ -5,6 +5,7 @@ import {
   FolderOutput,
   Library,
   ListChecks,
+  ListMusic,
   Settings,
 } from "lucide-react";
 import type { AppView, HealthStatus } from "../../types/track";
@@ -13,6 +14,7 @@ interface SidebarProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
   trackCount: number;
+  playlistCount: number;
   reviewCount: number;
   duplicateGroupCount: number;
   health: HealthStatus | null;
@@ -31,6 +33,7 @@ export function Sidebar({
   activeView,
   onSelectView,
   trackCount,
+  playlistCount,
   reviewCount,
   duplicateGroupCount,
   health,
@@ -52,6 +55,12 @@ export function Sidebar({
       badge: trackCount > 0 ? trackCount : undefined,
     },
     {
+      id: "playlists",
+      label: "Playlists",
+      icon: ListMusic,
+      badge: playlistCount > 0 ? playlistCount : undefined,
+    },
+    {
       id: "review",
       label: "File de révision",
       icon: ListChecks,
@@ -61,7 +70,7 @@ export function Sidebar({
       ? [
           {
             id: "duplicates" as AppView,
-            label: "Multiples A/B",
+            label: "Doublons",
             icon: Copy,
             badge: duplicateGroupCount,
             badgeClass: "badge-duplicate border",
@@ -88,7 +97,7 @@ export function Sidebar({
               TagCrate
             </h1>
             <p className="truncate text-[11px] font-medium text-muted">
-              Local-First · v{health?.version ?? "0.5.0"}
+              Local-First · v{health?.version ?? "0.6.0"}
             </p>
           </div>
         </div>
@@ -105,7 +114,7 @@ export function Sidebar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectView(item.id)}
-                className={`group flex w-full cursor-pointer items-center justify-between rounded-[14px] px-3 py-2.5 text-left text-[13px] font-medium transition-all duration-200 ${
+                className={`group flex w-full cursor-pointer items-center justify-between whitespace-nowrap rounded-[12px] px-3 py-2.5 text-left text-[13px] font-medium transition-all duration-180 active:scale-[0.98] ${
                   isActive
                     ? "liquid-glass-active text-primary"
                     : "border border-transparent text-secondary hover:bg-white/[0.06] hover:text-primary"
@@ -123,7 +132,7 @@ export function Sidebar({
 
                 {item.badge !== undefined && (
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                    className={`numeric-tabular shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                       item.badgeClass ?? "bg-sky-500/20 text-sky-400"
                     }`}
                   >

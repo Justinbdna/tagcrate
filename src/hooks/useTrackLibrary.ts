@@ -218,6 +218,35 @@ export function useTrackLibrary(
     useState<PipelineProgressEvent | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Signature du dernier export par piste (`mode|profil|format|norm|key|dir`)
+  // pour débloquer instantanément le ré-export dès qu'on change de profil ou format.
+  const [exportedSignatures, setExportedSignatures] = useState<
+    Record<string, string>
+  >({});
+
+  const currentExportSignature = useMemo(
+    () =>
+      [
+        exportMode,
+        hardwareProfile,
+        formatMode,
+        normalizationMode,
+        keyFormat,
+        customExportDir ?? "",
+      ].join("|"),
+    [
+      exportMode,
+      hardwareProfile,
+      formatMode,
+      normalizationMode,
+      keyFormat,
+      customExportDir,
+    ],
+  );
+  const currentExportSignatureRef = useRef(currentExportSignature);
+  currentExportSignatureRef.current = currentExportSignature;
+  const exportedSignaturesRef = useRef(exportedSignatures);
+  exportedSignaturesRef.current = exportedSignatures;
 
   // Sprint 2 Bloc 3 — Session persistence (#13)
   const [pendingSessionSummary, setPendingSessionSummary] =
@@ -473,6 +502,7 @@ export function useTrackLibrary(
     setIsResumedSession(false);
     setTracks([]);
     tracksRef.current = [];
+    setExportedSignatures({});
     setDismissedDuplicatePairs(new Set());
     sessionReadyRef.current = true;
     await Promise.all([
@@ -758,6 +788,7 @@ export function useTrackLibrary(
     artworkGenerationRef.current += 1;
     setTracks([]);
     tracksRef.current = [];
+    setExportedSignatures({});
     setBatchProgress(null);
     setNotice(null);
     setErrorMessage(null);
@@ -806,7 +837,7 @@ export function useTrackLibrary(
             ),
           );
           setNotice(
-            `Apple Music ${result.storefront ?? "US"} : « ${result.metadata.artist} — ${result.metadata.title} » (aperçu lecture seule)`,
+            `Identifiée : « ${result.metadata.artist} — ${result.metadata.title} »`,
           );
         } else {
           setTracks((prev) =>
@@ -1005,26 +1036,39 @@ export function useTrackLibrary(
 
       const forceAll = options?.forceAll ?? false;
       const onlyIdentified = options?.onlyIdentified ?? false;
+      const activeSig = [
+        mode,
+        hardwareProfileRef.current,
+        formatModeRef.current,
+        normalizationModeRef.current,
+        keyFormatRef.current,
+        customExportDirRef.current ?? "",
+      ].join("|");
+      const sigMap = exportedSignaturesRef.current;
+
       const identifiedTracks = currentTracks.filter(
-        (t) => t.status === "completed" && !t.exportedPath,
+        (t) =>
+          t.status === "completed" &&
+          (!t.exportedPath || sigMap[t.id] !== activeSig),
+      );
+      const allCompletedTracks = currentTracks.filter(
+        (t) => t.status === "completed",
       );
       const pendingOrFailed = currentTracks.filter(
-        (t) => !t.exportedPath && t.status !== "needs_review",
+        (t) => t.status === "pending" || t.status === "failed",
       );
       const targetTracks = onlyIdentified
-        ? identifiedTracks
+        ? currentTracks.filter((t) => t.status === "completed" && !t.exportedPath)
         : forceAll
           ? currentTracks
           : identifiedTracks.length > 0
             ? identifiedTracks
-            : pendingOrFailed;
+            : pendingOrFailed.length > 0
+              ? pendingOrFailed
+              : allCompletedTracks;
 
       if (targetTracks.length === 0) {
-        setNotice(
-          onlyIdentified
-            ? "Aucune piste identifiée prête à exporter."
-            : "Aucune piste prête à exporter — utilisez « Tout relancer » pour ré-exporter.",
-        );
+        setNotice("Aucune piste prête à exporter.");
         return null;
       }
 
@@ -1035,7 +1079,7 @@ export function useTrackLibrary(
             targetIds.has(item.id)
               ? {
                   ...item,
-                  status: "pending",
+                  status: item.metadata ? "completed" : "pending",
                   exportedPath: undefined,
                   reviewReason: undefined,
                 }
@@ -1069,6 +1113,17 @@ export function useTrackLibrary(
           normalizationModeRef.current,
           keyFormatRef.current,
         );
+        if (summary.completedCount > 0) {
+          setExportedSignatures((prev) => {
+            const next = { ...prev };
+            for (const track of tracksRef.current) {
+              if (track.status === "completed" && track.exportedPath) {
+                next[track.id] = activeSig;
+              }
+            }
+            return next;
+          });
+        }
         await persistSessionNow(tracksRef.current, mode);
 
         if (summary.interruptedByNetwork) {
@@ -1215,6 +1270,10 @@ export function useTrackLibrary(
             : item,
         ),
       );
+      setExportedSignatures((prev) => ({
+        ...prev,
+        [trackId]: currentExportSignatureRef.current,
+      }));
       setNotice(
         `Exporté depuis la File de révision : « ${result.metadata.artist} — ${result.metadata.title} »`,
       );
@@ -1437,12 +1496,21 @@ export function useTrackLibrary(
     let failedCount = 0;
     let processingCount = 0;
     let identifiableCount = 0;
+    let readyForCurrentConfigCount = 0;
+    let totalCompletedCount = 0;
 
     for (const item of tracks) {
-      if (item.status === "completed" && item.exportedPath) {
-        exportedCount += 1;
-      } else if (item.status === "completed") {
-        identifiedCount += 1;
+      if (item.status === "completed") {
+        totalCompletedCount += 1;
+        if (item.exportedPath) {
+          exportedCount += 1;
+          if (exportedSignatures[item.id] !== currentExportSignature) {
+            readyForCurrentConfigCount += 1;
+          }
+        } else {
+          identifiedCount += 1;
+          readyForCurrentConfigCount += 1;
+        }
       } else if (item.status === "needs_review") {
         needsReviewCount += 1;
       } else if (item.status === "failed") {
@@ -1458,8 +1526,17 @@ export function useTrackLibrary(
       }
     }
 
+    const isReexportMode =
+      readyForCurrentConfigCount === 0 &&
+      identifiableCount === 0 &&
+      totalCompletedCount > 0;
+
     const exportableCount =
-      identifiedCount > 0 ? identifiedCount : identifiableCount;
+      readyForCurrentConfigCount > 0
+        ? readyForCurrentConfigCount
+        : identifiableCount > 0
+          ? identifiableCount
+          : totalCompletedCount;
 
     return {
       totalCount: tracks.length,
@@ -1471,8 +1548,9 @@ export function useTrackLibrary(
       processingCount,
       identifiableCount,
       exportableCount,
+      isReexportMode,
     };
-  }, [tracks]);
+  }, [tracks, exportedSignatures, currentExportSignature]);
 
   const reviewCount = queueStats.needsReviewCount + queueStats.failedCount;
 

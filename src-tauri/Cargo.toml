@@ -1,6 +1,6 @@
 [package]
 name = "tagcrate"
-version = "0.5.0"
+version = "0.6.0"
 description = "Application desktop open-source pour nettoyer, tagger, convertir et exporter des bibliothèques musicales locales"
 authors = ["Justin"]
 license = "MIT"
@@ -19,20 +19,22 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset", "macos-private-api"] }
+tauri = { version = "2", features = ["macos-private-api", "protocol-asset"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2.8.4"
 walkdir = "2.5.1"
 reqwest = { version = "0.13.5", features = ["charset", "http2", "json", "native-tls", "query", "system-proxy"], default-features = false }
-tokio = { version = "1.54.1", features = ["time", "sync", "macros", "rt", "process"] }
+tokio = { version = "1.54.1", features = ["time", "sync", "macros", "rt", "process", "net"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 rand = "0.10.4"
 lofty = "0.25.5"
 regex = "1.13.2"
 sha2 = "0.10.9"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 rustfft = "6.4"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

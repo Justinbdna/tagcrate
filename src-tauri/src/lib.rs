@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod api;
 pub mod cache;
 pub mod deps;
@@ -5,8 +6,11 @@ pub mod duplicates;
 pub mod exporter;
 pub mod ffmpeg;
 pub mod key_detect;
+pub mod mcp;
+pub mod migration;
 pub mod models;
 pub mod pipeline;
+pub mod playlists;
 pub mod process_util;
 pub mod scanner;
 pub mod tagger;
@@ -255,7 +259,6 @@ async fn run_batch_pipeline(
         let stop_flag = Arc::clone(&stop_flag);
         let export_root = export_root.clone();
         let export_mode = export_mode.clone();
-        let format_mode = format_mode.clone();
         let hardware_profile = hardware_profile.clone();
 
         handles.push(tauri::async_runtime::spawn(async move {
@@ -321,6 +324,18 @@ async fn run_batch_pipeline(
                                 }
                                 if found_meta.initial_key.is_none() {
                                     found_meta.initial_key = existing.initial_key;
+                                }
+                                if found_meta.genre.is_none() {
+                                    found_meta.genre = existing.genre;
+                                }
+                                if found_meta.year.is_none() {
+                                    found_meta.year = existing.year;
+                                }
+                                if found_meta.lyrics.is_none() {
+                                    found_meta.lyrics = existing.lyrics;
+                                }
+                                if found_meta.synced_lyrics.is_none() {
+                                    found_meta.synced_lyrics = existing.synced_lyrics;
                                 }
                                 let mut st = state.lock().await;
                                 st.consecutive_network_errors = 0;
@@ -449,7 +464,6 @@ async fn run_batch_pipeline(
                 let source_for_export = source_path.clone();
                 let export_root_clone = export_root.clone();
                 let mode_clone = export_mode.clone();
-                let format_clone = format_mode.clone();
                 let profile_clone = hardware_profile.clone();
                 let meta_clone = metadata.clone();
 
@@ -458,7 +472,7 @@ async fn run_batch_pipeline(
                         &source_for_export,
                         &export_root_clone,
                         mode_clone,
-                        format_clone,
+                        format_mode,
                         profile_clone,
                         normalization_mode,
                         key_format,
@@ -654,6 +668,18 @@ async fn export_manual_track(
     metadata.bpm = input.bpm.filter(|&b| b > 0);
     metadata.initial_key = input
         .initial_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    metadata.lyrics = input
+        .lyrics
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    metadata.synced_lyrics = input
+        .synced_lyrics
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -1153,8 +1179,8 @@ async fn install_or_update_dependency(
 }
 
 #[tauri::command]
-async fn check_dependency_updates() -> RuntimeDependencyUpdates {
-    deps::check_dependency_updates().await
+async fn check_dependency_updates(app: tauri::AppHandle) -> RuntimeDependencyUpdates {
+    deps::check_dependency_updates(Some(&app)).await
 }
 
 #[tauri::command]
@@ -1242,6 +1268,328 @@ fn sync_window_appearance(
 }
 
 #[tauri::command]
+fn list_playlists(app: tauri::AppHandle) -> Result<Vec<playlists::Playlist>, String> {
+    playlists::list_playlists(&app)
+}
+
+#[tauri::command]
+async fn create_playlist(
+    app: tauri::AppHandle,
+    name: String,
+    description: Option<String>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || playlists::create_playlist(&app, &name, description))
+        .await
+        .map_err(|err| format!("Erreur interne de création de playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn rename_playlist(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    name: String,
+    description: Option<String>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::rename_playlist(&app, &playlist_id, &name, description)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de renommage de playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn update_playlist_details(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    name: String,
+    description: Option<String>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::update_playlist_details(&app, &playlist_id, &name, description)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de mise à jour de la playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn set_playlist_cover(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    source_image_path: String,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::set_playlist_cover(&app, &playlist_id, Path::new(&source_image_path))
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'enregistrement de la pochette : {err}"))?
+}
+
+#[tauri::command]
+async fn clear_playlist_cover(
+    app: tauri::AppHandle,
+    playlist_id: String,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::clear_playlist_cover(&app, &playlist_id)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de suppression de la pochette : {err}"))?
+}
+
+#[tauri::command]
+async fn delete_playlist(
+    app: tauri::AppHandle,
+    playlist_id: String,
+) -> Result<Vec<playlists::Playlist>, String> {
+    tauri::async_runtime::spawn_blocking(move || playlists::delete_playlist(&app, &playlist_id))
+        .await
+        .map_err(|err| format!("Erreur interne de suppression de playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn reorder_playlists(
+    app: tauri::AppHandle,
+    ordered_ids: Vec<String>,
+) -> Result<Vec<playlists::Playlist>, String> {
+    tauri::async_runtime::spawn_blocking(move || playlists::reorder_playlists(&app, &ordered_ids))
+        .await
+        .map_err(|err| format!("Erreur interne de réorganisation des playlists : {err}"))?
+}
+
+#[tauri::command]
+async fn add_tracks_to_playlist(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    tracks: Vec<playlists::PlaylistTrackInput>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::add_tracks_to_playlist(&app, &playlist_id, tracks)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'ajout à la playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn remove_track_from_playlist(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    track_entry_id: String,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::remove_track_from_playlist(&app, &playlist_id, &track_entry_id)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de retrait de la playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn reorder_playlist_tracks(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    ordered_track_ids: Vec<String>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::reorder_playlist_tracks(&app, &playlist_id, &ordered_track_ids)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de réorganisation des pistes : {err}"))?
+}
+
+#[tauri::command]
+async fn transfer_track_between_playlists(
+    app: tauri::AppHandle,
+    source_playlist_id: String,
+    target_playlist_id: String,
+    track_entry_id: String,
+    copy: bool,
+) -> Result<Vec<playlists::Playlist>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::transfer_track_between_playlists(
+            &app,
+            &source_playlist_id,
+            &target_playlist_id,
+            &track_entry_id,
+            copy,
+        )
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de transfert inter-playlists : {err}"))?
+}
+
+#[tauri::command]
+async fn export_playlist_m3u8(
+    app: tauri::AppHandle,
+    playlist_id: Option<String>,
+    mode: playlists::M3u8TargetMode,
+    target_dir: Option<String>,
+    export_dir: Option<String>,
+) -> Result<playlists::M3u8ExportResult, String> {
+    let store_path = playlists::resolve_playlists_file_path(Some(&app));
+    let output_dir = if let Some(custom) = target_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        PathBuf::from(custom)
+    } else {
+        resolve_export_root(&app, export_dir.as_deref())?.join(playlists::PLAYLISTS_EXPORT_SUBDIR)
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::export_playlists_m3u8_at_path(
+            &store_path,
+            &output_dir,
+            playlist_id.as_deref(),
+            mode,
+        )
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'export .m3u8 : {err}"))?
+}
+
+#[tauri::command]
+async fn export_library_index(
+    app: tauri::AppHandle,
+    tracks: Vec<AudioTrackItem>,
+    format: playlists::LibraryIndexFormat,
+    target_dir: Option<String>,
+    export_dir: Option<String>,
+) -> Result<playlists::LibraryIndexExportResult, String> {
+    let output_dir = if let Some(custom) = target_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        PathBuf::from(custom)
+    } else {
+        resolve_export_root(&app, export_dir.as_deref())?.join(playlists::PLAYLISTS_EXPORT_SUBDIR)
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::export_library_index_to_dir(&tracks, &output_dir, format)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'export de l'index bibliothèque : {err}"))?
+}
+
+fn configure_mcp_runtime_for_app(app: &tauri::AppHandle, state: &mcp::McpRuntimeState) {
+    state.set_playlists_path(playlists::resolve_playlists_file_path(Some(app)));
+    let app_clone = app.clone();
+    state.set_event_sink(Arc::new(move |event| match event {
+        mcp::McpBackendEvent::StatusChanged(status) => {
+            let _ = app_clone.emit(mcp::MCP_STATUS_CHANGED_EVENT, &status);
+        }
+        mcp::McpBackendEvent::PlaylistsUpdated(payload) => {
+            let _ = app_clone.emit(mcp::PLAYLISTS_UPDATED_EVENT, &payload);
+        }
+    }));
+}
+
+#[tauri::command]
+async fn start_mcp_server(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+    port: Option<u16>,
+) -> Result<mcp::McpServerStatus, String> {
+    configure_mcp_runtime_for_app(&app, &state);
+    state.start_server(port).await
+}
+
+#[tauri::command]
+async fn stop_mcp_server(
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+) -> Result<mcp::McpServerStatus, String> {
+    state.stop_server().await
+}
+
+#[tauri::command]
+fn get_mcp_status(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+) -> mcp::McpServerStatus {
+    configure_mcp_runtime_for_app(&app, &state);
+    state.get_status()
+}
+
+#[tauri::command]
+fn disconnect_mcp_client(
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+    session_id: String,
+) -> Result<mcp::McpServerStatus, String> {
+    state.disconnect_client(&session_id)
+}
+
+#[tauri::command]
+async fn sync_mcp_library_snapshot(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, mcp::McpRuntimeState>,
+    tracks: Vec<AudioTrackItem>,
+) -> Result<usize, String> {
+    configure_mcp_runtime_for_app(&app, &state);
+    Ok(state.sync_library_snapshot_async(tracks).await)
+}
+
+#[tauri::command]
+fn ai_get_config(app: tauri::AppHandle) -> ai::AiConfig {
+    let path = ai::resolve_ai_config_path(Some(&app));
+    ai::load_ai_config_at_path(&path)
+}
+
+#[tauri::command]
+fn ai_save_config(app: tauri::AppHandle, config: ai::AiConfig) -> Result<ai::AiConfig, String> {
+    let path = ai::resolve_ai_config_path(Some(&app));
+    ai::save_ai_config_at_path(&path, &config)
+}
+
+#[tauri::command]
+fn ai_set_api_key(provider: ai::AiProvider, api_key: String) -> Result<bool, String> {
+    ai::set_api_key(provider, &api_key)
+}
+
+#[tauri::command]
+fn ai_delete_api_key(provider: ai::AiProvider) -> Result<bool, String> {
+    ai::delete_api_key(provider)
+}
+
+#[tauri::command]
+fn ai_has_api_key(provider: ai::AiProvider) -> bool {
+    ai::has_api_key(provider)
+}
+
+#[tauri::command]
+async fn ai_test_connection(
+    app: tauri::AppHandle,
+    config: Option<ai::AiConfig>,
+) -> Result<ai::AiConnectionTestResult, String> {
+    let effective = match config {
+        Some(cfg) => cfg,
+        None => {
+            let path = ai::resolve_ai_config_path(Some(&app));
+            ai::load_ai_config_at_path(&path)
+        }
+    };
+    Ok(ai::test_connection(&effective).await)
+}
+
+#[tauri::command]
+async fn ai_generate_playlist_proposal(
+    app: tauri::AppHandle,
+    mcp_state: tauri::State<'_, mcp::McpRuntimeState>,
+    prompt: String,
+    config: Option<ai::AiConfig>,
+) -> Result<ai::AiPlaylistProposal, String> {
+    let effective = match config {
+        Some(cfg) => cfg,
+        None => {
+            let path = ai::resolve_ai_config_path(Some(&app));
+            ai::load_ai_config_at_path(&path)
+        }
+    };
+    let snapshot = mcp_state.snapshot_tracks();
+    ai::generate_playlist_proposal(&effective, &prompt, &snapshot).await
+}
+
+#[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
@@ -1250,9 +1598,17 @@ fn exit_app(app: tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .manage(LookupCancelState::default())
+        .manage(mcp::McpRuntimeState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // Migration non destructive des données locales Tagmaster DJ -> TagCrate avant initialisation.
+            let _ = migration::migrate_legacy_app_data_on_startup(app.handle());
+
+            if let Some(mcp_state) = app.try_state::<mcp::McpRuntimeState>() {
+                configure_mcp_runtime_for_app(app.handle(), &mcp_state);
+            }
+
             if let Ok(app_data_dir) = app.path().app_data_dir() {
                 deps::init_managed_bin_dir(app_data_dir);
             }
@@ -1313,6 +1669,32 @@ pub fn run() {
             clear_session_cache,
             detect_track_key,
             detect_duplicate_groups,
+            list_playlists,
+            create_playlist,
+            rename_playlist,
+            update_playlist_details,
+            set_playlist_cover,
+            clear_playlist_cover,
+            delete_playlist,
+            reorder_playlists,
+            add_tracks_to_playlist,
+            remove_track_from_playlist,
+            reorder_playlist_tracks,
+            transfer_track_between_playlists,
+            export_playlist_m3u8,
+            export_library_index,
+            start_mcp_server,
+            stop_mcp_server,
+            get_mcp_status,
+            disconnect_mcp_client,
+            sync_mcp_library_snapshot,
+            ai_get_config,
+            ai_save_config,
+            ai_set_api_key,
+            ai_delete_api_key,
+            ai_has_api_key,
+            ai_test_connection,
+            ai_generate_playlist_proposal,
             sync_window_appearance,
             exit_app
         ])
@@ -1405,9 +1787,9 @@ mod tests {
 
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
-                r"\\?\C:\Users\Jusju\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
+                r"\\?\C:\Users\Demo\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
             )),
-            r"C:\Users\Jusju\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
+            r"C:\Users\Demo\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
         );
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
@@ -1417,15 +1799,15 @@ mod tests {
         );
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
-                "C:/Users/Jusju/Documents/TagCrate_Export/Artiste Éclair/03 - Coeur.mp3"
+                "C:/Users/Demo/Documents/TagCrate_Export/Artiste Éclair/03 - Coeur.mp3"
             )),
-            r"C:\Users\Jusju\Documents\TagCrate_Export\Artiste Éclair\03 - Coeur.mp3"
+            r"C:\Users\Demo\Documents\TagCrate_Export\Artiste Éclair\03 - Coeur.mp3"
         );
         assert_eq!(
             build_windows_explorer_select_arg(Path::new(
-                r"\\?\C:/Users/Jusju/Documents/Été 2026/01 - Café (Remix).mp3"
+                r"\\?\C:/Users/Demo/Documents/Été 2026/01 - Café (Remix).mp3"
             )),
-            r#"/select,"C:\Users\Jusju\Documents\Été 2026\01 - Café (Remix).mp3""#
+            r#"/select,"C:\Users\Demo\Documents\Été 2026\01 - Café (Remix).mp3""#
         );
     }
 }

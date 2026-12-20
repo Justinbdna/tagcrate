@@ -5,8 +5,8 @@ interface GlassShellProps {
 }
 
 /**
- * Conteneur principal iOS 26 / macOS Tahoe :
- * Toile ambiante vivante en arrière-plan pour nourrir la réfraction du Liquid Glass.
+ * Conteneur principal style Apple HIG :
+ * Fond fenêtre solide à fort contraste (#F5F5F7 en clair, #161618 en sombre).
  */
 export function GlassShell({ children }: GlassShellProps) {
   return (

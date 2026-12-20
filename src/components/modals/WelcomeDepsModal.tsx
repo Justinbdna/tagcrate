@@ -16,7 +16,7 @@ export const ESSENTIAL_TOOLS_META: Array<{
     tool: "ffmpeg",
     label: "FFmpeg",
     subtitle:
-      "Conversion MP3 320k, profils iPod/PSP et redimensionnement des pochettes.",
+      "Conversion MP3 / AAC, profils iPod/PSP et redimensionnement des pochettes.",
   },
   {
     tool: "yt-dlp",
@@ -80,7 +80,7 @@ export function WelcomeDepsModal({
               </h2>
               <p className="mt-1 text-[12.5px] leading-relaxed text-secondary">
                 Installez FFmpeg et yt-dlp en 1 clic pour activer toutes les
-                fonctions (conversion MP3 320k, profils iPod/PSP, pochettes et
+                fonctions (conversion MP3 / AAC, profils iPod/PSP, pochettes et
                 recherche YouTube/SoundCloud).
               </p>
             </div>

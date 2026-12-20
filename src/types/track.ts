@@ -1,6 +1,11 @@
 export type ExportMode = "flat" | "dynamic";
 
-export type ExportFormatMode = "passthrough" | "force_mp3";
+export type ExportFormatMode =
+  | "passthrough"
+  | "force_mp3"
+  | "mp3_192"
+  | "mp3_128"
+  | "aac_256";
 
 export type HardwareProfile = "standard" | "ipod" | "psp";
 
@@ -17,7 +22,12 @@ export type ThemeMode = "dark" | "light";
 
 export type GlassTint = "clear" | "tinted";
 
-export type AppView = "library" | "review" | "duplicates" | "settings";
+export type AppView =
+  | "library"
+  | "playlists"
+  | "review"
+  | "duplicates"
+  | "settings";
 
 export type TrackStatus =
   | "pending"
@@ -89,6 +99,15 @@ export interface ExistingTrackTags {
   artist?: string;
   albumArtist?: string;
   album?: string;
+  year?: number;
+  genre?: string;
+  trackNumber?: number;
+  trackTotal?: number;
+  discNumber?: number;
+  discTotal?: number;
+  isCompilation?: boolean;
+  lyrics?: string;
+  syncedLyrics?: string;
   tagCount: number;
   hasDirtyTags: boolean;
   embeddedArtworkPath?: string;
@@ -144,6 +163,7 @@ export interface ApiKeysSettings {
   discogsToken: string;
   hasDiscogsToken: boolean;
   envFilePath: string;
+  storageBackend?: string;
 }
 
 export interface MetadataLookupResult {
@@ -203,6 +223,8 @@ export interface ManualExportInput {
   artworkUrl?: string;
   localArtworkPath?: string;
   source?: MetadataSource;
+  lyrics?: string;
+  syncedLyrics?: string;
 }
 
 export interface ManualExportResult {
@@ -278,6 +300,7 @@ export interface QueueStats {
   processingCount: number;
   identifiableCount: number;
   exportableCount: number;
+  isReexportMode: boolean;
 }
 
 export interface PipelineConfig {
@@ -336,4 +359,131 @@ export interface DependencyUpdateInfo {
 export interface RuntimeDependencyUpdates {
   ffmpeg: DependencyUpdateInfo;
   ytdlp: DependencyUpdateInfo;
+}
+
+export interface PlaylistTrackRef {
+  id: string;
+  filePath: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSecs?: number;
+  format: string;
+  bpm?: number;
+  initialKey?: string;
+  artworkUrl?: string;
+  localArtworkPath?: string;
+  embeddedArtworkPath?: string;
+}
+
+export interface PlaylistTrackInput {
+  filePath: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSecs?: number;
+  format: string;
+  bpm?: number;
+  initialKey?: string;
+  artworkUrl?: string;
+  localArtworkPath?: string;
+  embeddedArtworkPath?: string;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  description?: string;
+  coverPath?: string;
+  order: number;
+  createdAt: number;
+  updatedAt: number;
+  tracks: PlaylistTrackRef[];
+}
+
+export type M3u8TargetMode = "itunes_music" | "psp_relative";
+
+export interface M3u8ExportResult {
+  exportedFiles: string[];
+  outputDirectory: string;
+  trackCount: number;
+  mode: M3u8TargetMode;
+}
+
+export type LibraryIndexFormat = "json" | "csv";
+
+export interface LibraryIndexExportResult {
+  filePath: string;
+  format: LibraryIndexFormat;
+  entryCount: number;
+}
+
+export interface McpClientInfo {
+  sessionId: string;
+  name: string;
+  version?: string;
+  connectedAt: number;
+  lastSeenAt: number;
+}
+
+export interface McpServerStatus {
+  active: boolean;
+  port?: number;
+  url?: string;
+  clients: McpClientInfo[];
+  indexedTrackCount: number;
+  configSnippet: string;
+  standardConfigSnippet?: string;
+}
+
+export interface PlaylistsUpdatedEvent {
+  reason: string;
+  playlistId: string;
+}
+
+export type AiProvider = "lm_studio" | "openai" | "openrouter" | "custom_openai";
+
+export interface AiConfig {
+  provider: AiProvider;
+  baseUrl: string;
+  model: string;
+  maxTracksContext: number;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  models: string[];
+  message: string;
+}
+
+export interface AiProposedTrack {
+  indexId: number;
+  filePath: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre?: string;
+  year?: number;
+  durationSecs?: number;
+  format: string;
+  bpm?: number;
+  initialKey?: string;
+  artworkUrl?: string;
+  localArtworkPath?: string;
+  embeddedArtworkPath?: string;
+}
+
+export interface AiPlaylistProposal {
+  name: string;
+  description: string;
+  reasoning: string;
+  tracks: AiProposedTrack[];
+  trackIds: number[];
+  rejectedIds: number[];
+  analyzedTrackCount: number;
+  totalLibraryCount: number;
+  contextTruncated: boolean;
+  modelUsed: string;
+  provider: AiProvider;
 }

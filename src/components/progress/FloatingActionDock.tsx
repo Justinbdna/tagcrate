@@ -144,11 +144,11 @@ export function FloatingActionDock({
       {/* Left: Single-source queue metrics & real-time progress bar */}
       <div className="relative z-10 min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] font-medium text-primary">
-          <span className="tabular-nums">
+          <span className="numeric-tabular">
             {queueStats.totalCount} piste{queueStats.totalCount > 1 ? "s" : ""}
           </span>
           <span className="text-muted">·</span>
-          <span className="tabular-nums text-secondary">{totalSizeLabel}</span>
+          <span className="numeric-tabular text-secondary">{totalSizeLabel}</span>
           <span className="text-muted">·</span>
           <span className="text-secondary">
             Export {exportMode === "dynamic" ? "Dynamique" : "Plat"}
@@ -158,7 +158,7 @@ export function FloatingActionDock({
             type="button"
             onClick={onOpenSettings}
             title="Ouvrir les paramètres de profil matériel"
-            className="cursor-pointer rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-[var(--content-card-hover)]"
+            className="cursor-pointer whitespace-nowrap rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-[var(--content-card-hover)]"
           >
             {HARDWARE_PROFILE_LABELS[hardwareProfile]}
           </button>
@@ -204,7 +204,7 @@ export function FloatingActionDock({
             aria-haspopup="listbox"
             aria-expanded={profileMenuOpen}
             title="Changer le profil d'export matériel"
-            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-45"
+            className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-45"
           >
             <HardwareProfileIcon
               profile={hardwareProfile}
@@ -222,7 +222,7 @@ export function FloatingActionDock({
             <div
               role="listbox"
               aria-label="Profil d'export matériel"
-              className="modal-surface absolute bottom-full right-0 z-40 mb-2 w-40 rounded-[16px] p-1.5"
+              className="modal-surface origin-bottom-right absolute bottom-full right-0 z-40 mb-2 w-40 rounded-[16px] p-1.5"
             >
               {PROFILE_OPTIONS.map((profileId) => {
                 const isSelected = hardwareProfile === profileId;
@@ -279,7 +279,7 @@ export function FloatingActionDock({
             onClick={onStopLookup}
             title="Arrêter l'identification (les pistes déjà identifiées sont conservées)"
             aria-label="Arrêter l'identification"
-            className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-semibold"
+            className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-semibold"
           >
             <Square className="h-3 w-3 fill-current" strokeWidth={2} />
             <span>Arrêter</span>
@@ -291,7 +291,7 @@ export function FloatingActionDock({
           onClick={onRunLookup}
           disabled={isRunningBatch || queueStats.identifiableCount === 0}
           title="Identifier les pistes en attente (lecture seule, sans exporter)"
-          className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-45"
+          className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-45"
         >
           {isRunningBatch && batchAction === "lookup" ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
@@ -309,8 +309,12 @@ export function FloatingActionDock({
           type="button"
           onClick={onRunBatch}
           disabled={isRunningBatch || queueStats.exportableCount === 0}
-          title="Exporter les pistes identifiées (ou identifier puis exporter) vers TagCrate_Export"
-          className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+          title={
+            queueStats.isReexportMode
+              ? "Ré-exporter les pistes prêtes dans le profil et format audio sélectionnés"
+              : "Exporter les pistes prêtes vers le dossier d'export (sans modifier les originaux)"
+          }
+          className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
         >
           {isRunningBatch && batchAction === "export" ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
@@ -319,7 +323,7 @@ export function FloatingActionDock({
           )}
           <span>
             {queueStats.exportableCount > 0
-              ? `Exporter (${queueStats.exportableCount})`
+              ? `${queueStats.isReexportMode ? "Ré-exporter" : "Exporter"} (${queueStats.exportableCount})`
               : "Exporter"}
           </span>
         </button>

@@ -9,7 +9,10 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+static DEPS_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
@@ -284,12 +287,13 @@ fn build_http_client() -> Result<reqwest::Client, String> {
 }
 
 fn unique_temp_path(dir: &Path, prefix: &str, ext: &str) -> PathBuf {
+    let seq = DEPS_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let pid = std::process::id();
-    dir.join(format!(".tmp_{prefix}_{pid}_{nanos}.{ext}"))
+    dir.join(format!(".tmp_{prefix}_{pid}_{seq}_{nanos}.{ext}"))
 }
 
 #[cfg(unix)]
@@ -955,16 +959,63 @@ async fn fetch_latest_ffmpeg_version(_client: &reqwest::Client) -> Option<String
     None
 }
 
+/// Calcule l'état de mise à jour d'un outil à partir du statut actif (`managed` prioritaire sur `system`)
+/// et de la dernière release distante.
+pub fn compute_dependency_update_info(
+    tool: &str,
+    active_status: &BinaryDependencyStatus,
+    latest_version: Option<String>,
+) -> DependencyUpdateInfo {
+    let installed_version = if active_status.available {
+        active_status.version.clone()
+    } else {
+        None
+    };
+    let update_available = active_status.available
+        && is_remote_version_newer(installed_version.as_deref(), latest_version.as_deref());
+
+    DependencyUpdateInfo {
+        tool: tool.to_string(),
+        installed_version,
+        latest_version,
+        update_available,
+    }
+}
+
 /// Vérifie silencieusement (timeout 4 s, fallback silencieux si hors-ligne) si une version
-/// plus récente de `FFmpeg` ou `yt-dlp` est disponible par rapport à la version active.
-pub async fn check_dependency_updates() -> RuntimeDependencyUpdates {
-    let (ffmpeg_installed, ytdlp_installed) = tauri::async_runtime::spawn_blocking(|| {
+/// plus récente de `FFmpeg` ou `yt-dlp` est disponible par rapport à la version active
+/// (`managed` prioritaire sur `system`).
+pub async fn check_dependency_updates(app: Option<&tauri::AppHandle>) -> RuntimeDependencyUpdates {
+    if let Some(handle) = app
+        && let Ok(app_data_dir) = handle.path().app_data_dir()
+    {
+        init_managed_bin_dir(app_data_dir);
+    }
+
+    let (ffmpeg_status, ytdlp_status) = tauri::async_runtime::spawn_blocking(|| {
         let ff = crate::ffmpeg::check_ffmpeg_dependency_status();
         let yt = crate::api::ytdlp::check_ytdlp_status();
-        (ff.version, yt.version)
+        (ff, yt)
     })
     .await
-    .unwrap_or((None, None));
+    .unwrap_or_else(|_| {
+        (
+            BinaryDependencyStatus {
+                name: "ffmpeg".to_string(),
+                available: false,
+                source: DependencySource::Missing,
+                version: None,
+                binary_path: None,
+            },
+            BinaryDependencyStatus {
+                name: "yt-dlp".to_string(),
+                available: false,
+                source: DependencySource::Missing,
+                version: None,
+                binary_path: None,
+            },
+        )
+    });
 
     let (ffmpeg_latest, ytdlp_latest) = match build_update_check_client() {
         Some(client) => tokio::join!(
@@ -975,24 +1026,8 @@ pub async fn check_dependency_updates() -> RuntimeDependencyUpdates {
     };
 
     RuntimeDependencyUpdates {
-        ffmpeg: DependencyUpdateInfo {
-            tool: "ffmpeg".to_string(),
-            update_available: is_remote_version_newer(
-                ffmpeg_installed.as_deref(),
-                ffmpeg_latest.as_deref(),
-            ),
-            installed_version: ffmpeg_installed,
-            latest_version: ffmpeg_latest,
-        },
-        ytdlp: DependencyUpdateInfo {
-            tool: "yt-dlp".to_string(),
-            update_available: is_remote_version_newer(
-                ytdlp_installed.as_deref(),
-                ytdlp_latest.as_deref(),
-            ),
-            installed_version: ytdlp_installed,
-            latest_version: ytdlp_latest,
-        },
+        ffmpeg: compute_dependency_update_info("ffmpeg", &ffmpeg_status, ffmpeg_latest),
+        ytdlp: compute_dependency_update_info("yt-dlp", &ytdlp_status, ytdlp_latest),
     }
 }
 
@@ -1339,5 +1374,40 @@ mod tests {
         assert!(remove_managed_dependency_in_dir(&temp_dir, "unknown").is_err());
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn marks_ytdlp_up_to_date_immediately_when_managed_matches_latest_release() {
+        let managed_latest = BinaryDependencyStatus {
+            name: "yt-dlp".to_string(),
+            available: true,
+            source: DependencySource::Managed,
+            version: Some("2026.12.12".to_string()),
+            binary_path: Some("C:/AppData/TagCrate/bin/yt-dlp.exe".to_string()),
+        };
+
+        let info = compute_dependency_update_info(
+            "yt-dlp",
+            &managed_latest,
+            Some("2026.12.12".to_string()),
+        );
+        assert!(!info.update_available);
+        assert_eq!(info.installed_version.as_deref(), Some("2026.12.12"));
+        assert_eq!(info.latest_version.as_deref(), Some("2026.12.12"));
+
+        // Ancienne version système -> mise à jour disponible
+        let outdated_system = BinaryDependencyStatus {
+            name: "yt-dlp".to_string(),
+            available: true,
+            source: DependencySource::System,
+            version: Some("2025.09.26".to_string()),
+            binary_path: Some("C:/WinGet/yt-dlp.exe".to_string()),
+        };
+        let outdated = compute_dependency_update_info(
+            "yt-dlp",
+            &outdated_system,
+            Some("2026.12.12".to_string()),
+        );
+        assert!(outdated.update_available);
     }
 }

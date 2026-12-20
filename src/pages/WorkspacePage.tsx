@@ -10,6 +10,7 @@ import { NetworkResilienceModal } from "../components/modals/NetworkResilienceMo
 import { SessionResumeModal } from "../components/modals/SessionResumeModal";
 import { WelcomeDepsModal } from "../components/modals/WelcomeDepsModal";
 import { FloatingActionDock } from "../components/progress/FloatingActionDock";
+import { PlaylistsView } from "../components/playlists/PlaylistsView";
 import { ReviewQueueView } from "../components/review/ReviewQueueView";
 import { SettingsView } from "../components/settings/SettingsView";
 import { TrackQueueList } from "../components/tracks/TrackQueueList";
@@ -19,27 +20,41 @@ import {
   type ToastPayload,
 } from "../components/ui/ToastNotification";
 import { useAppHealth } from "../hooks/useAppHealth";
+import { usePlaylists, toPlaylistTrackInput } from "../hooks/usePlaylists";
 import { useTheme } from "../hooks/useTheme";
 import { useTrackLibrary } from "../hooks/useTrackLibrary";
 import {
   checkDependencyUpdates,
   checkRuntimeDependencies,
+  disconnectMcpClient,
   getDefaultExportDirectory,
+  getMcpStatus,
   installOrUpdateDependency,
   isTauriEnvironment,
   openExportDirectoryDialog,
+  openPlaylistExportDirDialog,
   removeManagedDependency,
+  revealInFileManager,
+  startMcpServer,
+  stopMcpServer,
   subscribeToDependencyProgress,
+  subscribeToMcpStatus,
+  subscribeToPlaylistsUpdated,
+  syncMcpLibrarySnapshot,
 } from "../services/tauriBridge";
 import type {
   AppView,
   AudioNormalizationMode,
+  AudioTrackItem,
   DependencyProgressEvent,
   DependencyTool,
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
   KeyFormat,
+  LibraryIndexFormat,
+  M3u8TargetMode,
+  McpServerStatus,
   ManualExportResult,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -50,8 +65,17 @@ const FORMAT_STORAGE_KEY = "tagcrate_format_mode";
 const PROFILE_STORAGE_KEY = "tagcrate_hardware_profile";
 const NORMALIZATION_STORAGE_KEY = "tagcrate_normalization_mode";
 const KEY_FORMAT_STORAGE_KEY = "tagcrate_key_format";
-const EXPORT_DIR_STORAGE_KEY = "TagCrate_Export_dir";
+const PRO_DJ_MODE_STORAGE_KEY = "tagcrate_pro_dj_mode";
+const EXPORT_DIR_STORAGE_KEY = "tagcrate_export_dir";
 const WELCOME_DEPS_DISMISSED_KEY = "tagcrate_welcome_deps_dismissed";
+
+const VALID_EXPORT_FORMATS: ReadonlySet<ExportFormatMode> = new Set([
+  "passthrough",
+  "force_mp3",
+  "mp3_192",
+  "mp3_128",
+  "aac_256",
+]);
 
 export function WorkspacePage() {
   const [activeView, setActiveView] = useState<AppView>("library");
@@ -66,9 +90,14 @@ export function WorkspacePage() {
     "Documents/TagCrate_Export",
   );
   const [formatMode, setFormatModeState] = useState<ExportFormatMode>(() => {
-    const saved = window.localStorage.getItem(FORMAT_STORAGE_KEY);
-    return saved === "force_mp3" ? "force_mp3" : "passthrough";
+    const saved = window.localStorage.getItem(
+      FORMAT_STORAGE_KEY,
+    ) as ExportFormatMode | null;
+    return saved && VALID_EXPORT_FORMATS.has(saved) ? saved : "passthrough";
   });
+  const [proDjMode, setProDjModeState] = useState<boolean>(
+    () => window.localStorage.getItem(PRO_DJ_MODE_STORAGE_KEY) === "1",
+  );
   const [hardwareProfile, setHardwareProfileState] = useState<HardwareProfile>(
     () => {
       const saved = window.localStorage.getItem(PROFILE_STORAGE_KEY);
@@ -112,6 +141,9 @@ export function WorkspacePage() {
     {},
   );
   const [depsError, setDepsError] = useState<string | null>(null);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
+  const [isTogglingMcp, setIsTogglingMcp] = useState(false);
+  const [mcpError, setMcpError] = useState<string | null>(null);
 
   const setToolInstalling = useCallback(
     (tool: DependencyTool, value: boolean) => {
@@ -202,7 +234,19 @@ export function WorkspacePage() {
       try {
         const updated = await installOrUpdateDependency(tool);
         await refreshRuntimeDependencies();
-        void refreshDependencyUpdates();
+        setDepsUpdates((prev) => {
+          if (!prev) return prev;
+          const field = tool === "ffmpeg" ? "ffmpeg" : "ytdlp";
+          return {
+            ...prev,
+            [field]: {
+              ...prev[field],
+              installedVersion: updated.version ?? prev[field].installedVersion,
+              updateAvailable: false,
+            },
+          };
+        });
+        await refreshDependencyUpdates();
         if (!options?.silentToast) {
           const label = tool === "ffmpeg" ? "FFmpeg" : "yt-dlp";
           const versionText = updated.version ? ` v${updated.version}` : "";
@@ -327,9 +371,15 @@ export function WorkspacePage() {
     window.localStorage.setItem(KEY_FORMAT_STORAGE_KEY, format);
   }, []);
 
+  const setProDjMode = useCallback((enabled: boolean) => {
+    setProDjModeState(enabled);
+    window.localStorage.setItem(PRO_DJ_MODE_STORAGE_KEY, enabled ? "1" : "0");
+  }, []);
+
   const activeExportDir = customExportDir ?? defaultExportDir;
 
   const { health } = useAppHealth();
+  const playlistsState = usePlaylists();
   const { theme, setTheme, toggleTheme, glassTint, setGlassTint } = useTheme();
   const library = useTrackLibrary(
     exportMode,
@@ -357,6 +407,140 @@ export function WorkspacePage() {
       });
     },
     [],
+  );
+
+  // Statut temps réel du serveur MCP local + notifications playlists MCP
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    let active = true;
+    let unlistenMcp: (() => void) | null = null;
+    let unlistenPlaylists: (() => void) | null = null;
+
+    getMcpStatus()
+      .then((status) => {
+        if (active) setMcpStatus(status);
+      })
+      .catch(() => {
+        // Non-blocking startup read
+      });
+
+    subscribeToMcpStatus((status) => {
+      if (active) setMcpStatus(status);
+    })
+      .then((fn) => {
+        if (!active) fn();
+        else unlistenMcp = fn;
+      })
+      .catch(() => {});
+
+    subscribeToPlaylistsUpdated((evt) => {
+      if (!active) return;
+      const msg =
+        evt.reason === "created"
+          ? "Nouvelle playlist créée via MCP"
+          : evt.reason === "reordered"
+            ? "Ordre d'une playlist mis à jour via MCP"
+            : "Playlist mise à jour via MCP";
+      setToast({
+        id: Date.now(),
+        message: msg,
+        actionLabel: "Voir",
+        onAction: () => {
+          playlistsState.setSelectedPlaylistId(evt.playlistId);
+          setActiveView("playlists");
+        },
+      });
+    })
+      .then((fn) => {
+        if (!active) fn();
+        else unlistenPlaylists = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (unlistenMcp) unlistenMcp();
+      if (unlistenPlaylists) unlistenPlaylists();
+    };
+  }, [playlistsState.setSelectedPlaylistId]);
+
+  // Synchronisation automatique et non bloquante de la bibliothèque vers l'index MCP
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    const timer = window.setTimeout(() => {
+      void syncMcpLibrarySnapshot(library.tracks).catch(() => {
+        // Non-blocking background snapshot sync
+      });
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [library.tracks]);
+
+  const handleToggleMcpServer = useCallback(
+    async (enable: boolean) => {
+      if (!isTauriEnvironment() || isTogglingMcp) return;
+      setMcpError(null);
+      setIsTogglingMcp(true);
+      try {
+        if (enable) {
+          await syncMcpLibrarySnapshot(library.tracks);
+          const next = await startMcpServer();
+          setMcpStatus(next);
+          showToast(
+            `Serveur MCP démarré sur 127.0.0.1:${next.port ?? 47832}`,
+          );
+        } else {
+          const next = await stopMcpServer();
+          setMcpStatus(next);
+          showToast("Serveur MCP arrêté");
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof err === "string"
+              ? err
+              : "Impossible de modifier l'état du serveur MCP.";
+        setMcpError(msg);
+      } finally {
+        setIsTogglingMcp(false);
+      }
+    },
+    [isTogglingMcp, library.tracks, showToast],
+  );
+
+  const handleDisconnectMcpClient = useCallback(
+    async (sessionId: string) => {
+      if (!isTauriEnvironment()) return;
+      setMcpError(null);
+      try {
+        const next = await disconnectMcpClient(sessionId);
+        setMcpStatus(next);
+        showToast("Client MCP déconnecté");
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof err === "string"
+              ? err
+              : "Impossible de déconnecter le client MCP.";
+        setMcpError(msg);
+      }
+    },
+    [showToast],
+  );
+
+  const handleCopyMcpConfig = useCallback(
+    (snippet: string) => {
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard
+          .writeText(snippet)
+          .then(() => showToast("Configuration MCP copiée dans le presse-papiers"))
+          .catch(() => setMcpError("Impossible de copier dans le presse-papiers."));
+      }
+    },
+    [showToast],
   );
 
   const buildExportToastAction = useCallback(
@@ -630,6 +814,141 @@ export function WorkspacePage() {
     [library.removeTracks, showToast],
   );
 
+  const handleAddTracksToPlaylist = useCallback(
+    async (playlistId: string, tracks: AudioTrackItem[]) => {
+      const inputs = tracks.map(toPlaylistTrackInput);
+      const res = await playlistsState.addTracksToPlaylist(playlistId, inputs);
+      if (!res) return;
+      if (res.addedCount === 0) {
+        showToast(`Déjà présent dans « ${res.playlist.name} »`);
+      } else {
+        showToast(
+          `${res.addedCount} piste${res.addedCount > 1 ? "s" : ""} ajoutée${res.addedCount > 1 ? "s" : ""} à « ${res.playlist.name} »`,
+          {
+            actionLabel: "Voir",
+            onAction: () => {
+              playlistsState.setSelectedPlaylistId(res.playlist.id);
+              setActiveView("playlists");
+            },
+          },
+        );
+      }
+    },
+    [playlistsState.addTracksToPlaylist, playlistsState.setSelectedPlaylistId, showToast],
+  );
+
+  const handleCreatePlaylistAndAddTracks = useCallback(
+    async (name: string, tracks: AudioTrackItem[]) => {
+      const created = await playlistsState.createPlaylist(name);
+      if (!created) return;
+      const inputs = tracks.map(toPlaylistTrackInput);
+      const res = await playlistsState.addTracksToPlaylist(created.id, inputs);
+      const count = res?.addedCount ?? 0;
+      showToast(
+        count > 0
+          ? `Playlist « ${created.name} » créée (${count} piste${count > 1 ? "s" : ""})`
+          : `Playlist « ${created.name} » créée`,
+        {
+          actionLabel: "Voir",
+          onAction: () => {
+            playlistsState.setSelectedPlaylistId(created.id);
+            setActiveView("playlists");
+          },
+        },
+      );
+    },
+    [
+      playlistsState.addTracksToPlaylist,
+      playlistsState.createPlaylist,
+      playlistsState.setSelectedPlaylistId,
+      showToast,
+    ],
+  );
+
+  const handleCreateAndTransferTrack = useCallback(
+    async (
+      sourcePlaylistId: string,
+      trackEntryId: string,
+      newPlaylistName: string,
+      copy: boolean,
+    ) => {
+      const created = await playlistsState.createPlaylist(newPlaylistName);
+      if (!created) return;
+      const ok = await playlistsState.transferTrack(
+        sourcePlaylistId,
+        created.id,
+        trackEntryId,
+        copy,
+      );
+      if (ok) {
+        showToast(
+          `Piste ${copy ? "copiée" : "déplacée"} vers « ${created.name} »`,
+        );
+      }
+    },
+    [playlistsState.createPlaylist, playlistsState.transferTrack, showToast],
+  );
+
+  const handleExportPlaylistM3u8 = useCallback(
+    async (options: {
+      playlistId?: string | null;
+      mode: M3u8TargetMode;
+      chooseFolder?: boolean;
+    }) => {
+      let targetDir: string | null = null;
+      if (options.chooseFolder) {
+        try {
+          targetDir = await openPlaylistExportDirDialog();
+          if (!targetDir) return;
+        } catch {
+          return;
+        }
+      }
+      const res = await playlistsState.exportM3u8({
+        playlistId: options.playlistId,
+        mode: options.mode,
+        targetDir,
+        exportDir: customExportDir,
+      });
+      if (!res) return;
+      const modeLabel =
+        res.mode === "psp_relative" ? "PSP / relatif" : "iTunes / Musique";
+      showToast(
+        `${res.exportedFiles.length} fichier${res.exportedFiles.length > 1 ? "s" : ""} .m3u8 exporté${res.exportedFiles.length > 1 ? "s" : ""} (${modeLabel})`,
+        res.exportedFiles[0]
+          ? {
+              actionLabel: "Voir",
+              onAction: () => {
+                void revealInFileManager(res.exportedFiles[0]!);
+              },
+            }
+          : undefined,
+      );
+    },
+    [customExportDir, playlistsState.exportM3u8, showToast],
+  );
+
+  const handleExportLibraryIndex = useCallback(
+    async (format: LibraryIndexFormat) => {
+      const res = await playlistsState.exportIndex({
+        tracks: library.tracks,
+        format,
+        exportDir: customExportDir,
+      });
+      if (!res) return;
+      showToast(
+        `Index ${format.toUpperCase()} exporté (${res.entryCount} piste${res.entryCount > 1 ? "s" : ""})`,
+        {
+          actionLabel: "Voir",
+          onAction: () => {
+            void revealInFileManager(res.filePath);
+          },
+        },
+      );
+    },
+    [customExportDir, library.tracks, playlistsState.exportIndex, showToast],
+  );
+
   const hasMissingEssentialDep =
     depsStatus !== null &&
     (depsStatus.ffmpeg.source === "missing" ||
@@ -669,15 +988,16 @@ export function WorkspacePage() {
         }}
       />
 
-      {/* Full-window Liquid Glass Drag & Drop overlay */}
+      {/* Full-window opaque Drag & Drop overlay */}
       <DragOverlay visible={library.isDraggingOver} />
 
-      {/* Left Floating Liquid Glass Sidebar (hidden in Review & Duplicate Focus Modes) */}
+      {/* Left Navigation Sidebar (hidden in Review & Duplicate Focus Modes) */}
       {!isFocusMode && (
         <Sidebar
           activeView={activeView}
           onSelectView={setActiveView}
           trackCount={library.tracks.length}
+          playlistCount={playlistsState.playlists.length}
           reviewCount={library.reviewCount}
           duplicateGroupCount={library.duplicateGroups.length}
           health={health}
@@ -694,6 +1014,8 @@ export function WorkspacePage() {
           onChangeExportMode={setExportMode}
           theme={theme}
           onToggleTheme={toggleTheme}
+          glassTint={glassTint}
+          onChangeGlassTint={setGlassTint}
           onBackToLibrary={() => {
             setSelectedReviewTrackId(null);
             setSelectedDuplicateGroupKey(null);
@@ -730,6 +1052,23 @@ export function WorkspacePage() {
           </div>
         )}
 
+        {activeView === "playlists" && playlistsState.error && (
+          <div className="modal-surface text-semantic-danger flex shrink-0 items-center justify-between gap-3 rounded-[16px] border-rose-500/35 px-4 py-2.5 text-[12.5px] font-medium">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{playlistsState.error}</span>
+            </span>
+            <button
+              type="button"
+              onClick={playlistsState.clearError}
+              aria-label="Fermer l'alerte playlist"
+              className="cursor-pointer rounded-full p-1 hover:bg-black/10 dark:hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {activeView === "library" && (
           <>
             {library.tracks.length === 0 ? (
@@ -742,7 +1081,6 @@ export function WorkspacePage() {
               <>
                 <TrackQueueList
                   tracks={library.tracks}
-                  duplicateGroups={library.duplicateGroups}
                   duplicateGroupByTrackId={library.duplicateGroupByTrackId}
                   onOpenDuplicates={openDuplicateComparator}
                   onRemoveTrack={library.removeTrack}
@@ -757,6 +1095,14 @@ export function WorkspacePage() {
                   batchAction={library.batchAction}
                   isResumedSession={library.isResumedSession}
                   keyFormat={keyFormat}
+                  proDjMode={proDjMode}
+                  playlists={playlistsState.playlists}
+                  onAddTracksToPlaylist={(playlistId, tracks) =>
+                    void handleAddTracksToPlaylist(playlistId, tracks)
+                  }
+                  onCreatePlaylistAndAddTracks={(name, tracks) =>
+                    void handleCreatePlaylistAndAddTracks(name, tracks)
+                  }
                 />
 
                 <FloatingActionDock
@@ -783,6 +1129,96 @@ export function WorkspacePage() {
           </>
         )}
 
+        {activeView === "playlists" && (
+          <PlaylistsView
+            playlists={playlistsState.playlists}
+            selectedPlaylistId={playlistsState.selectedPlaylistId}
+            onSelectPlaylist={playlistsState.setSelectedPlaylistId}
+            onCreatePlaylist={async (name) => {
+              const created = await playlistsState.createPlaylist(name);
+              if (created) showToast(`Playlist « ${created.name} » créée`);
+              return created;
+            }}
+            onRenamePlaylist={async (id, name) => {
+              const updated = await playlistsState.renamePlaylist(id, name);
+              if (updated) showToast(`Playlist renommée en « ${updated.name} »`);
+              return updated;
+            }}
+            onUpdatePlaylistDetails={async (id, name, description) => {
+              const updated = await playlistsState.updatePlaylistDetails(
+                id,
+                name,
+                description,
+              );
+              if (updated) showToast(`Playlist « ${updated.name} » mise à jour`);
+              return updated;
+            }}
+            onSetPlaylistCover={async (id, sourceImagePath) => {
+              const updated = await playlistsState.setPlaylistCover(
+                id,
+                sourceImagePath,
+              );
+              if (updated) showToast("Photo de couverture enregistrée");
+              return updated;
+            }}
+            onClearPlaylistCover={async (id) => {
+              const updated = await playlistsState.clearPlaylistCover(id);
+              if (updated) showToast("Pochette automatique restaurée");
+              return updated;
+            }}
+            onDeletePlaylist={async (id) => {
+              const ok = await playlistsState.deletePlaylist(id);
+              if (ok) showToast("Playlist supprimée");
+              return ok;
+            }}
+            onReorderPlaylists={playlistsState.reorderPlaylists}
+            onRemoveTrack={playlistsState.removeTrackFromPlaylist}
+            onReorderTracks={playlistsState.reorderPlaylistTracks}
+            onTransferTrack={async (src, dst, entryId, copy) => {
+              const ok = await playlistsState.transferTrack(
+                src,
+                dst,
+                entryId,
+                copy,
+              );
+              if (ok) {
+                const targetName =
+                  playlistsState.playlists.find((p) => p.id === dst)?.name ??
+                  "la playlist";
+                showToast(
+                  `Piste ${copy ? "copiée" : "déplacée"} vers « ${targetName} »`,
+                );
+              }
+              return ok;
+            }}
+            onCreateAndTransferTrack={handleCreateAndTransferTrack}
+            onExportM3u8={handleExportPlaylistM3u8}
+            onCreateAiPlaylist={async (name, description, tracks) => {
+              const created = await playlistsState.createPlaylist(
+                name,
+                description,
+              );
+              if (!created) return false;
+              const added = await playlistsState.addTracksToPlaylist(
+                created.id,
+                tracks,
+              );
+              playlistsState.setSelectedPlaylistId(created.id);
+              const count = added?.addedCount ?? tracks.length;
+              showToast(
+                `Playlist IA « ${created.name} » créée (${count} piste${count > 1 ? "s" : ""})`,
+              );
+              return true;
+            }}
+            libraryTracks={library.tracks}
+            isExporting={playlistsState.isExporting}
+            proDjMode={proDjMode}
+            keyFormat={keyFormat}
+            onGoToLibrary={() => setActiveView("library")}
+            onOpenSettings={() => setActiveView("settings")}
+          />
+        )}
+
         {activeView === "review" && (
           <ReviewQueueView
             reviewTracks={editorTracks}
@@ -793,6 +1229,7 @@ export function WorkspacePage() {
             hardwareProfile={hardwareProfile}
             normalizationMode={normalizationMode}
             keyFormat={keyFormat}
+            proDjMode={proDjMode}
             exportDir={customExportDir}
             onTrackValidated={handleTrackValidatedFromReview}
             onTrackResolved={handleTrackResolvedFromReview}
@@ -829,6 +1266,8 @@ export function WorkspacePage() {
             onSelectTheme={setTheme}
             glassTint={glassTint}
             onSelectGlassTint={setGlassTint}
+            proDjMode={proDjMode}
+            onToggleProDjMode={setProDjMode}
             exportMode={exportMode}
             onSelectExportMode={setExportMode}
             exportDirPath={activeExportDir}
@@ -855,7 +1294,17 @@ export function WorkspacePage() {
             onRemoveManagedDependency={(tool) =>
               void handleRemoveManagedDependency(tool)
             }
-            appVersion={health?.version ?? "0.5.0"}
+            mcpStatus={mcpStatus}
+            isTogglingMcp={isTogglingMcp}
+            mcpError={mcpError}
+            onToggleMcpServer={(enable) => void handleToggleMcpServer(enable)}
+            onDisconnectMcpClient={(sessionId) =>
+              void handleDisconnectMcpClient(sessionId)
+            }
+            onCopyMcpConfig={handleCopyMcpConfig}
+            libraryTrackCount={library.tracks.length}
+            onExportLibraryIndex={handleExportLibraryIndex}
+            appVersion={health?.version ?? "0.6.0"}
           />
         )}
       </main>
@@ -890,7 +1339,7 @@ export function WorkspacePage() {
       <ToastNotification
         toast={toast}
         onClose={() => setToast(null)}
-        fullWidthCentered={isFocusMode}
+        hasBottomDock={activeView === "library" && library.tracks.length > 0}
       />
     </GlassShell>
   );

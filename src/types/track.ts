@@ -416,3 +416,25 @@ export interface LibraryIndexExportResult {
   format: LibraryIndexFormat;
   entryCount: number;
 }
+
+export interface McpClientInfo {
+  sessionId: string;
+  name: string;
+  version?: string;
+  connectedAt: number;
+  lastSeenAt: number;
+}
+
+export interface McpServerStatus {
+  active: boolean;
+  port?: number;
+  url?: string;
+  clients: McpClientInfo[];
+  indexedTrackCount: number;
+  configSnippet: string;
+}
+
+export interface PlaylistsUpdatedEvent {
+  reason: string;
+  playlistId: string;
+}

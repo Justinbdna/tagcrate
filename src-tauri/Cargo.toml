@@ -26,7 +26,8 @@ serde_json = "1"
 tauri-plugin-dialog = "2.8.4"
 walkdir = "2.5.1"
 reqwest = { version = "0.13.5", features = ["charset", "http2", "json", "native-tls", "query", "system-proxy"], default-features = false }
-tokio = { version = "1.54.1", features = ["time", "sync", "macros", "rt", "process"] }
+tokio = { version = "1.54.1", features = ["time", "sync", "macros", "rt", "process", "net"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 rand = "0.10.4"
 lofty = "0.25.5"
 regex = "1.13.2"

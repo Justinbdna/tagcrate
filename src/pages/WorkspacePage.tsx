@@ -26,14 +26,21 @@ import { useTrackLibrary } from "../hooks/useTrackLibrary";
 import {
   checkDependencyUpdates,
   checkRuntimeDependencies,
+  disconnectMcpClient,
   getDefaultExportDirectory,
+  getMcpStatus,
   installOrUpdateDependency,
   isTauriEnvironment,
   openExportDirectoryDialog,
   openPlaylistExportDirDialog,
   removeManagedDependency,
   revealInFileManager,
+  startMcpServer,
+  stopMcpServer,
   subscribeToDependencyProgress,
+  subscribeToMcpStatus,
+  subscribeToPlaylistsUpdated,
+  syncMcpLibrarySnapshot,
 } from "../services/tauriBridge";
 import type {
   AppView,
@@ -47,6 +54,7 @@ import type {
   KeyFormat,
   LibraryIndexFormat,
   M3u8TargetMode,
+  McpServerStatus,
   ManualExportResult,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -133,6 +141,9 @@ export function WorkspacePage() {
     {},
   );
   const [depsError, setDepsError] = useState<string | null>(null);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
+  const [isTogglingMcp, setIsTogglingMcp] = useState(false);
+  const [mcpError, setMcpError] = useState<string | null>(null);
 
   const setToolInstalling = useCallback(
     (tool: DependencyTool, value: boolean) => {
@@ -396,6 +407,140 @@ export function WorkspacePage() {
       });
     },
     [],
+  );
+
+  // Statut temps réel du serveur MCP local + notifications playlists MCP
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    let active = true;
+    let unlistenMcp: (() => void) | null = null;
+    let unlistenPlaylists: (() => void) | null = null;
+
+    getMcpStatus()
+      .then((status) => {
+        if (active) setMcpStatus(status);
+      })
+      .catch(() => {
+        // Non-blocking startup read
+      });
+
+    subscribeToMcpStatus((status) => {
+      if (active) setMcpStatus(status);
+    })
+      .then((fn) => {
+        if (!active) fn();
+        else unlistenMcp = fn;
+      })
+      .catch(() => {});
+
+    subscribeToPlaylistsUpdated((evt) => {
+      if (!active) return;
+      const msg =
+        evt.reason === "created"
+          ? "Nouvelle playlist créée via MCP"
+          : evt.reason === "reordered"
+            ? "Ordre d'une playlist mis à jour via MCP"
+            : "Playlist mise à jour via MCP";
+      setToast({
+        id: Date.now(),
+        message: msg,
+        actionLabel: "Voir",
+        onAction: () => {
+          playlistsState.setSelectedPlaylistId(evt.playlistId);
+          setActiveView("playlists");
+        },
+      });
+    })
+      .then((fn) => {
+        if (!active) fn();
+        else unlistenPlaylists = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (unlistenMcp) unlistenMcp();
+      if (unlistenPlaylists) unlistenPlaylists();
+    };
+  }, [playlistsState.setSelectedPlaylistId]);
+
+  // Synchronisation automatique et non bloquante de la bibliothèque vers l'index MCP
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    const timer = window.setTimeout(() => {
+      void syncMcpLibrarySnapshot(library.tracks).catch(() => {
+        // Non-blocking background snapshot sync
+      });
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [library.tracks]);
+
+  const handleToggleMcpServer = useCallback(
+    async (enable: boolean) => {
+      if (!isTauriEnvironment() || isTogglingMcp) return;
+      setMcpError(null);
+      setIsTogglingMcp(true);
+      try {
+        if (enable) {
+          await syncMcpLibrarySnapshot(library.tracks);
+          const next = await startMcpServer();
+          setMcpStatus(next);
+          showToast(
+            `Serveur MCP démarré sur 127.0.0.1:${next.port ?? 47832}`,
+          );
+        } else {
+          const next = await stopMcpServer();
+          setMcpStatus(next);
+          showToast("Serveur MCP arrêté");
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof err === "string"
+              ? err
+              : "Impossible de modifier l'état du serveur MCP.";
+        setMcpError(msg);
+      } finally {
+        setIsTogglingMcp(false);
+      }
+    },
+    [isTogglingMcp, library.tracks, showToast],
+  );
+
+  const handleDisconnectMcpClient = useCallback(
+    async (sessionId: string) => {
+      if (!isTauriEnvironment()) return;
+      setMcpError(null);
+      try {
+        const next = await disconnectMcpClient(sessionId);
+        setMcpStatus(next);
+        showToast("Client MCP déconnecté");
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof err === "string"
+              ? err
+              : "Impossible de déconnecter le client MCP.";
+        setMcpError(msg);
+      }
+    },
+    [showToast],
+  );
+
+  const handleCopyMcpConfig = useCallback(
+    (snippet: string) => {
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard
+          .writeText(snippet)
+          .then(() => showToast("Configuration MCP copiée dans le presse-papiers"))
+          .catch(() => setMcpError("Impossible de copier dans le presse-papiers."));
+      }
+    },
+    [showToast],
   );
 
   const buildExportToastAction = useCallback(
@@ -1111,6 +1256,14 @@ export function WorkspacePage() {
             onRemoveManagedDependency={(tool) =>
               void handleRemoveManagedDependency(tool)
             }
+            mcpStatus={mcpStatus}
+            isTogglingMcp={isTogglingMcp}
+            mcpError={mcpError}
+            onToggleMcpServer={(enable) => void handleToggleMcpServer(enable)}
+            onDisconnectMcpClient={(sessionId) =>
+              void handleDisconnectMcpClient(sessionId)
+            }
+            onCopyMcpConfig={handleCopyMcpConfig}
             appVersion={health?.version ?? "0.5.0"}
           />
         )}

@@ -27,12 +27,14 @@ import type {
   LibraryIndexFormat,
   M3u8ExportResult,
   M3u8TargetMode,
+  McpServerStatus,
   ManualExportInput,
   ManualExportResult,
   MetadataLookupResult,
   PipelineProgressEvent,
   Playlist,
   PlaylistTrackInput,
+  PlaylistsUpdatedEvent,
   QuickSearchSource,
   RuntimeDependenciesStatus,
   RuntimeDependencyUpdates,
@@ -50,6 +52,8 @@ const PIPELINE_PROGRESS_EVENT = "pipeline://progress";
 const PIPELINE_PROGRESS_BATCH_EVENT = "pipeline://progress-batch";
 const TRACK_ARTWORKS_EVENT = "tracks://artworks";
 const DEPS_PROGRESS_EVENT = "deps://progress";
+const MCP_STATUS_CHANGED_EVENT = "mcp-status-changed";
+const PLAYLISTS_UPDATED_EVENT = "playlists-updated";
 
 export function isTauriEnvironment(): boolean {
   return isTauri();
@@ -420,6 +424,67 @@ export async function openPlaylistExportDirDialog(): Promise<string | null> {
   });
   const normalized = normalizeDialogResult(result);
   return normalized[0] ?? null;
+}
+
+export async function startMcpServer(port?: number): Promise<McpServerStatus> {
+  return invoke<McpServerStatus>("start_mcp_server", {
+    port: port ?? undefined,
+  });
+}
+
+export async function stopMcpServer(): Promise<McpServerStatus> {
+  return invoke<McpServerStatus>("stop_mcp_server");
+}
+
+export async function getMcpStatus(): Promise<McpServerStatus> {
+  return invoke<McpServerStatus>("get_mcp_status");
+}
+
+export async function disconnectMcpClient(
+  sessionId: string,
+): Promise<McpServerStatus> {
+  return invoke<McpServerStatus>("disconnect_mcp_client", { sessionId });
+}
+
+export async function syncMcpLibrarySnapshot(
+  tracks: AudioTrackItem[],
+): Promise<number> {
+  if (!isTauri()) return tracks.length;
+  return invoke<number>("sync_mcp_library_snapshot", { tracks });
+}
+
+export async function subscribeToMcpStatus(
+  onStatus: (status: McpServerStatus) => void,
+): Promise<() => void> {
+  if (!isTauri()) {
+    return () => {};
+  }
+  const unlisten = await listen<McpServerStatus>(
+    MCP_STATUS_CHANGED_EVENT,
+    (event) => {
+      if (event.payload) {
+        onStatus(event.payload);
+      }
+    },
+  );
+  return unlisten;
+}
+
+export async function subscribeToPlaylistsUpdated(
+  onUpdated: (payload: PlaylistsUpdatedEvent) => void,
+): Promise<() => void> {
+  if (!isTauri()) {
+    return () => {};
+  }
+  const unlisten = await listen<PlaylistsUpdatedEvent>(
+    PLAYLISTS_UPDATED_EVENT,
+    (event) => {
+      if (event.payload) {
+        onUpdated(event.payload);
+      }
+    },
+  );
+  return unlisten;
 }
 
 export async function exitApp(): Promise<void> {

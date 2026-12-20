@@ -11,7 +11,6 @@ import {
   Settings,
   Sparkles,
   Tag,
-  Wand2,
   X,
 } from "lucide-react";
 import {
@@ -45,34 +44,21 @@ interface AiPlaylistGeneratorModalProps {
   onGoToLibrary: () => void;
 }
 
-const PROMPT_EXAMPLES: ReadonlyArray<{ label: string; prompt: string }> = [
-  {
-    label: "Soirée énergie",
-    prompt:
-      "Playlist dynamique pour une soirée énergique, progression fluide et morceaux entraînants.",
-  },
-  {
-    label: "Chill fin de nuit",
-    prompt:
-      "Ambiance chill et planante pour une fin de nuit calme, tempos posés et sonorités douces.",
-  },
-  {
-    label: "Focus sans paroles",
-    prompt:
-      "Sélection idéale pour travailler et rester concentré, de préférence instrumentale ou minimaliste.",
-  },
-];
-
 const PROMPT_GENRES: ReadonlyArray<string> = [
   "Pop",
   "Hip-Hop / Rap",
   "R&B / Soul",
   "Électro / House",
+  "Techno / Drum & Bass",
   "Rock",
+  "Metal / Punk",
   "Jazz",
+  "Funk / Disco",
   "Classique / Bandes originales",
+  "Variété française / Chanson",
   "Reggaeton / Latino",
   "Afrobeats / Dancehall",
+  "K-Pop / J-Pop",
   "Chill / Lo-Fi",
 ];
 
@@ -451,28 +437,8 @@ export function AiPlaylistGeneratorModal({
                 className="modal-field-solid w-full resize-none rounded-[14px] px-3.5 py-2.5 text-[13px] leading-relaxed text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 disabled:opacity-60"
               />
 
-              {/* 3 Quick Example Chips + Scrollable 10-Genre Picker */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="mr-1 text-[11px] font-medium text-muted">
-                  Exemples :
-                </span>
-                {PROMPT_EXAMPLES.map((example) => (
-                  <button
-                    key={example.label}
-                    type="button"
-                    disabled={isGenerating}
-                    onClick={() => {
-                      setPrompt(example.prompt);
-                      setErrorMessage(null);
-                      promptInputRef.current?.focus();
-                    }}
-                    className="modal-subcard-solid inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium text-primary transition-all hover:border-sky-400/50 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <Wand2 className="h-3 w-3 text-sky-400" />
-                    <span>{example.label}</span>
-                  </button>
-                ))}
-
+              {/* Left-aligned Scrollable Genre Picker */}
+              <div className="flex items-center justify-start pt-0.5">
                 <div className="relative">
                   <button
                     ref={genreButtonRef}
@@ -497,8 +463,8 @@ export function AiPlaylistGeneratorModal({
                     (() => {
                       const rect =
                         genreButtonRef.current?.getBoundingClientRect();
-                      const menuWidth = 232;
-                      const menuMaxHeight = 224;
+                      const menuWidth = 256;
+                      const menuMaxHeight = 236;
                       const openUp = rect
                         ? window.innerHeight - rect.bottom <
                             menuMaxHeight + 12 && rect.top > menuMaxHeight + 12
@@ -524,7 +490,7 @@ export function AiPlaylistGeneratorModal({
                           role="listbox"
                           aria-label="Choisir un genre musical"
                           style={{ top, left, width: menuWidth }}
-                          className={`modal-surface-solid custom-scrollbar fixed z-[60] max-h-56 overflow-y-auto rounded-[14px] p-1.5 ${
+                          className={`modal-surface-solid custom-scrollbar fixed z-[60] max-h-[236px] overflow-y-auto rounded-[14px] p-1.5 ${
                             openUp ? "origin-bottom-left" : "origin-top-left"
                           }`}
                         >

@@ -1423,8 +1423,8 @@ export function SettingsView({
                 </div>
                 <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
                   Mode agentique : permet à un agent IA externe (Antigravity,
-                  Cursor, LM Studio…) de piloter TagCrate et de faire le tri à
-                  votre place.
+                  Claude Desktop, Claude Code, Cursor, Hermes…) de piloter
+                  TagCrate et de faire le tri à votre place.
                 </p>
               </div>
 
@@ -1467,8 +1467,8 @@ export function SettingsView({
                         : "Activer le serveur MCP local (127.0.0.1)"}
                   </p>
                   <p className="truncate text-[11px] text-secondary">
-                    Streamable HTTP local pour Antigravity, Cursor ou tout client
-                    MCP compatible
+                    Streamable HTTP local pour Antigravity, Claude, Cursor,
+                    Hermes ou tout client MCP compatible
                   </p>
                 </div>
                 <span
@@ -1593,7 +1593,7 @@ export function SettingsView({
                             : "text-secondary hover:text-primary"
                         }`}
                       >
-                        LM Studio / Cursor
+                        Standard MCP (url)
                       </button>
                     </div>
                   </div>
@@ -1666,7 +1666,7 @@ export function SettingsView({
                 className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
               >
                 <HelpCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>Comment connecter Antigravity ou LM Studio ?</span>
+                <span>Comment connecter un agent MCP ?</span>
                 <ChevronDown
                   className={`h-3.5 w-3.5 transition-transform ${
                     showMcpGuide ? "rotate-180" : ""
@@ -1685,19 +1685,23 @@ export function SettingsView({
                     <code className="text-primary">mcp_config.json</code>.
                   </p>
                   <p>
-                    <strong className="text-primary">LM Studio / Cursor</strong>{" "}
+                    <strong className="text-primary">
+                      Standard MCP (Claude Desktop, Claude Code, Cursor, Hermes…)
+                    </strong>{" "}
                     : choisissez le format{" "}
-                    <code className="text-primary">LM Studio / Cursor</code> (
+                    <code className="text-primary">Standard MCP (url)</code> (
                     <code className="text-primary">url</code>) puis collez le
-                    JSON dans <code className="text-primary">mcp.json</code>{" "}
-                    (LM Studio → <em>Integrations → Edit mcp.json</em>).
+                    JSON dans le fichier de configuration MCP de votre client (
+                    <code className="text-primary">mcp.json</code> /{" "}
+                    <code className="text-primary">claude_desktop_config.json</code>
+                    ).
                   </p>
                   <p>
                     <strong className="text-primary">
-                      Sans MCP avec LM Studio
+                      Sans serveur MCP
                     </strong>{" "}
-                    : pour générer des playlists directement sans activer ce
-                    serveur, utilisez simplement la carte{" "}
+                    : pour générer des playlists directement dans TagCrate sans
+                    activer ce connecteur, utilisez simplement la carte{" "}
                     <strong className="text-primary">
                       Assistant IA (Local &amp; API)
                     </strong>{" "}

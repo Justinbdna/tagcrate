@@ -432,6 +432,7 @@ export interface McpServerStatus {
   clients: McpClientInfo[];
   indexedTrackCount: number;
   configSnippet: string;
+  standardConfigSnippet?: string;
 }
 
 export interface PlaylistsUpdatedEvent {

@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Copy,
   Download,
-  FileSpreadsheet,
   FolderOpen,
   GripVertical,
   ListMusic,
@@ -23,7 +22,6 @@ import { toLocalAssetUrl } from "../../services/tauriBridge";
 import type {
   AudioTrackItem,
   KeyFormat,
-  LibraryIndexFormat,
   M3u8TargetMode,
   Playlist,
   PlaylistTrackInput,
@@ -63,7 +61,6 @@ interface PlaylistsViewProps {
     mode: M3u8TargetMode;
     chooseFolder?: boolean;
   }) => Promise<void>;
-  onExportLibraryIndex: (format: LibraryIndexFormat) => Promise<void>;
   onCreateAiPlaylist: (
     name: string,
     description: string | undefined,
@@ -130,7 +127,6 @@ export function PlaylistsView({
   onTransferTrack,
   onCreateAndTransferTrack,
   onExportM3u8,
-  onExportLibraryIndex,
   onCreateAiPlaylist,
   libraryTracks,
   isExporting,
@@ -894,7 +890,7 @@ export function PlaylistsView({
                   {exportMenuOpen && (
                     <div
                       role="menu"
-                      aria-label="Options d'export .m3u8 et index"
+                      aria-label="Options d'export .m3u8"
                       className="modal-surface origin-top-right absolute right-0 top-full z-40 mt-1.5 w-[268px] rounded-[16px] p-1.5"
                     >
                       <button
@@ -995,43 +991,6 @@ export function PlaylistsView({
                             <Download className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                             <span className="whitespace-nowrap">
                               Tout exporter ({playlists.length} playlists)
-                            </span>
-                          </button>
-                        </>
-                      )}
-
-                      {libraryTracks.length > 0 && (
-                        <>
-                          <div className="my-1 border-t border-[var(--content-divider)]" />
-                          <div className="px-3 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted">
-                            Index bibliothèque (MCP)
-                          </div>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setExportMenuOpen(false);
-                              void onExportLibraryIndex("json");
-                            }}
-                            className="flex w-full cursor-pointer items-center gap-2 rounded-[10px] px-3 py-1.5 text-left text-[12px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
-                          >
-                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                            <span className="whitespace-nowrap">
-                              Exporter l&apos;index JSON
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setExportMenuOpen(false);
-                              void onExportLibraryIndex("csv");
-                            }}
-                            className="flex w-full cursor-pointer items-center gap-2 rounded-[10px] px-3 py-1.5 text-left text-[12px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
-                          >
-                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                            <span className="whitespace-nowrap">
-                              Exporter l&apos;index CSV
                             </span>
                           </button>
                         </>

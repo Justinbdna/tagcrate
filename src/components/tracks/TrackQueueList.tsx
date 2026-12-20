@@ -35,7 +35,6 @@ import { formatKeyBadge } from "../../utils/musicalKey";
 
 interface TrackQueueListProps {
   tracks: AudioTrackItem[];
-  duplicateGroups: DuplicateGroup[];
   duplicateGroupByTrackId: ReadonlyMap<string, DuplicateGroup>;
   onOpenDuplicates: (groupKey?: string) => void;
   onRemoveTrack: (id: string) => void;
@@ -54,6 +53,73 @@ interface TrackQueueListProps {
   playlists?: Playlist[];
   onAddTracksToPlaylist?: (playlistId: string, tracks: AudioTrackItem[]) => void;
   onCreatePlaylistAndAddTracks?: (name: string, tracks: AudioTrackItem[]) => void;
+}
+
+const frenchPlural = new Intl.PluralRules("fr-FR");
+
+function formatSelectionCount(count: number): string {
+  return `${count} ${frenchPlural.select(count) === "one" ? "sélection" : "sélections"}`;
+}
+
+interface RoundedCheckboxProps {
+  checked: boolean;
+  indeterminate?: boolean;
+  onChange: () => void;
+  ariaLabel: string;
+}
+
+function RoundedCheckbox({
+  checked,
+  indeterminate = false,
+  onChange,
+  ariaLabel,
+}: RoundedCheckboxProps) {
+  const isActive = checked || indeterminate;
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={indeterminate ? "mixed" : checked}
+      aria-label={ariaLabel}
+      onClick={onChange}
+      className={`flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border transition-all duration-150 active:scale-[0.92] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/65 focus-visible:ring-offset-1 focus-visible:ring-offset-transparent ${
+        isActive
+          ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white shadow-[0_1px_4px_var(--accent-glow)]"
+          : "border-[var(--content-border)] bg-[var(--content-card-bg)] text-transparent hover:border-[var(--accent-primary)]/60 hover:bg-[var(--content-card-hover)]"
+      }`}
+    >
+      {indeterminate && !checked ? (
+        <svg
+          viewBox="0 0 12 12"
+          fill="none"
+          aria-hidden="true"
+          className="h-2.5 w-2.5"
+        >
+          <path
+            d="M2.5 6H9.5"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      ) : checked ? (
+        <svg
+          viewBox="0 0 12 12"
+          fill="none"
+          aria-hidden="true"
+          className="h-2.5 w-2.5"
+        >
+          <path
+            d="M2.25 6.25L4.75 8.75L9.75 3.5"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ) : null}
+    </button>
+  );
 }
 
 function getHumanReviewSubline(track: AudioTrackItem): string {
@@ -176,12 +242,10 @@ const TrackQueueRow = memo(function TrackQueueRow({
       }`}
     >
       <div className="flex items-center justify-center gap-1.5">
-        <input
-          type="checkbox"
+        <RoundedCheckbox
           checked={isSelected}
           onChange={() => onToggleSelect(track.id)}
-          aria-label={`Sélectionner ${track.fileName}`}
-          className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-sky-500"
+          ariaLabel={`Sélectionner ${track.fileName}`}
         />
         <span className="numeric-tabular w-5 text-center text-[11.5px] font-medium text-muted">
           {index + 1}
@@ -364,7 +428,6 @@ const TrackQueueRow = memo(function TrackQueueRow({
 
 export function TrackQueueList({
   tracks,
-  duplicateGroups,
   duplicateGroupByTrackId,
   onOpenDuplicates,
   onRemoveTrack,
@@ -514,6 +577,9 @@ export function TrackQueueList({
   const allFilteredSelected =
     filteredTracks.length > 0 &&
     filteredTracks.every((t) => selectedTrackIds.has(t.id));
+  const someFilteredSelected =
+    !allFilteredSelected &&
+    filteredTracks.some((t) => selectedTrackIds.has(t.id));
 
   const selectedTracks = useMemo(
     () => tracks.filter((t) => selectedTrackIds.has(t.id)),
@@ -646,9 +712,9 @@ export function TrackQueueList({
         {/* Quick queue actions */}
         <div className="flex flex-wrap items-center gap-1.5">
           {selectedTracks.length > 0 && onAddTracksToPlaylist && (
-            <div className="flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/12 py-0.5 pl-2.5 pr-1">
+            <div className="flex items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/12 py-0.5 pl-3 pr-1">
               <span className="numeric-tabular whitespace-nowrap text-[11.5px] font-semibold text-primary">
-                {selectedTracks.length} sélect.
+                {formatSelectionCount(selectedTracks.length)}
               </span>
               <button
                 type="button"
@@ -673,30 +739,6 @@ export function TrackQueueList({
               </button>
             </div>
           )}
-          {duplicateGroups.length > 0 && (() => {
-            const hasMultiples = duplicateGroups.some(
-              (group) => group.trackIds.length >= 3,
-            );
-            return (
-              <button
-                type="button"
-                onClick={() => onOpenDuplicates(duplicateGroups[0]?.groupKey)}
-                disabled={isBusy}
-                title={
-                  hasMultiples
-                    ? "Ouvrir le Comparateur audio A/B pour arbitrer les doublons et multiples détectés"
-                    : "Ouvrir le Comparateur audio A/B pour arbitrer les doublons détectés"
-                }
-                className="badge-duplicate flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-semibold transition-transform hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                <span>
-                  {hasMultiples ? "Multiples" : "Doublons"} (
-                  {duplicateGroups.length})
-                </span>
-              </button>
-            );
-          })()}
           <button
             type="button"
             onClick={onPickFolder}
@@ -733,12 +775,11 @@ export function TrackQueueList({
       {/* Column Headers */}
       <div className="grid grid-cols-[54px_minmax(0,1fr)_70px_78px_106px_124px] items-center gap-3 border-b border-[var(--content-divider)] px-5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted">
         <div className="flex items-center justify-center gap-1.5">
-          <input
-            type="checkbox"
+          <RoundedCheckbox
             checked={allFilteredSelected}
+            indeterminate={someFilteredSelected}
             onChange={handleToggleSelectAllVisible}
-            aria-label="Sélectionner toutes les pistes affichées"
-            className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-sky-500"
+            ariaLabel="Sélectionner toutes les pistes affichées"
           />
           <span className="w-5 text-center">#</span>
         </div>

@@ -26,9 +26,10 @@ use crate::models::{
     TrackCandidate,
 };
 use crate::tagger::rules::{
-    ParsedTrackQuery, RawMetadataInput, build_search_query, clean_filename_stem,
-    detect_protected_keyword, extract_primary_artist, normalize_apostrophes, normalize_for_match,
-    normalize_track_metadata, split_artist_title, strip_feat_from_title,
+    ParsedTrackQuery, RawMetadataInput, album_release_score_adjustment, build_search_query,
+    clean_filename_stem, detect_protected_keyword, extract_primary_artist,
+    is_compilation_artist_value, looks_like_multi_artist_compilation_album, normalize_apostrophes,
+    normalize_for_match, normalize_track_metadata, split_artist_title, strip_feat_from_title,
 };
 
 pub const ITUNES_SEARCH_URL: &str = "https://itunes.apple.com/search";
@@ -240,6 +241,31 @@ fn is_distinctive_title(title: &str) -> bool {
     char_len >= 8 || word_count >= 3
 }
 
+fn is_multi_artist_compilation_track(candidate: &ItunesTrack) -> bool {
+    let primary_artist = candidate
+        .artist_name
+        .as_deref()
+        .map(extract_primary_artist)
+        .unwrap_or_default();
+
+    if let Some(col_artist) = candidate
+        .collection_artist_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if is_compilation_artist_value(col_artist) {
+            return true;
+        }
+        return false;
+    }
+
+    candidate
+        .collection_name
+        .as_deref()
+        .is_some_and(|alb| looks_like_multi_artist_compilation_album(alb, &primary_artist))
+}
+
 fn score_candidate(
     candidate: &ItunesTrack,
     artist_hint: Option<&str>,
@@ -265,24 +291,22 @@ fn score_candidate(
     let title_score = token_overlap_score(title_hint, cand_title)
         .max(token_overlap_score(title_hint, &stripped_cand_title));
 
-    let non_compilation_bonus = if candidate
-        .collection_artist_name
-        .as_deref()
-        .map(|s| !s.eq_ignore_ascii_case("Various Artists"))
-        .unwrap_or(true)
-    {
-        0.03
-    } else {
-        0.0
-    };
+    let primary_cand_artist = extract_primary_artist(cand_artist);
+    let release_adj = album_release_score_adjustment(
+        candidate.collection_artist_name.as_deref(),
+        candidate.collection_name.as_deref(),
+        &primary_cand_artist,
+        false,
+    );
 
     match (artist_hint, album_hint) {
         (Some(artist), _) => {
-            let primary_cand_artist = extract_primary_artist(cand_artist);
             let mut artist_score = token_overlap_score(artist, cand_artist)
                 .max(token_overlap_score(artist, &primary_cand_artist));
 
-            if let Some(col_artist) = candidate.collection_artist_name.as_deref() {
+            if let Some(col_artist) = candidate.collection_artist_name.as_deref()
+                && !is_compilation_artist_value(col_artist)
+            {
                 let primary_col = extract_primary_artist(col_artist);
                 artist_score = artist_score
                     .max(token_overlap_score(artist, col_artist))
@@ -293,7 +317,7 @@ fn score_candidate(
                 return -1.0;
             }
 
-            let mut total = title_score * 0.62 + artist_score * 0.35 + non_compilation_bonus;
+            let mut total = title_score * 0.62 + artist_score * 0.35 + release_adj;
             if let Some(album) = album_hint
                 && token_overlap_score(album, cand_album) >= 0.70
             {
@@ -306,13 +330,13 @@ fn score_candidate(
             if title_score < 0.85 || album_score < 0.75 {
                 return -1.0;
             }
-            title_score * 0.60 + album_score * 0.38 + non_compilation_bonus
+            title_score * 0.60 + album_score * 0.38 + release_adj
         }
         (None, None) => {
             if !is_distinctive_title(title_hint) || title_score < 0.99 {
                 return -1.0;
             }
-            title_score * 0.85 + non_compilation_bonus
+            title_score * 0.85 + release_adj
         }
     }
 }
@@ -356,8 +380,15 @@ fn pick_best_candidate(
         }
     }
 
+    // Lorsqu'au moins un album studio / EP / single de l'artiste principal existe,
+    // écarter les compilations multi-artistes (Various Artists).
+    let has_non_compilation = scored
+        .iter()
+        .any(|(_, track)| !is_multi_artist_compilation_track(track));
+
     scored
         .into_iter()
+        .filter(|(_, track)| !has_non_compilation || !is_multi_artist_compilation_track(track))
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, track)| track)
 }
@@ -572,38 +603,36 @@ fn soft_candidate_score(candidate: &ItunesTrack, parsed: &ParsedTrackQuery) -> f
     let combined_cand = format!("{cand_artist} {stripped_cand_title}");
     let combined_score = token_overlap_score(&parsed.search_term, &combined_cand);
 
-    let non_comp_bonus = if candidate
-        .collection_artist_name
-        .as_deref()
-        .map(|s| !s.eq_ignore_ascii_case("Various Artists"))
-        .unwrap_or(true)
-    {
-        0.02
-    } else {
-        0.0
-    };
+    let primary_cand_artist = extract_primary_artist(cand_artist);
+    let release_adj = album_release_score_adjustment(
+        candidate.collection_artist_name.as_deref(),
+        candidate.collection_name.as_deref(),
+        &primary_cand_artist,
+        false,
+    );
 
     let mut score = if let Some(artist) = parsed.artist_hint.as_deref() {
-        let primary_cand_artist = extract_primary_artist(cand_artist);
         let mut artist_score = token_overlap_score(artist, cand_artist)
             .max(token_overlap_score(artist, &primary_cand_artist));
 
-        if let Some(col_artist) = candidate.collection_artist_name.as_deref() {
+        if let Some(col_artist) = candidate.collection_artist_name.as_deref()
+            && !is_compilation_artist_value(col_artist)
+        {
             let primary_col = extract_primary_artist(col_artist);
             artist_score = artist_score
                 .max(token_overlap_score(artist, col_artist))
                 .max(token_overlap_score(artist, &primary_col));
         }
 
-        let mut base = title_score * 0.60 + artist_score * 0.35 + non_comp_bonus;
+        let mut base = title_score * 0.60 + artist_score * 0.35;
         if let Some(album) = parsed.album_hint.as_deref()
             && token_overlap_score(album, cand_album) >= 0.70
         {
             base += 0.05;
         }
-        base.max(combined_score * 0.90)
+        base.max(combined_score * 0.90) + release_adj
     } else {
-        title_score.max(combined_score) + non_comp_bonus * 0.5
+        title_score.max(combined_score) + release_adj
     };
 
     if detect_protected_keyword(cand_title).is_some()
@@ -1302,5 +1331,88 @@ mod tests {
             .expect("different storefront should fetch cleanly");
         assert_eq!(third, vec![111_222]);
         assert_eq!(network_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn penalizes_various_artists_compilations_for_lady_gaga_and_tony_bennett() {
+        // 1. Lady Gaga — Do What U Want : une compilation Various Artists remonte en premier,
+        // mais l'album studio / single de Lady Gaga doit l'emporter.
+        let va_gaga = ItunesTrack {
+            collection_artist_name: Some("Various Artists".into()),
+            ..sample_track(
+                "Lady Gaga",
+                "Do What U Want",
+                "NOW That's What I Call Music! 49",
+                "Pop",
+            )
+        };
+        let studio_gaga = sample_track(
+            "Lady Gaga",
+            "Do What U Want (feat. Christina Aguilera)",
+            "Do What U Want - Single",
+            "Pop",
+        );
+
+        let parsed_gaga = build_search_query(
+            Path::new("01 Do What U Want (Non R. Kelly Version).m4a"),
+            &ExistingTrackTags {
+                artist: Some("Lady Gaga".into()),
+                title: Some("Do What U Want".into()),
+                ..Default::default()
+            },
+        );
+        let best_gaga = pick_best_candidate(vec![va_gaga.clone(), studio_gaga.clone()], &parsed_gaga)
+            .expect("studio/single candidate should win");
+        let meta_gaga = build_lookup_result(parsed_gaga.clone(), Some(("US", best_gaga)), Vec::new())
+            .metadata
+            .expect("metadata expected");
+        assert_eq!(meta_gaga.album_artist, "Lady Gaga");
+        assert!(!meta_gaga.is_compilation);
+        assert_eq!(meta_gaga.album, "Do What U Want - Single");
+
+        // En mode fallback aussi, le single/album studio doit être classé au-dessus de Various Artists
+        let ranked_gaga = rank_fallback_candidates(
+            vec![("US", va_gaga), ("US", studio_gaga)],
+            &parsed_gaga,
+            MAX_FALLBACK_CANDIDATES,
+        );
+        assert_eq!(ranked_gaga[0].album_artist, "Lady Gaga");
+        assert!(!ranked_gaga[0].is_compilation);
+
+        // 2. Tony Bennett — The Lady Is A Tramp (Ft. Lady Gaga) : Duets II doit battre Various Artists
+        let va_bennett = ItunesTrack {
+            collection_artist_name: Some("Various Artists".into()),
+            ..sample_track(
+                "Tony Bennett & Lady Gaga",
+                "The Lady Is a Tramp",
+                "Jazz Duets Hits 2012",
+                "Jazz",
+            )
+        };
+        let studio_bennett = ItunesTrack {
+            collection_artist_name: Some("Tony Bennett".into()),
+            ..sample_track(
+                "Tony Bennett & Lady Gaga",
+                "The Lady Is a Tramp",
+                "Duets II",
+                "Jazz",
+            )
+        };
+        let parsed_bennett = build_search_query(
+            Path::new("01 The Lady Is A Tramp (Ft. Lady Gaga).flac"),
+            &ExistingTrackTags {
+                artist: Some("Tony Bennett & Lady Gaga".into()),
+                ..Default::default()
+            },
+        );
+        let best_bennett =
+            pick_best_candidate(vec![va_bennett, studio_bennett], &parsed_bennett)
+                .expect("Duets II should beat Various Artists compilation");
+        let meta_bennett = build_lookup_result(parsed_bennett, Some(("US", best_bennett)), Vec::new())
+            .metadata
+            .expect("metadata expected");
+        assert_eq!(meta_bennett.album_artist, "Tony Bennett");
+        assert!(!meta_bennett.is_compilation);
+        assert_eq!(meta_bennett.album, "Duets II");
     }
 }

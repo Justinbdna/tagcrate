@@ -77,6 +77,7 @@ pub struct McpServerStatus {
     pub clients: Vec<McpClientInfo>,
     pub indexed_track_count: usize,
     pub config_snippet: String,
+    pub standard_config_snippet: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -326,6 +327,7 @@ impl McpSharedCore {
         let display_port = port.unwrap_or(DEFAULT_MCP_PORT);
         let url = port.map(|p| format!("http://127.0.0.1:{p}/mcp"));
         let config_snippet = build_antigravity_config_snippet(display_port);
+        let standard_config_snippet = build_standard_mcp_config_snippet(display_port);
 
         let mut clients: Vec<McpClientInfo> = self
             .sessions
@@ -351,6 +353,7 @@ impl McpSharedCore {
             clients,
             indexed_track_count,
             config_snippet,
+            standard_config_snippet,
         }
     }
 
@@ -568,6 +571,17 @@ pub fn build_antigravity_config_snippet(port: u16) -> String {
         "mcpServers": {
             "tagcrate": {
                 "serverUrl": format!("http://127.0.0.1:{port}/mcp")
+            }
+        }
+    }))
+    .unwrap_or_default()
+}
+
+pub fn build_standard_mcp_config_snippet(port: u16) -> String {
+    serde_json::to_string_pretty(&json!({
+        "mcpServers": {
+            "tagcrate": {
+                "url": format!("http://127.0.0.1:{port}/mcp")
             }
         }
     }))
@@ -1844,5 +1858,36 @@ mod tests {
         assert!(after_stop.is_err(), "server socket must be closed after stop");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generates_distinct_antigravity_and_lmstudio_cursor_mcp_snippets() {
+        let antigravity_raw = build_antigravity_config_snippet(47832);
+        let antigravity_json: Value =
+            serde_json::from_str(&antigravity_raw).expect("valid antigravity json");
+        assert_eq!(
+            antigravity_json["mcpServers"]["tagcrate"]["serverUrl"],
+            "http://127.0.0.1:47832/mcp"
+        );
+        assert!(antigravity_json["mcpServers"]["tagcrate"].get("url").is_none());
+
+        let standard_raw = build_standard_mcp_config_snippet(47832);
+        let standard_json: Value =
+            serde_json::from_str(&standard_raw).expect("valid lm studio / cursor json");
+        assert_eq!(
+            standard_json["mcpServers"]["tagcrate"]["url"],
+            "http://127.0.0.1:47832/mcp"
+        );
+        assert!(
+            standard_json["mcpServers"]["tagcrate"]
+                .get("serverUrl")
+                .is_none()
+        );
+
+        let runtime = McpRuntimeState::default();
+        let status = runtime.get_status();
+        assert!(!status.active);
+        assert_eq!(status.config_snippet, antigravity_raw);
+        assert_eq!(status.standard_config_snippet, standard_raw);
     }
 }

@@ -11,7 +11,11 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::models::{MetadataSource, TrackCandidate};
-use crate::tagger::rules::{RawMetadataInput, normalize_for_match, normalize_track_metadata};
+use crate::tagger::rules::{
+    RawMetadataInput, album_release_score_adjustment, extract_primary_artist,
+    is_compilation_artist_value, looks_like_artist_retrospective_album,
+    looks_like_multi_artist_compilation_album, normalize_for_match, normalize_track_metadata,
+};
 
 const MUSICBRAINZ_RECORDING_URL: &str = "https://musicbrainz.org/ws/2/recording/";
 const COVER_ART_ARCHIVE_BASE: &str = "https://coverartarchive.org/release";
@@ -52,12 +56,25 @@ struct MbArtist {
 }
 
 #[derive(Debug, Deserialize)]
+struct MbReleaseGroup {
+    #[serde(rename = "primary-type")]
+    primary_type: Option<String>,
+    #[serde(rename = "secondary-types", default)]
+    secondary_types: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct MbRelease {
     id: Option<String>,
     title: Option<String>,
+    status: Option<String>,
     date: Option<String>,
     #[serde(rename = "track-count")]
     track_count: Option<u32>,
+    #[serde(rename = "artist-credit", default)]
+    artist_credit: Vec<MbArtistCredit>,
+    #[serde(rename = "release-group")]
+    release_group: Option<MbReleaseGroup>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,26 +161,107 @@ fn best_tag_genre(tags: &[MbTag]) -> Option<String> {
         .map(|(_, name)| name.to_string())
 }
 
-fn score_mb_candidate(query: &str, artist: &str, title: &str, api_score: Option<u32>) -> f32 {
+fn score_mb_release(release: &MbRelease, primary_artist: &str) -> i32 {
+    let mut score = 0i32;
+    let rel_artist = join_artist_credits(&release.artist_credit);
+    let title = release.title.as_deref().unwrap_or("");
+    let is_va_artist = rel_artist
+        .as_deref()
+        .is_some_and(is_compilation_artist_value);
+
+    let secondary_types: Vec<String> = release
+        .release_group
+        .as_ref()
+        .map(|rg| {
+            rg.secondary_types
+                .iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_rg_compilation = secondary_types.iter().any(|s| s == "compilation");
+    let is_rg_soundtrack = secondary_types.iter().any(|s| s == "soundtrack");
+
+    if is_va_artist || looks_like_multi_artist_compilation_album(title, primary_artist) {
+        score -= 80;
+    } else {
+        score += 30;
+    }
+
+    if is_rg_compilation {
+        score -= if is_va_artist { 40 } else { 18 };
+    } else if is_rg_soundtrack && is_va_artist {
+        score -= 30;
+    } else if let Some(primary_type) = release
+        .release_group
+        .as_ref()
+        .and_then(|rg| rg.primary_type.as_deref())
+        && matches!(
+            primary_type.to_ascii_lowercase().as_str(),
+            "album" | "ep" | "single"
+        )
+        && secondary_types.is_empty()
+    {
+        score += 25;
+    }
+
+    if looks_like_artist_retrospective_album(title) {
+        score -= 10;
+    }
+
+    if release
+        .status
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("official"))
+    {
+        score += 12;
+    }
+
+    if release.date.is_some() && release.id.is_some() {
+        score += 10;
+    }
+
+    score
+}
+
+fn select_best_release<'a>(releases: &'a [MbRelease], primary_artist: &str) -> Option<&'a MbRelease> {
+    releases
+        .iter()
+        .max_by_key(|r| score_mb_release(r, primary_artist))
+}
+
+fn score_mb_candidate(
+    query: &str,
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+    collection_artist: Option<&str>,
+    is_compilation: bool,
+    api_score: Option<u32>,
+) -> f32 {
     let api_norm = api_score.map(|s| (s as f32 / 100.0).clamp(0.0, 1.0));
     let norm_query = normalize_for_match(query);
     let norm_cand = normalize_for_match(&format!("{artist} {title}"));
-    if norm_query.is_empty() || norm_cand.is_empty() {
-        return api_norm.unwrap_or(0.5);
-    }
-
-    let q_tokens: Vec<&str> = norm_query.split_whitespace().collect();
-    let c_tokens: Vec<&str> = norm_cand.split_whitespace().collect();
-    let matched = q_tokens
-        .iter()
-        .filter(|tok| c_tokens.contains(tok))
-        .count();
-    let recall = matched as f32 / q_tokens.len().max(1) as f32;
-    let combined = match api_norm {
-        Some(a) => a * 0.55 + recall * 0.45,
-        None => recall,
+    let base = if norm_query.is_empty() || norm_cand.is_empty() {
+        api_norm.unwrap_or(0.5)
+    } else {
+        let q_tokens: Vec<&str> = norm_query.split_whitespace().collect();
+        let c_tokens: Vec<&str> = norm_cand.split_whitespace().collect();
+        let matched = q_tokens
+            .iter()
+            .filter(|tok| c_tokens.contains(tok))
+            .count();
+        let recall = matched as f32 / q_tokens.len().max(1) as f32;
+        match api_norm {
+            Some(a) => a * 0.55 + recall * 0.45,
+            None => recall,
+        }
+        .clamp(0.35, 0.95)
     };
-    combined.clamp(0.35, 0.95)
+
+    let primary = extract_primary_artist(artist);
+    let adj = album_release_score_adjustment(collection_artist, album, &primary, is_compilation);
+    (base + adj).clamp(0.15, 0.95)
 }
 
 /// Parse la réponse JSON de `/ws/2/recording/` MusicBrainz en candidats normalisés.
@@ -180,17 +278,16 @@ pub fn parse_musicbrainz_json(json: &str, query: &str) -> Result<Vec<TrackCandid
             continue;
         };
 
-        let best_release = rec
-            .releases
-            .iter()
-            .find(|r| r.date.is_some() && r.id.is_some())
-            .or_else(|| rec.releases.first());
+        let primary_artist = extract_primary_artist(&raw_artist);
+        let best_release = select_best_release(&rec.releases, &primary_artist);
 
         let raw_album = best_release
             .and_then(|r| r.title.as_deref())
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
+        let release_collection_artist =
+            best_release.and_then(|r| join_artist_credits(&r.artist_credit));
         let year = best_release.and_then(|r| extract_year(r.date.as_deref()));
         let track_total = best_release.and_then(|r| r.track_count);
         let artwork_url = best_release
@@ -204,7 +301,7 @@ pub fn parse_musicbrainz_json(json: &str, query: &str) -> Result<Vec<TrackCandid
         let normalized = normalize_track_metadata(RawMetadataInput {
             title: raw_title.to_string(),
             artist: raw_artist,
-            collection_artist: None,
+            collection_artist: release_collection_artist.clone(),
             album: raw_album,
             track_number: None,
             track_total,
@@ -217,7 +314,15 @@ pub fn parse_musicbrainz_json(json: &str, query: &str) -> Result<Vec<TrackCandid
             source: MetadataSource::MusicBrainz,
         });
 
-        let score = score_mb_candidate(query, &normalized.artist, &normalized.title, rec.score);
+        let score = score_mb_candidate(
+            query,
+            &normalized.artist,
+            &normalized.title,
+            Some(&normalized.album),
+            release_collection_artist.as_deref(),
+            normalized.is_compilation,
+            rec.score,
+        );
         candidates.push(TrackCandidate {
             title: normalized.title,
             artist: normalized.artist,
@@ -322,5 +427,61 @@ mod tests {
             cand.artwork_url.as_deref(),
             Some("https://coverartarchive.org/release/12345678-aaaa-bbbb-cccc-1234567890ab/front-1200")
         );
+    }
+
+    #[test]
+    fn prefers_artist_studio_release_over_various_artists_compilation() {
+        let sample = r#"{
+            "recordings": [
+                {
+                    "title": "The Lady Is a Tramp",
+                    "length": 198000,
+                    "score": 100,
+                    "artist-credit": [
+                        { "name": "Tony Bennett", "joinphrase": " & ", "artist": { "name": "Tony Bennett" } },
+                        { "name": "Lady Gaga", "artist": { "name": "Lady Gaga" } }
+                    ],
+                    "releases": [
+                        {
+                            "id": "va-comp-0001",
+                            "title": "NOW That's What I Call Jazz",
+                            "status": "Official",
+                            "date": "2012-03-01",
+                            "track-count": 20,
+                            "artist-credit": [
+                                { "name": "Various Artists", "artist": { "name": "Various Artists" } }
+                            ],
+                            "release-group": {
+                                "primary-type": "Album",
+                                "secondary-types": ["Compilation"]
+                            }
+                        },
+                        {
+                            "id": "duets-ii-0002",
+                            "title": "Duets II",
+                            "status": "Official",
+                            "date": "2011-09-20",
+                            "track-count": 17,
+                            "artist-credit": [
+                                { "name": "Tony Bennett", "artist": { "name": "Tony Bennett" } }
+                            ],
+                            "release-group": {
+                                "primary-type": "Album",
+                                "secondary-types": []
+                            }
+                        }
+                    ],
+                    "tags": [{ "name": "jazz", "count": 10 }]
+                }
+            ]
+        }"#;
+
+        let results = parse_musicbrainz_json(sample, "Tony Bennett The Lady Is a Tramp")
+            .expect("valid musicbrainz json");
+        assert_eq!(results.len(), 1);
+        let cand = &results[0];
+        assert_eq!(cand.album, "Duets II");
+        assert_eq!(cand.album_artist, "Tony Bennett");
+        assert!(!cand.is_compilation);
     }
 }

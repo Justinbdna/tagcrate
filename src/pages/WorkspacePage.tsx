@@ -1081,7 +1081,6 @@ export function WorkspacePage() {
               <>
                 <TrackQueueList
                   tracks={library.tracks}
-                  duplicateGroups={library.duplicateGroups}
                   duplicateGroupByTrackId={library.duplicateGroupByTrackId}
                   onOpenDuplicates={openDuplicateComparator}
                   onRemoveTrack={library.removeTrack}
@@ -1172,7 +1171,6 @@ export function WorkspacePage() {
             }}
             onCreateAndTransferTrack={handleCreateAndTransferTrack}
             onExportM3u8={handleExportPlaylistM3u8}
-            onExportLibraryIndex={handleExportLibraryIndex}
             onCreateAiPlaylist={async (name, description, tracks) => {
               const created = await playlistsState.createPlaylist(
                 name,
@@ -1282,6 +1280,8 @@ export function WorkspacePage() {
               void handleDisconnectMcpClient(sessionId)
             }
             onCopyMcpConfig={handleCopyMcpConfig}
+            libraryTrackCount={library.tracks.length}
+            onExportLibraryIndex={handleExportLibraryIndex}
             appVersion={health?.version ?? "0.5.0"}
           />
         )}
@@ -1317,7 +1317,7 @@ export function WorkspacePage() {
       <ToastNotification
         toast={toast}
         onClose={() => setToast(null)}
-        fullWidthCentered={isFocusMode}
+        hasBottomDock={activeView === "library" && library.tracks.length > 0}
       />
     </GlassShell>
   );

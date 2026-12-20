@@ -770,8 +770,27 @@ fn extract_balanced_json_object(raw: &str) -> Option<&str> {
     None
 }
 
+fn strip_think_blocks(raw: &str) -> String {
+    let mut current = raw.to_string();
+    loop {
+        let lower = current.to_ascii_lowercase();
+        let Some(start) = lower.find("<think>") else {
+            break;
+        };
+        if let Some(rel_end) = lower[start + 7..].find("</think>") {
+            let end = start + 7 + rel_end + 8;
+            current.replace_range(start..end, "");
+        } else {
+            current.truncate(start);
+            break;
+        }
+    }
+    current
+}
+
 fn parse_llm_proposal_json(raw_content: &str) -> Result<RawLlmProposal, String> {
-    let trimmed = raw_content.trim();
+    let stripped = strip_think_blocks(raw_content);
+    let trimmed = stripped.trim();
     if trimmed.is_empty() {
         return Err("Le modèle IA a renvoyé une réponse vide.".to_string());
     }
@@ -1536,5 +1555,139 @@ mod tests {
             selected_a.iter().any(|t| t.id == 1),
             "Daft Punk House track must be prioritized into truncated context"
         );
+    }
+
+    #[tokio::test]
+    async fn ai_generate_playlist_proposal_works_when_mcp_server_is_stopped() {
+        use crate::mcp::McpRuntimeState;
+        use crate::models::{AudioTrackItem, MetadataSource, TrackMetadata, TrackStatus};
+
+        // 1. Etat MCP arrete par defaut (serveur jamais demarre)
+        let mcp_state = McpRuntimeState::default();
+        assert!(!mcp_state.get_status().active);
+
+        // 2. Synchronisation du snapshot bibliotheque meme avec MCP OFF
+        let synced = mcp_state.sync_library_snapshot(&[
+            AudioTrackItem {
+                id: "track-1".to_string(),
+                source_path: "/tmp/isolated/lady-gaga-do-what-u-want.m4a".to_string(),
+                file_name: "01 Do What U Want.m4a".to_string(),
+                parent_folder: "/tmp/isolated".to_string(),
+                extension: "m4a".to_string(),
+                size_bytes: 5_000_000,
+                has_protected_keyword: false,
+                status: TrackStatus::Completed,
+                metadata: Some(TrackMetadata {
+                    title: "Do What U Want".to_string(),
+                    artist: "Lady Gaga".to_string(),
+                    album_artist: "Lady Gaga".to_string(),
+                    album: "ARTPOP".to_string(),
+                    track_number: Some(7),
+                    track_total: Some(15),
+                    disc_number: Some(1),
+                    disc_total: Some(1),
+                    year: Some(2013),
+                    genre: Some("Pop".to_string()),
+                    artwork_url: None,
+                    is_compilation: false,
+                    source: Some(MetadataSource::AppleMusic),
+                    lyrics: None,
+                    synced_lyrics: None,
+                    bpm: Some(98),
+                    initial_key: Some("10B".to_string()),
+                }),
+                exported_path: None,
+                local_artwork_path: None,
+                embedded_artwork_path: None,
+                review_reason: None,
+                candidates: Vec::new(),
+                last_query_used: None,
+                duration_secs: Some(227),
+                bitrate_kbps: Some(256),
+                sample_rate_hz: Some(44100),
+            },
+            AudioTrackItem {
+                id: "track-2".to_string(),
+                source_path: "/tmp/isolated/tony-bennett-lady-is-a-tramp.flac".to_string(),
+                file_name: "01 The Lady Is A Tramp (Ft. Lady Gaga).flac".to_string(),
+                parent_folder: "/tmp/isolated".to_string(),
+                extension: "flac".to_string(),
+                size_bytes: 22_000_000,
+                has_protected_keyword: false,
+                status: TrackStatus::Completed,
+                metadata: Some(TrackMetadata {
+                    title: "The Lady Is A Tramp (feat. Lady Gaga)".to_string(),
+                    artist: "Tony Bennett".to_string(),
+                    album_artist: "Tony Bennett".to_string(),
+                    album: "Duets II".to_string(),
+                    track_number: Some(1),
+                    track_total: Some(17),
+                    disc_number: Some(1),
+                    disc_total: Some(1),
+                    year: Some(2011),
+                    genre: Some("Jazz".to_string()),
+                    artwork_url: None,
+                    is_compilation: false,
+                    source: Some(MetadataSource::AppleMusic),
+                    lyrics: None,
+                    synced_lyrics: None,
+                    bpm: Some(132),
+                    initial_key: Some("8B".to_string()),
+                }),
+                exported_path: None,
+                local_artwork_path: None,
+                embedded_artwork_path: None,
+                review_reason: None,
+                candidates: Vec::new(),
+                last_query_used: None,
+                duration_secs: Some(198),
+                bitrate_kbps: Some(950),
+                sample_rate_hz: Some(44100),
+            },
+        ]);
+        assert_eq!(synced, 2);
+        assert!(!mcp_state.get_status().active, "MCP server must remain OFF");
+
+        let snapshot = mcp_state.snapshot_tracks();
+        assert_eq!(snapshot.len(), 2);
+
+        // 3. Reponse simulant un modele reasoning LM Studio (<think>...</think> + JSON)
+        let (base_url, shutdown) = spawn_mock_lm_server(MockLmState {
+            models: vec!["qwen3-8b".to_string()],
+            chat_status: StatusCode::OK,
+            chat_body: json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "<think>Analyse {id: 999} puis selection Lady Gaga.</think>\n{\"name\":\"Lady Gaga & Jazz\",\"description\":\"Selection pop et duo jazz.\",\"reasoning\":\"Coherence vocale.\",\"track_ids\":[1, 2]}"
+                    }
+                }]
+            }),
+            expected_bearer: None,
+        })
+        .await;
+
+        let config = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url,
+            model: "qwen3-8b".to_string(),
+            max_tracks_context: 250,
+        };
+
+        let proposal = generate_playlist_proposal_with_key(
+            &config,
+            None,
+            "Sélection Lady Gaga pop et jazz",
+            &snapshot,
+        )
+        .await
+        .expect("AI playlist generation must work with MCP OFF");
+
+        assert_eq!(proposal.name, "Lady Gaga & Jazz");
+        assert_eq!(proposal.track_ids, vec![1, 2]);
+        assert_eq!(proposal.tracks.len(), 2);
+        assert!(!mcp_state.get_status().active);
+
+        let _ = shutdown.send(());
     }
 }

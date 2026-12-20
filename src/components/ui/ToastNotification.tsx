@@ -13,14 +13,14 @@ interface ToastNotificationProps {
   toast: ToastPayload | null;
   onClose: () => void;
   durationMs?: number;
-  fullWidthCentered?: boolean;
+  hasBottomDock?: boolean;
 }
 
 export function ToastNotification({
   toast,
   onClose,
   durationMs = 3500,
-  fullWidthCentered = false,
+  hasBottomDock = true,
 }: ToastNotificationProps) {
   useEffect(() => {
     if (!toast) return;
@@ -38,11 +38,11 @@ export function ToastNotification({
     <div
       role="status"
       aria-live="polite"
-      className={`pointer-events-none fixed top-[49px] left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 ${
-        fullWidthCentered ? "" : "md:left-[calc(50%+127px)]"
+      className={`pointer-events-none fixed right-5 z-50 flex justify-end ${
+        hasBottomDock ? "bottom-[104px]" : "bottom-5"
       }`}
     >
-      <div className="modal-surface pointer-events-auto flex max-w-xs items-center gap-2 rounded-full px-3.5 py-1.5 sm:max-w-md">
+      <div className="modal-surface pointer-events-auto flex max-w-xs items-center gap-2 rounded-full px-3.5 py-2 sm:max-w-md">
         <Check
           className="text-semantic-success h-3.5 w-3.5 shrink-0"
           strokeWidth={2.4}

@@ -70,7 +70,7 @@ export function Sidebar({
       ? [
           {
             id: "duplicates" as AppView,
-            label: "Multiples A/B",
+            label: "Doublons",
             icon: Copy,
             badge: duplicateGroupCount,
             badgeClass: "badge-duplicate border",

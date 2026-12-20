@@ -55,6 +55,7 @@ import {
   HardwareProfileIcon,
 } from "../ui/HardwareIcons";
 import { ESSENTIAL_TOOLS_META } from "../modals/WelcomeDepsModal";
+import { AiAssistantCard } from "./AiAssistantCard";
 
 interface SettingsViewProps {
   theme: ThemeMode;
@@ -1357,6 +1358,9 @@ export function SettingsView({
           </div>
         )}
       </form>
+
+      {/* AI Assistant Section (LM Studio local & BYOK keyring) — Independent from Pro/DJ Mode */}
+      <AiAssistantCard storageBackend={storageBackend} />
 
       {/* Developer & MCP (Pro) Section — Independent from Pro/DJ Mode */}
       {(() => {

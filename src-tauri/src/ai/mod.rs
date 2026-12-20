@@ -1,0 +1,1540 @@
+//! Assistant IA local (LM Studio) & BYOK (`keyring`) guidé par l'index Rust TagCrate (Issue #67).
+//!
+//! Principes de sécurité & anti-hallucination :
+//! - Aucun secret en clair : `ai_config.json` ne stocke que les paramètres non sensibles
+//!   (`provider`, `baseUrl`, `model`, `maxTracksContext`). Les clés BYOK sont stockées
+//!   exclusivement dans le coffre-fort natif OS (`keyring`).
+//! - Le LLM ne fait aucun appel aux APIs musicales externes et ne manipule jamais de chemins
+//!   de fichiers : il reçoit uniquement un extrait propre de l'index Rust (`id: 1..N`) et
+//!   renvoie un JSON d'IDs vérifiés et dédoublonnés côté Rust.
+//! - Retourne uniquement une prévisualisation (`AiPlaylistProposal`) sans jamais créer ni
+//!   modifier de playlist sur disque sans validation humaine dans l'interface.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::Manager;
+
+use crate::api::genius::{read_secret_from_keyring, write_secret_to_keyring};
+use crate::mcp::McpIndexedTrack;
+
+pub const AI_CONFIG_FILENAME: &str = "ai_config.json";
+pub const DEFAULT_LM_STUDIO_URL: &str = "http://127.0.0.1:1234/v1";
+pub const DEFAULT_OPENAI_URL: &str = "https://api.openai.com/v1";
+pub const DEFAULT_OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
+pub const DEFAULT_MAX_TRACKS_CONTEXT: usize = 250;
+pub const MIN_TRACKS_CONTEXT: usize = 10;
+pub const MAX_TRACKS_CONTEXT_CAP: usize = 1000;
+
+const TEST_CONNECTION_TIMEOUT_SECS: u64 = 8;
+const CHAT_COMPLETION_TIMEOUT_SECS: u64 = 90;
+const MAX_PROMPT_CHARS: usize = 2000;
+
+static AI_CONFIG_IO_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AiProvider {
+    #[default]
+    LmStudio,
+    Openai,
+    Openrouter,
+    CustomOpenai,
+}
+
+impl AiProvider {
+    pub fn requires_api_key(self) -> bool {
+        self != Self::LmStudio
+    }
+
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            Self::LmStudio => DEFAULT_LM_STUDIO_URL,
+            Self::Openai => DEFAULT_OPENAI_URL,
+            Self::Openrouter => DEFAULT_OPENROUTER_URL,
+            Self::CustomOpenai => DEFAULT_LM_STUDIO_URL,
+        }
+    }
+
+    pub fn keyring_account(self) -> Option<&'static str> {
+        match self {
+            Self::LmStudio => None,
+            Self::Openai => Some("AI_OPENAI_API_KEY"),
+            Self::Openrouter => Some("AI_OPENROUTER_API_KEY"),
+            Self::CustomOpenai => Some("AI_CUSTOM_OPENAI_API_KEY"),
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::LmStudio => "LM Studio (Local)",
+            Self::Openai => "OpenAI",
+            Self::Openrouter => "OpenRouter",
+            Self::CustomOpenai => "Compatible OpenAI",
+        }
+    }
+}
+
+fn default_base_url_string() -> String {
+    DEFAULT_LM_STUDIO_URL.to_string()
+}
+
+fn default_max_tracks_context() -> usize {
+    DEFAULT_MAX_TRACKS_CONTEXT
+}
+
+/// Configuration non sensible de l'Assistant IA (persistée dans `ai_config.json`).
+/// Ne contient volontairement aucun champ de clé API.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConfig {
+    #[serde(default)]
+    pub provider: AiProvider,
+    #[serde(default = "default_base_url_string")]
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default = "default_max_tracks_context")]
+    pub max_tracks_context: usize,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            provider: AiProvider::LmStudio,
+            base_url: DEFAULT_LM_STUDIO_URL.to_string(),
+            model: String::new(),
+            max_tracks_context: DEFAULT_MAX_TRACKS_CONTEXT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConnectionTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub models: Vec<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProposedTrack {
+    pub index_id: u32,
+    pub file_path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<u64>,
+    pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bpm: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artwork_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_artwork_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedded_artwork_path: Option<String>,
+}
+
+impl From<&McpIndexedTrack> for AiProposedTrack {
+    fn from(track: &McpIndexedTrack) -> Self {
+        Self {
+            index_id: track.id,
+            file_path: track.file_path.clone(),
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            album: track.album.clone(),
+            genre: track.genre.clone(),
+            year: track.year,
+            duration_secs: track.duration_secs,
+            format: track.format.clone(),
+            bpm: track.bpm,
+            initial_key: track.key.clone(),
+            artwork_url: track.artwork_url.clone(),
+            local_artwork_path: track.local_artwork_path.clone(),
+            embedded_artwork_path: track.embedded_artwork_path.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPlaylistProposal {
+    pub name: String,
+    pub description: String,
+    pub reasoning: String,
+    pub tracks: Vec<AiProposedTrack>,
+    pub track_ids: Vec<u32>,
+    pub rejected_ids: Vec<u32>,
+    pub analyzed_track_count: usize,
+    pub total_library_count: usize,
+    pub context_truncated: bool,
+    pub model_used: String,
+    pub provider: AiProvider,
+}
+
+fn http_client() -> Result<&'static Client, String> {
+    static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .user_agent(concat!(
+                    "TagCrate/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (Local AI Playlist Assistant)"
+                ))
+                .connect_timeout(Duration::from_secs(TEST_CONNECTION_TIMEOUT_SECS))
+                .build()
+                .map_err(|err| format!("Impossible d'initialiser le client HTTP IA : {err}"))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+/// Résout le chemin de `ai_config.json` dans le dossier applicatif TagCrate.
+pub fn resolve_ai_config_path(app: Option<&tauri::AppHandle>) -> PathBuf {
+    if let Some(handle) = app
+        && let Ok(data_dir) = handle.path().app_data_dir()
+    {
+        return data_dir.join(AI_CONFIG_FILENAME);
+    }
+
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(AI_CONFIG_FILENAME)
+}
+
+fn normalize_base_url(raw: &str, provider: AiProvider) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let resolved = if trimmed.is_empty() {
+        provider.default_base_url()
+    } else {
+        trimmed
+    };
+
+    if !resolved.starts_with("http://") && !resolved.starts_with("https://") {
+        return Err(
+            "L'URL du serveur IA doit commencer par http:// ou https:// (ex. http://127.0.0.1:1234/v1)."
+                .to_string(),
+        );
+    }
+
+    Ok(resolved.to_string())
+}
+
+pub fn sanitize_ai_config(config: &AiConfig) -> Result<AiConfig, String> {
+    let base_url = normalize_base_url(&config.base_url, config.provider)?;
+    let model = config.model.trim().to_string();
+    let max_tracks_context = if config.max_tracks_context == 0 {
+        DEFAULT_MAX_TRACKS_CONTEXT
+    } else {
+        config
+            .max_tracks_context
+            .clamp(MIN_TRACKS_CONTEXT, MAX_TRACKS_CONTEXT_CAP)
+    };
+
+    Ok(AiConfig {
+        provider: config.provider,
+        base_url,
+        model,
+        max_tracks_context,
+    })
+}
+
+fn write_file_atomically(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "Impossible de créer le dossier {} : {err}",
+                parent.display()
+            )
+        })?;
+    }
+
+    let tmp_path = path.with_extension("json.tmp");
+    fs::write(&tmp_path, content).map_err(|err| {
+        format!(
+            "Impossible d'écrire le fichier temporaire {} : {err}",
+            tmp_path.display()
+        )
+    })?;
+
+    if fs::rename(&tmp_path, path).is_err() {
+        fs::write(path, content).map_err(|err| {
+            let _ = fs::remove_file(&tmp_path);
+            format!(
+                "Impossible d'enregistrer le fichier {} : {err}",
+                path.display()
+            )
+        })?;
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    Ok(())
+}
+
+pub fn load_ai_config_at_path(path: &Path) -> AiConfig {
+    let _guard = AI_CONFIG_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    if !path.is_file() {
+        return AiConfig::default();
+    }
+    let Ok(raw) = fs::read_to_string(path) else {
+        return AiConfig::default();
+    };
+    let Ok(parsed) = serde_json::from_str::<AiConfig>(&raw) else {
+        return AiConfig::default();
+    };
+    sanitize_ai_config(&parsed).unwrap_or_default()
+}
+
+pub fn save_ai_config_at_path(path: &Path, config: &AiConfig) -> Result<AiConfig, String> {
+    let sanitized = sanitize_ai_config(config)?;
+    let serialized = serde_json::to_string_pretty(&sanitized)
+        .map_err(|err| format!("Impossible de sérialiser la configuration IA : {err}"))?;
+
+    let _guard = AI_CONFIG_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    write_file_atomically(path, &serialized)?;
+    Ok(sanitized)
+}
+
+pub fn has_api_key(provider: AiProvider) -> bool {
+    let Some(account) = provider.keyring_account() else {
+        return false;
+    };
+    read_secret_from_keyring(account).is_some()
+}
+
+pub fn read_api_key(provider: AiProvider) -> Option<String> {
+    let account = provider.keyring_account()?;
+    read_secret_from_keyring(account)
+}
+
+pub fn set_api_key(provider: AiProvider, api_key: &str) -> Result<bool, String> {
+    let Some(account) = provider.keyring_account() else {
+        return Err("LM Studio local ne nécessite aucune clé API.".to_string());
+    };
+    let cleaned: String = api_key
+        .chars()
+        .filter(|c| *c != '\r' && *c != '\n')
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if cleaned.is_empty() {
+        return Err("La clé API ne peut pas être vide.".to_string());
+    }
+    write_secret_to_keyring(account, &cleaned)?;
+    Ok(true)
+}
+
+pub fn delete_api_key(provider: AiProvider) -> Result<bool, String> {
+    let Some(account) = provider.keyring_account() else {
+        return Ok(false);
+    };
+    write_secret_to_keyring(account, "")?;
+    Ok(false)
+}
+
+fn apply_provider_headers(
+    mut req: reqwest::RequestBuilder,
+    provider: AiProvider,
+    api_key: Option<&str>,
+) -> reqwest::RequestBuilder {
+    req = req.header("Accept", "application/json");
+    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    if provider == AiProvider::Openrouter {
+        req = req
+            .header("HTTP-Referer", "https://github.com/Justinbdna/tagcrate")
+            .header("X-Title", "TagCrate");
+    }
+    req
+}
+
+fn format_reqwest_connection_error(
+    err: &reqwest::Error,
+    provider: AiProvider,
+    base_url: &str,
+    timeout_secs: u64,
+) -> String {
+    if err.is_timeout() {
+        return format!("Délai d'attente dépassé ({timeout_secs} s) en contactant {base_url}.");
+    }
+    let is_local = provider == AiProvider::LmStudio
+        || base_url.contains("127.0.0.1")
+        || base_url.contains("localhost");
+    if is_local && (err.is_connect() || err.to_string().to_lowercase().contains("connect")) {
+        return format!(
+            "LM Studio local n'est pas joignable sur {base_url}. Vérifiez que LM Studio est ouvert et que le serveur local (Local Server) est démarré."
+        );
+    }
+    format!(
+        "Impossible de joindre {} ({base_url}) : {err}",
+        provider.display_label()
+    )
+}
+
+fn extract_model_ids_from_json(value: &Value) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut models = Vec::new();
+
+    let candidates = value
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| value.get("models").and_then(Value::as_array))
+        .or_else(|| value.as_array());
+
+    if let Some(list) = candidates {
+        for item in list {
+            let id = item
+                .get("id")
+                .and_then(Value::as_str)
+                .or_else(|| item.get("name").and_then(Value::as_str))
+                .or_else(|| item.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(id_str) = id
+                && seen.insert(id_str.to_string())
+            {
+                models.push(id_str.to_string());
+            }
+        }
+    }
+
+    models
+}
+
+fn extract_http_error_detail(body: &str) -> Option<String> {
+    let parsed: Value = serde_json::from_str(body).ok()?;
+    parsed
+        .get("error")
+        .and_then(|e| {
+            e.get("message")
+                .and_then(Value::as_str)
+                .or_else(|| e.as_str())
+        })
+        .or_else(|| parsed.get("message").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let truncated: String = s.chars().take(180).collect();
+            truncated
+        })
+}
+
+/// Teste la connexion vers `GET <base_url>/models` avec la clé optionnelle fournie.
+pub async fn test_connection_with_key(
+    config: &AiConfig,
+    api_key: Option<&str>,
+) -> AiConnectionTestResult {
+    let sanitized = match sanitize_ai_config(config) {
+        Ok(cfg) => cfg,
+        Err(msg) => {
+            return AiConnectionTestResult {
+                ok: false,
+                latency_ms: 0,
+                models: Vec::new(),
+                message: msg,
+            };
+        }
+    };
+
+    let clean_key = api_key.map(str::trim).filter(|k| !k.is_empty());
+    if sanitized.provider.requires_api_key() && clean_key.is_none() {
+        return AiConnectionTestResult {
+            ok: false,
+            latency_ms: 0,
+            models: Vec::new(),
+            message: format!(
+                "Aucune clé API enregistrée pour {}. Enregistrez votre clé dans le coffre-fort système avant de tester.",
+                sanitized.provider.display_label()
+            ),
+        };
+    }
+
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(msg) => {
+            return AiConnectionTestResult {
+                ok: false,
+                latency_ms: 0,
+                models: Vec::new(),
+                message: msg,
+            };
+        }
+    };
+
+    let url = format!("{}/models", sanitized.base_url);
+    let started = Instant::now();
+    let request = apply_provider_headers(
+        client
+            .get(&url)
+            .timeout(Duration::from_secs(TEST_CONNECTION_TIMEOUT_SECS)),
+        sanitized.provider,
+        clean_key,
+    );
+
+    let response = match request.send().await {
+        Ok(resp) => resp,
+        Err(err) => {
+            return AiConnectionTestResult {
+                ok: false,
+                latency_ms: started.elapsed().as_millis() as u64,
+                models: Vec::new(),
+                message: format_reqwest_connection_error(
+                    &err,
+                    sanitized.provider,
+                    &sanitized.base_url,
+                    TEST_CONNECTION_TIMEOUT_SECS,
+                ),
+            };
+        }
+    };
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+
+    if !status.is_success() {
+        let code = status.as_u16();
+        let detail = extract_http_error_detail(&body);
+        let message = match code {
+            401 | 403 => {
+                "Authentification refusée (HTTP 401/403). Vérifiez votre clé API enregistrée dans le coffre-fort."
+                    .to_string()
+            }
+            404 => format!(
+                "Endpoint /models introuvable (HTTP 404) sur {}. Vérifiez que l'URL se termine bien par /v1.",
+                sanitized.base_url
+            ),
+            _ => match detail {
+                Some(d) => format!("Le serveur IA a répondu HTTP {code} : {d}"),
+                None => format!("Le serveur IA a répondu avec une erreur HTTP {code}."),
+            },
+        };
+        return AiConnectionTestResult {
+            ok: false,
+            latency_ms,
+            models: Vec::new(),
+            message,
+        };
+    }
+
+    let parsed: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(_) => {
+            return AiConnectionTestResult {
+                ok: false,
+                latency_ms,
+                models: Vec::new(),
+                message: "Réponse /models invalide (JSON attendu). Vérifiez l'URL du serveur OpenAI-compatible."
+                    .to_string(),
+            };
+        }
+    };
+
+    let models = extract_model_ids_from_json(&parsed);
+    let count = models.len();
+    let message = if count == 0 {
+        if sanitized.provider == AiProvider::LmStudio {
+            "Connecté à LM Studio, mais aucun modèle n'est actuellement chargé.".to_string()
+        } else {
+            format!(
+                "Connecté à {} ({latency_ms} ms), aucun modèle listé par /models.",
+                sanitized.provider.display_label()
+            )
+        }
+    } else if count == 1 {
+        format!("Connecté · 1 modèle détecté ({latency_ms} ms)")
+    } else {
+        format!("Connecté · {count} modèles détectés ({latency_ms} ms)")
+    };
+
+    AiConnectionTestResult {
+        ok: true,
+        latency_ms,
+        models,
+        message,
+    }
+}
+
+pub async fn test_connection(config: &AiConfig) -> AiConnectionTestResult {
+    let api_key = if config.provider.requires_api_key() {
+        read_api_key(config.provider)
+    } else {
+        None
+    };
+    test_connection_with_key(config, api_key.as_deref()).await
+}
+
+fn tokenize_prompt(prompt: &str) -> Vec<String> {
+    prompt
+        .split(|c: char| !c.is_alphanumeric())
+        .map(|tok| tok.trim().to_lowercase())
+        .filter(|tok| tok.chars().count() >= 3)
+        .collect()
+}
+
+fn select_context_tracks(
+    snapshot: &[McpIndexedTrack],
+    prompt: &str,
+    max_tracks: usize,
+) -> (Vec<McpIndexedTrack>, bool) {
+    if snapshot.len() <= max_tracks {
+        let mut all = snapshot.to_vec();
+        all.sort_by_key(|t| t.id);
+        return (all, false);
+    }
+
+    let tokens = tokenize_prompt(prompt);
+    let lower_prompt = prompt.to_lowercase();
+    let wants_energetic = [
+        "soirée", "soiree", "énergie", "energie", "party", "club", "dance", "sport", "workout",
+        "rapide", "upbeat",
+    ]
+    .iter()
+    .any(|kw| lower_prompt.contains(kw));
+    let wants_chill = [
+        "chill", "calme", "nuit", "doux", "relax", "lofi", "lo-fi", "ambient", "focus", "lent",
+        "travail",
+    ]
+    .iter()
+    .any(|kw| lower_prompt.contains(kw));
+
+    let mut scored: Vec<(u32, u8, u32, usize)> = snapshot
+        .iter()
+        .enumerate()
+        .map(|(idx, track)| {
+            let mut score = 0u32;
+            let hay_artist = track.artist.to_lowercase();
+            let hay_title = track.title.to_lowercase();
+            let hay_album = track.album.to_lowercase();
+            let hay_genre = track.genre.as_deref().unwrap_or("").to_lowercase();
+            let hay_year = track.year.map(|y| y.to_string()).unwrap_or_default();
+
+            for tok in &tokens {
+                if hay_genre.contains(tok) {
+                    score += 6;
+                }
+                if hay_artist.contains(tok) {
+                    score += 5;
+                }
+                if hay_title.contains(tok) {
+                    score += 4;
+                }
+                if hay_album.contains(tok) {
+                    score += 3;
+                }
+                if !hay_year.is_empty() && hay_year == *tok {
+                    score += 4;
+                }
+            }
+
+            if let Some(bpm) = track.bpm
+                && ((wants_energetic && bpm >= 115) || (wants_chill && bpm <= 105))
+            {
+                score += 3;
+            }
+
+            let richness = u8::from(track.genre.is_some())
+                + u8::from(track.bpm.is_some())
+                + u8::from(track.year.is_some());
+
+            (score, richness, track.id, idx)
+        })
+        .collect();
+
+    // Tri déterministe : pertinence décroissante, richesse de tags décroissante, puis ID croissant.
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
+
+    let mut selected: Vec<McpIndexedTrack> = scored
+        .into_iter()
+        .take(max_tracks)
+        .map(|(_, _, _, idx)| snapshot[idx].clone())
+        .collect();
+    selected.sort_by_key(|t| t.id);
+
+    (selected, true)
+}
+
+fn serialize_track_for_llm(track: &McpIndexedTrack) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".to_string(), json!(track.id));
+    obj.insert("artist".to_string(), json!(track.artist));
+    obj.insert("title".to_string(), json!(track.title));
+    if !track.album.is_empty() {
+        obj.insert("album".to_string(), json!(track.album));
+    }
+    if let Some(genre) = track.genre.as_deref() {
+        obj.insert("genre".to_string(), json!(genre));
+    }
+    if let Some(year) = track.year {
+        obj.insert("year".to_string(), json!(year));
+    }
+    if let Some(bpm) = track.bpm {
+        obj.insert("bpm".to_string(), json!(bpm));
+    }
+    if let Some(key) = track.key.as_deref() {
+        obj.insert("key".to_string(), json!(key));
+    }
+    Value::Object(obj)
+}
+
+#[derive(Debug, Deserialize)]
+struct RawLlmProposal {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    reasoning: String,
+    #[serde(default, alias = "trackIds")]
+    track_ids: Vec<Value>,
+}
+
+fn strip_markdown_fences(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let start_fence = trimmed.find("```")?;
+    let after_open = &trimmed[start_fence + 3..];
+    let after_lang = match after_open.find('\n') {
+        Some(nl) => &after_open[nl + 1..],
+        None => after_open,
+    };
+    let end_fence = after_lang.rfind("```")?;
+    Some(after_lang[..end_fence].trim())
+}
+
+fn extract_balanced_json_object(raw: &str) -> Option<&str> {
+    let mut start_idx: Option<usize> = None;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    for (idx, ch) in raw.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+
+        match ch {
+            '"' => {
+                if start_idx.is_some() {
+                    in_string = true;
+                }
+            }
+            '{' => {
+                if start_idx.is_none() {
+                    start_idx = Some(idx);
+                }
+                depth += 1;
+            }
+            '}' => {
+                if let Some(start) = start_idx {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(&raw[start..=idx]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
+fn parse_llm_proposal_json(raw_content: &str) -> Result<RawLlmProposal, String> {
+    let trimmed = raw_content.trim();
+    if trimmed.is_empty() {
+        return Err("Le modèle IA a renvoyé une réponse vide.".to_string());
+    }
+
+    if let Ok(parsed) = serde_json::from_str::<RawLlmProposal>(trimmed) {
+        return Ok(parsed);
+    }
+
+    if let Some(fenced) = strip_markdown_fences(trimmed) {
+        if let Ok(parsed) = serde_json::from_str::<RawLlmProposal>(fenced) {
+            return Ok(parsed);
+        }
+        if let Some(obj) = extract_balanced_json_object(fenced)
+            && let Ok(parsed) = serde_json::from_str::<RawLlmProposal>(obj)
+        {
+            return Ok(parsed);
+        }
+    }
+
+    if let Some(obj) = extract_balanced_json_object(trimmed)
+        && let Ok(parsed) = serde_json::from_str::<RawLlmProposal>(obj)
+    {
+        return Ok(parsed);
+    }
+
+    Err(
+        "La réponse du modèle IA n'est pas un JSON exploitable. Vérifiez le modèle sélectionné ou reformulez votre consigne."
+            .to_string(),
+    )
+}
+
+fn extract_assistant_text(response_json: &Value) -> Option<String> {
+    let message = response_json
+        .get("choices")
+        .and_then(Value::as_array)?
+        .first()?
+        .get("message")?;
+
+    let content = message.get("content")?;
+    if let Some(text) = content.as_str() {
+        return Some(text.to_string());
+    }
+
+    if let Some(parts) = content.as_array() {
+        let joined: String = parts
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !joined.trim().is_empty() {
+            return Some(joined);
+        }
+    }
+
+    None
+}
+
+fn parse_track_id_value(val: &Value) -> Option<u32> {
+    if let Some(n) = val.as_u64() {
+        return u32::try_from(n).ok();
+    }
+    if let Some(s) = val.as_str() {
+        return s.trim().parse::<u32>().ok();
+    }
+    None
+}
+
+fn resolve_validated_proposal(
+    raw: RawLlmProposal,
+    snapshot: &[McpIndexedTrack],
+    analyzed_track_count: usize,
+    total_library_count: usize,
+    context_truncated: bool,
+    model_used: String,
+    provider: AiProvider,
+) -> Result<AiPlaylistProposal, String> {
+    let by_id: HashMap<u32, &McpIndexedTrack> = snapshot.iter().map(|t| (t.id, t)).collect();
+
+    let mut seen_valid = HashSet::new();
+    let mut seen_rejected = HashSet::new();
+    let mut tracks = Vec::new();
+    let mut track_ids = Vec::new();
+    let mut rejected_ids = Vec::new();
+
+    for raw_id in &raw.track_ids {
+        let Some(id) = parse_track_id_value(raw_id) else {
+            continue;
+        };
+        if let Some(found) = by_id.get(&id) {
+            if seen_valid.insert(id) {
+                track_ids.push(id);
+                tracks.push(AiProposedTrack::from(*found));
+            }
+        } else if seen_rejected.insert(id) {
+            rejected_ids.push(id);
+        }
+    }
+
+    if tracks.is_empty() {
+        if !rejected_ids.is_empty() {
+            return Err(format!(
+                "Le modèle IA n'a renvoyé aucun ID valide de votre bibliothèque ({} identifiant(s) inexistant(s) écarté(s)). Reformulez votre demande ou changez de modèle.",
+                rejected_ids.len()
+            ));
+        }
+        return Err(
+            "Le modèle IA n'a sélectionné aucune piste correspondant à votre consigne.".to_string(),
+        );
+    }
+
+    let name = {
+        let cleaned = raw.name.trim();
+        if cleaned.is_empty() {
+            "Playlist suggérée par l'IA".to_string()
+        } else {
+            cleaned.chars().take(80).collect()
+        }
+    };
+    let description = raw.description.trim().chars().take(240).collect();
+    let reasoning = raw.reasoning.trim().chars().take(500).collect();
+
+    Ok(AiPlaylistProposal {
+        name,
+        description,
+        reasoning,
+        tracks,
+        track_ids,
+        rejected_ids,
+        analyzed_track_count,
+        total_library_count,
+        context_truncated,
+        model_used,
+        provider,
+    })
+}
+
+/// Génère une proposition de playlist (prévisualisation pure, sans écriture disque)
+/// à partir du snapshot d'index bibliothèque Rust.
+pub(crate) async fn generate_playlist_proposal_with_key(
+    config: &AiConfig,
+    api_key: Option<&str>,
+    prompt: &str,
+    snapshot: &[McpIndexedTrack],
+) -> Result<AiPlaylistProposal, String> {
+    let clean_prompt = prompt.trim();
+    if clean_prompt.is_empty() {
+        return Err("Décrivez l'ambiance ou le thème souhaité avant de lancer l'IA.".to_string());
+    }
+    if clean_prompt.chars().count() > MAX_PROMPT_CHARS {
+        return Err(format!(
+            "Votre consigne est trop longue (maximum {MAX_PROMPT_CHARS} caractères)."
+        ));
+    }
+    if snapshot.is_empty() {
+        return Err(
+            "Votre bibliothèque audio est vide. Importez des morceaux avant de générer une playlist IA."
+                .to_string(),
+        );
+    }
+
+    let sanitized = sanitize_ai_config(config)?;
+    let clean_key = api_key.map(str::trim).filter(|k| !k.is_empty());
+    if sanitized.provider.requires_api_key() && clean_key.is_none() {
+        return Err(format!(
+            "Aucune clé API enregistrée pour {}. Ajoutez votre clé dans Paramètres → Assistant IA.",
+            sanitized.provider.display_label()
+        ));
+    }
+
+    let model_used = if !sanitized.model.is_empty() {
+        sanitized.model.clone()
+    } else if sanitized.provider == AiProvider::LmStudio {
+        let probe = test_connection_with_key(&sanitized, None).await;
+        if !probe.ok {
+            return Err(probe.message);
+        }
+        probe.models.into_iter().next().ok_or_else(|| {
+            "Aucun modèle n'est actuellement chargé dans LM Studio. Chargez un modèle ou indiquez son identifiant dans les Paramètres."
+                .to_string()
+        })?
+    } else {
+        return Err(
+            "Aucun modèle IA n'est sélectionné. Indiquez un identifiant de modèle dans Paramètres → Assistant IA."
+                .to_string(),
+        );
+    };
+
+    let total_library_count = snapshot.len();
+    let (context_tracks, context_truncated) =
+        select_context_tracks(snapshot, clean_prompt, sanitized.max_tracks_context);
+    let analyzed_track_count = context_tracks.len();
+
+    let catalog_json = serde_json::to_string(
+        &context_tracks
+            .iter()
+            .map(serialize_track_for_llm)
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|err| format!("Impossible de préparer l'index bibliothèque pour l'IA : {err}"))?;
+
+    let system_prompt = concat!(
+        "Tu es l'assistant de curation musicale intégré à TagCrate.\n",
+        "On te fournit un catalogue JSON de pistes locales identifiées par un champ numérique `id`.\n",
+        "Règles impératives :\n",
+        "1. Sélectionne UNIQUEMENT des `id` numériques qui existent exactement dans le catalogue fourni.\n",
+        "2. N'invente JAMAIS d'id, de morceau, d'artiste ou de chemin de fichier.\n",
+        "3. Choisis un ordre d'écoute cohérent et musical (entre 3 et 25 pistes selon la taille du catalogue).\n",
+        "4. Réponds UNIQUEMENT par un objet JSON valide sans aucun texte avant ni après, respectant exactement ce format :\n",
+        "{\"name\":\"Nom court de la playlist\",\"description\":\"Courte description en 1 phrase\",\"reasoning\":\"Brève explication de ta sélection\",\"track_ids\":[1,4,12]}"
+    );
+
+    let user_prompt = format!(
+        "Consigne utilisateur : {clean_prompt}\n\nCatalogue disponible ({analyzed_track_count} pistes sur {total_library_count}) :\n{catalog_json}"
+    );
+
+    let client = http_client()?;
+    let url = format!("{}/chat/completions", sanitized.base_url);
+    let payload = json!({
+        "model": model_used,
+        "temperature": 0.3,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_prompt }
+        ]
+    });
+
+    let request = apply_provider_headers(
+        client
+            .post(&url)
+            .timeout(Duration::from_secs(CHAT_COMPLETION_TIMEOUT_SECS))
+            .json(&payload),
+        sanitized.provider,
+        clean_key,
+    );
+
+    let response = request.send().await.map_err(|err| {
+        format_reqwest_connection_error(
+            &err,
+            sanitized.provider,
+            &sanitized.base_url,
+            CHAT_COMPLETION_TIMEOUT_SECS,
+        )
+    })?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+
+    if !status.is_success() {
+        let code = status.as_u16();
+        let detail = extract_http_error_detail(&body);
+        return Err(match code {
+            401 | 403 => {
+                "Authentification refusée (HTTP 401/403). Vérifiez votre clé API dans Paramètres → Assistant IA."
+                    .to_string()
+            }
+            404 => format!(
+                "Endpoint /chat/completions introuvable (HTTP 404) sur {}. Vérifiez l'URL ou le nom du modèle.",
+                sanitized.base_url
+            ),
+            429 => "Limite de requêtes atteinte (HTTP 429). Réessayez dans quelques instants."
+                .to_string(),
+            _ => match detail {
+                Some(d) => format!("Le serveur IA a retourné une erreur HTTP {code} : {d}"),
+                None => format!("Le serveur IA a retourné une erreur HTTP {code}."),
+            },
+        });
+    }
+
+    let response_json: Value = serde_json::from_str(&body).map_err(|_| {
+        "Le serveur IA a renvoyé une réponse HTTP non-JSON. Vérifiez que l'endpoint est bien compatible OpenAI."
+            .to_string()
+    })?;
+
+    let assistant_text = extract_assistant_text(&response_json).ok_or_else(|| {
+        "La réponse du serveur IA ne contient aucun contenu exploitable (`choices[0].message.content`)."
+            .to_string()
+    })?;
+
+    let raw_proposal = parse_llm_proposal_json(&assistant_text)?;
+
+    resolve_validated_proposal(
+        raw_proposal,
+        snapshot,
+        analyzed_track_count,
+        total_library_count,
+        context_truncated,
+        model_used,
+        sanitized.provider,
+    )
+}
+
+pub(crate) async fn generate_playlist_proposal(
+    config: &AiConfig,
+    prompt: &str,
+    snapshot: &[McpIndexedTrack],
+) -> Result<AiPlaylistProposal, String> {
+    let api_key = if config.provider.requires_api_key() {
+        read_api_key(config.provider)
+    } else {
+        None
+    };
+    generate_playlist_proposal_with_key(config, api_key.as_deref(), prompt, snapshot).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::sync::Arc;
+
+    use axum::extract::State;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use serde_json::{Value, json};
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+
+    use super::*;
+
+    fn sample_snapshot() -> Vec<McpIndexedTrack> {
+        vec![
+            McpIndexedTrack {
+                id: 1,
+                artist: "Daft Punk".to_string(),
+                album_artist: "Daft Punk".to_string(),
+                title: "One More Time".to_string(),
+                album: "Discovery".to_string(),
+                genre: Some("House".to_string()),
+                year: Some(2001),
+                bpm: Some(123),
+                key: Some("2A".to_string()),
+                duration_secs: Some(320),
+                format: "MP3".to_string(),
+                file_path: "/tmp/isolated/daft-punk-one-more-time.mp3".to_string(),
+                lyrics_excerpt: None,
+                artwork_url: None,
+                local_artwork_path: None,
+                embedded_artwork_path: None,
+            },
+            McpIndexedTrack {
+                id: 2,
+                artist: "Air".to_string(),
+                album_artist: "Air".to_string(),
+                title: "La Femme d'Argent".to_string(),
+                album: "Moon Safari".to_string(),
+                genre: Some("Downtempo".to_string()),
+                year: Some(1998),
+                bpm: Some(92),
+                key: Some("6A".to_string()),
+                duration_secs: Some(430),
+                format: "FLAC".to_string(),
+                file_path: "/tmp/isolated/air-la-femme-dargent.flac".to_string(),
+                lyrics_excerpt: None,
+                artwork_url: None,
+                local_artwork_path: None,
+                embedded_artwork_path: None,
+            },
+            McpIndexedTrack {
+                id: 3,
+                artist: "Fred again..".to_string(),
+                album_artist: "Fred again..".to_string(),
+                title: "Delilah (pull me out of this)".to_string(),
+                album: "Actual Life 3".to_string(),
+                genre: Some("Electronic".to_string()),
+                year: Some(2022),
+                bpm: Some(134),
+                key: Some("8A".to_string()),
+                duration_secs: Some(250),
+                format: "MP3".to_string(),
+                file_path: "/tmp/isolated/fred-again-delilah.mp3".to_string(),
+                lyrics_excerpt: None,
+                artwork_url: None,
+                local_artwork_path: None,
+                embedded_artwork_path: None,
+            },
+        ]
+    }
+
+    #[derive(Clone)]
+    struct MockLmState {
+        models: Vec<String>,
+        chat_status: StatusCode,
+        chat_body: Value,
+        expected_bearer: Option<String>,
+    }
+
+    async fn mock_models_handler(
+        State(state): State<Arc<MockLmState>>,
+        headers: HeaderMap,
+    ) -> (StatusCode, Json<Value>) {
+        if let Some(expected) = &state.expected_bearer {
+            let auth = headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if auth != format!("Bearer {expected}") {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": { "message": "Invalid API key" } })),
+                );
+            }
+        }
+        let data: Vec<Value> = state
+            .models
+            .iter()
+            .map(|id| json!({ "id": id, "object": "model" }))
+            .collect();
+        (StatusCode::OK, Json(json!({ "object": "list", "data": data })))
+    }
+
+    async fn mock_chat_handler(
+        State(state): State<Arc<MockLmState>>,
+        headers: HeaderMap,
+        Json(_payload): Json<Value>,
+    ) -> (StatusCode, Json<Value>) {
+        if let Some(expected) = &state.expected_bearer {
+            let auth = headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if auth != format!("Bearer {expected}") {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": { "message": "Invalid API key" } })),
+                );
+            }
+        }
+        (state.chat_status, Json(state.chat_body.clone()))
+    }
+
+    async fn spawn_mock_lm_server(state: MockLmState) -> (String, oneshot::Sender<()>) {
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+        let listener = TcpListener::bind(addr)
+            .await
+            .expect("bind loopback mock server");
+        let port = listener.local_addr().expect("mock local_addr").port();
+
+        let router = Router::new()
+            .route("/v1/models", get(mock_models_handler))
+            .route("/v1/chat/completions", post(mock_chat_handler))
+            .with_state(Arc::new(state));
+
+        let (tx, rx) = oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await;
+        });
+
+        (format!("http://127.0.0.1:{port}/v1"), tx)
+    }
+
+    #[tokio::test]
+    async fn test_connection_lists_models_and_handles_closed_port_gracefully() {
+        let (base_url, shutdown) = spawn_mock_lm_server(MockLmState {
+            models: vec![
+                "qwen2.5-7b-instruct".to_string(),
+                "llama-3.1-8b-instruct".to_string(),
+            ],
+            chat_status: StatusCode::OK,
+            chat_body: json!({}),
+            expected_bearer: None,
+        })
+        .await;
+
+        let config = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url: base_url.clone(),
+            model: String::new(),
+            max_tracks_context: 250,
+        };
+
+        let ok_result = test_connection_with_key(&config, None).await;
+        assert!(ok_result.ok, "expected ok, got: {}", ok_result.message);
+        assert_eq!(
+            ok_result.models,
+            vec![
+                "qwen2.5-7b-instruct".to_string(),
+                "llama-3.1-8b-instruct".to_string()
+            ]
+        );
+
+        // Arrêt du mock pour obtenir un port fermé garanti
+        let _ = shutdown.send(());
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        let closed_result = test_connection_with_key(&config, None).await;
+        assert!(!closed_result.ok);
+        assert!(closed_result.models.is_empty());
+        assert!(
+            closed_result.message.contains("LM Studio"),
+            "expected human LM Studio message, got: {}",
+            closed_result.message
+        );
+    }
+
+    #[tokio::test]
+    async fn generate_proposal_parses_markdown_fenced_json_and_resolves_tracks() {
+        let fenced_reply = concat!(
+            "Voici votre sélection :\n",
+            "```json\n",
+            "{\"name\":\"French Touch Club\",\"description\":\"Sélection énergique house et électro.\",\"reasoning\":\"BPM élevé et vibe festive.\",\"track_ids\":[3, 1]}\n",
+            "```\n"
+        );
+
+        let (base_url, shutdown) = spawn_mock_lm_server(MockLmState {
+            models: vec!["qwen2.5-7b-instruct".to_string()],
+            chat_status: StatusCode::OK,
+            chat_body: json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": fenced_reply
+                    }
+                }]
+            }),
+            expected_bearer: None,
+        })
+        .await;
+
+        let config = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url,
+            model: String::new(), // teste aussi l'auto-détection LM Studio via /v1/models
+            max_tracks_context: 250,
+        };
+
+        let proposal = generate_playlist_proposal_with_key(
+            &config,
+            None,
+            "Soirée énergie",
+            &sample_snapshot(),
+        )
+        .await
+        .expect("proposal should succeed");
+
+        assert_eq!(proposal.name, "French Touch Club");
+        assert_eq!(proposal.description, "Sélection énergique house et électro.");
+        assert_eq!(proposal.reasoning, "BPM élevé et vibe festive.");
+        assert_eq!(proposal.track_ids, vec![3, 1]);
+        assert!(proposal.rejected_ids.is_empty());
+        assert_eq!(proposal.tracks.len(), 2);
+        assert_eq!(proposal.tracks[0].title, "Delilah (pull me out of this)");
+        assert_eq!(proposal.tracks[1].title, "One More Time");
+        assert_eq!(proposal.model_used, "qwen2.5-7b-instruct");
+        assert_eq!(proposal.analyzed_track_count, 3);
+        assert_eq!(proposal.total_library_count, 3);
+        assert!(!proposal.context_truncated);
+
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn generate_proposal_filters_hallucinated_ids_and_deduplicates_order() {
+        let (base_url, shutdown) = spawn_mock_lm_server(MockLmState {
+            models: vec!["local-model".to_string()],
+            chat_status: StatusCode::OK,
+            chat_body: json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "{\"name\":\"Mix Vérifié\",\"description\":\"Test anti-hallucination\",\"reasoning\":\"Ordre vérifié\",\"track_ids\":[1, 2, 999999, 2]}"
+                    }
+                }]
+            }),
+            expected_bearer: None,
+        })
+        .await;
+
+        let config = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url,
+            model: "local-model".to_string(),
+            max_tracks_context: 250,
+        };
+
+        let proposal = generate_playlist_proposal_with_key(
+            &config,
+            None,
+            "Chill fin de nuit",
+            &sample_snapshot(),
+        )
+        .await
+        .expect("proposal should filter hallucinated IDs cleanly");
+
+        assert_eq!(proposal.track_ids, vec![1, 2]);
+        assert_eq!(proposal.rejected_ids, vec![999999]);
+        assert_eq!(proposal.tracks.len(), 2);
+        assert_eq!(proposal.tracks[0].index_id, 1);
+        assert_eq!(proposal.tracks[1].index_id, 2);
+
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn generate_proposal_handles_malformed_json_and_http_500() {
+        let (bad_json_url, shutdown_bad) = spawn_mock_lm_server(MockLmState {
+            models: vec!["broken-model".to_string()],
+            chat_status: StatusCode::OK,
+            chat_body: json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "Désolé, voici du texte libre sans aucun JSON."
+                    }
+                }]
+            }),
+            expected_bearer: None,
+        })
+        .await;
+
+        let bad_cfg = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url: bad_json_url,
+            model: "broken-model".to_string(),
+            max_tracks_context: 250,
+        };
+
+        let err_malformed = generate_playlist_proposal_with_key(
+            &bad_cfg,
+            None,
+            "Focus sans paroles",
+            &sample_snapshot(),
+        )
+        .await
+        .expect_err("malformed JSON must return clean error");
+        assert!(err_malformed.contains("JSON"));
+        let _ = shutdown_bad.send(());
+
+        let (err500_url, shutdown_500) = spawn_mock_lm_server(MockLmState {
+            models: vec!["local-model".to_string()],
+            chat_status: StatusCode::INTERNAL_SERVER_ERROR,
+            chat_body: json!({
+                "error": { "message": "Model crashed out of VRAM" }
+            }),
+            expected_bearer: None,
+        })
+        .await;
+
+        let err500_cfg = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url: err500_url,
+            model: "local-model".to_string(),
+            max_tracks_context: 250,
+        };
+
+        let err_500 = generate_playlist_proposal_with_key(
+            &err500_cfg,
+            None,
+            "Soirée énergie",
+            &sample_snapshot(),
+        )
+        .await
+        .expect_err("HTTP 500 must return clean error");
+        assert!(err_500.contains("500"));
+        assert!(err_500.contains("VRAM"));
+        let _ = shutdown_500.send(());
+    }
+
+    #[tokio::test]
+    async fn byok_provider_sends_bearer_header_and_rejects_missing_key() {
+        let (base_url, shutdown) = spawn_mock_lm_server(MockLmState {
+            models: vec!["gpt-4o-mini".to_string()],
+            chat_status: StatusCode::OK,
+            chat_body: json!({}),
+            expected_bearer: Some("sk-test-secret-999".to_string()),
+        })
+        .await;
+
+        let config = AiConfig {
+            provider: AiProvider::Openai,
+            base_url,
+            model: "gpt-4o-mini".to_string(),
+            max_tracks_context: 250,
+        };
+
+        let missing = test_connection_with_key(&config, None).await;
+        assert!(!missing.ok);
+        assert!(missing.message.contains("Aucune clé API"));
+
+        let wrong = test_connection_with_key(&config, Some("sk-wrong")).await;
+        assert!(!wrong.ok);
+        assert!(wrong.message.contains("401/403"));
+
+        let valid = test_connection_with_key(&config, Some("sk-test-secret-999")).await;
+        assert!(valid.ok);
+        assert_eq!(valid.models, vec!["gpt-4o-mini".to_string()]);
+
+        let _ = shutdown.send(());
+    }
+
+    #[test]
+    fn ai_config_persistence_never_writes_api_keys_to_disk() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tagcrate_ai_config_test_{}_{}",
+            std::process::id(),
+            crate::playlists::generate_uuid_v4()
+        ));
+        let config_path = temp_dir.join(AI_CONFIG_FILENAME);
+
+        let cfg = AiConfig {
+            provider: AiProvider::Openrouter,
+            base_url: "https://openrouter.ai/api/v1/".to_string(),
+            model: "anthropic/claude-3.5-haiku".to_string(),
+            max_tracks_context: 200,
+        };
+
+        let saved = save_ai_config_at_path(&config_path, &cfg).expect("save ai config");
+        assert_eq!(saved.base_url, "https://openrouter.ai/api/v1");
+        assert_eq!(saved.max_tracks_context, 200);
+
+        let raw_disk = fs::read_to_string(&config_path).expect("read saved ai_config.json");
+        let lower = raw_disk.to_lowercase();
+        assert!(!lower.contains("apikey"));
+        assert!(!lower.contains("api_key"));
+        assert!(!lower.contains("secret"));
+        assert!(!lower.contains("token"));
+        assert!(!lower.contains("bearer"));
+
+        let reloaded = load_ai_config_at_path(&config_path);
+        assert_eq!(reloaded, saved);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn context_selection_is_deterministic_when_library_exceeds_limit() {
+        let mut tracks = sample_snapshot();
+        for id in 4..=40u32 {
+            tracks.push(McpIndexedTrack {
+                id,
+                artist: format!("Artist {id}"),
+                album_artist: format!("Artist {id}"),
+                title: format!("Track {id}"),
+                album: "Compilation".to_string(),
+                genre: Some("Pop".to_string()),
+                year: Some(2015),
+                bpm: Some(110),
+                key: None,
+                duration_secs: Some(200),
+                format: "MP3".to_string(),
+                file_path: format!("/tmp/isolated/track-{id}.mp3"),
+                lyrics_excerpt: None,
+                artwork_url: None,
+                local_artwork_path: None,
+                embedded_artwork_path: None,
+            });
+        }
+
+        let (selected_a, truncated_a) = select_context_tracks(&tracks, "House Daft Punk", 10);
+        let (selected_b, truncated_b) = select_context_tracks(&tracks, "House Daft Punk", 10);
+        assert!(truncated_a);
+        assert!(truncated_b);
+        assert_eq!(selected_a.len(), 10);
+        assert_eq!(
+            selected_a.iter().map(|t| t.id).collect::<Vec<_>>(),
+            selected_b.iter().map(|t| t.id).collect::<Vec<_>>()
+        );
+        assert!(
+            selected_a.iter().any(|t| t.id == 1),
+            "Daft Punk House track must be prioritized into truncated context"
+        );
+    }
+}

@@ -438,3 +438,50 @@ export interface PlaylistsUpdatedEvent {
   reason: string;
   playlistId: string;
 }
+
+export type AiProvider = "lm_studio" | "openai" | "openrouter" | "custom_openai";
+
+export interface AiConfig {
+  provider: AiProvider;
+  baseUrl: string;
+  model: string;
+  maxTracksContext: number;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  models: string[];
+  message: string;
+}
+
+export interface AiProposedTrack {
+  indexId: number;
+  filePath: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre?: string;
+  year?: number;
+  durationSecs?: number;
+  format: string;
+  bpm?: number;
+  initialKey?: string;
+  artworkUrl?: string;
+  localArtworkPath?: string;
+  embeddedArtworkPath?: string;
+}
+
+export interface AiPlaylistProposal {
+  name: string;
+  description: string;
+  reasoning: string;
+  tracks: AiProposedTrack[];
+  trackIds: number[];
+  rejectedIds: number[];
+  analyzedTrackCount: number;
+  totalLibraryCount: number;
+  contextTruncated: boolean;
+  modelUsed: string;
+  provider: AiProvider;
+}

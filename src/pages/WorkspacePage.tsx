@@ -1173,11 +1173,29 @@ export function WorkspacePage() {
             onCreateAndTransferTrack={handleCreateAndTransferTrack}
             onExportM3u8={handleExportPlaylistM3u8}
             onExportLibraryIndex={handleExportLibraryIndex}
+            onCreateAiPlaylist={async (name, description, tracks) => {
+              const created = await playlistsState.createPlaylist(
+                name,
+                description,
+              );
+              if (!created) return false;
+              const added = await playlistsState.addTracksToPlaylist(
+                created.id,
+                tracks,
+              );
+              playlistsState.setSelectedPlaylistId(created.id);
+              const count = added?.addedCount ?? tracks.length;
+              showToast(
+                `Playlist IA « ${created.name} » créée (${count} piste${count > 1 ? "s" : ""})`,
+              );
+              return true;
+            }}
             libraryTracks={library.tracks}
             isExporting={playlistsState.isExporting}
             proDjMode={proDjMode}
             keyFormat={keyFormat}
             onGoToLibrary={() => setActiveView("library")}
+            onOpenSettings={() => setActiveView("settings")}
           />
         )}
 

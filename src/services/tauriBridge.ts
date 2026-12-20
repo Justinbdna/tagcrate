@@ -3,6 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  AiConfig,
+  AiConnectionTestResult,
+  AiPlaylistProposal,
+  AiProvider,
   ApiKeysSettings,
   ArtworkCandidate,
   ArtworkExtractInput,
@@ -485,6 +489,48 @@ export async function subscribeToPlaylistsUpdated(
     },
   );
   return unlisten;
+}
+
+export async function aiGetConfig(): Promise<AiConfig> {
+  return invoke<AiConfig>("ai_get_config");
+}
+
+export async function aiSaveConfig(config: AiConfig): Promise<AiConfig> {
+  return invoke<AiConfig>("ai_save_config", { config });
+}
+
+export async function aiSetApiKey(
+  provider: AiProvider,
+  apiKey: string,
+): Promise<boolean> {
+  return invoke<boolean>("ai_set_api_key", { provider, apiKey });
+}
+
+export async function aiDeleteApiKey(provider: AiProvider): Promise<boolean> {
+  return invoke<boolean>("ai_delete_api_key", { provider });
+}
+
+export async function aiHasApiKey(provider: AiProvider): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke<boolean>("ai_has_api_key", { provider });
+}
+
+export async function aiTestConnection(
+  config?: AiConfig,
+): Promise<AiConnectionTestResult> {
+  return invoke<AiConnectionTestResult>("ai_test_connection", {
+    config: config ?? undefined,
+  });
+}
+
+export async function aiGeneratePlaylistProposal(
+  prompt: string,
+  config?: AiConfig,
+): Promise<AiPlaylistProposal> {
+  return invoke<AiPlaylistProposal>("ai_generate_playlist_proposal", {
+    prompt,
+    config: config ?? undefined,
+  });
 }
 
 export async function exitApp(): Promise<void> {

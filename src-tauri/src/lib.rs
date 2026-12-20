@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod api;
 pub mod cache;
 pub mod deps;
@@ -1490,6 +1491,66 @@ fn sync_mcp_library_snapshot(
 }
 
 #[tauri::command]
+fn ai_get_config(app: tauri::AppHandle) -> ai::AiConfig {
+    let path = ai::resolve_ai_config_path(Some(&app));
+    ai::load_ai_config_at_path(&path)
+}
+
+#[tauri::command]
+fn ai_save_config(app: tauri::AppHandle, config: ai::AiConfig) -> Result<ai::AiConfig, String> {
+    let path = ai::resolve_ai_config_path(Some(&app));
+    ai::save_ai_config_at_path(&path, &config)
+}
+
+#[tauri::command]
+fn ai_set_api_key(provider: ai::AiProvider, api_key: String) -> Result<bool, String> {
+    ai::set_api_key(provider, &api_key)
+}
+
+#[tauri::command]
+fn ai_delete_api_key(provider: ai::AiProvider) -> Result<bool, String> {
+    ai::delete_api_key(provider)
+}
+
+#[tauri::command]
+fn ai_has_api_key(provider: ai::AiProvider) -> bool {
+    ai::has_api_key(provider)
+}
+
+#[tauri::command]
+async fn ai_test_connection(
+    app: tauri::AppHandle,
+    config: Option<ai::AiConfig>,
+) -> Result<ai::AiConnectionTestResult, String> {
+    let effective = match config {
+        Some(cfg) => cfg,
+        None => {
+            let path = ai::resolve_ai_config_path(Some(&app));
+            ai::load_ai_config_at_path(&path)
+        }
+    };
+    Ok(ai::test_connection(&effective).await)
+}
+
+#[tauri::command]
+async fn ai_generate_playlist_proposal(
+    app: tauri::AppHandle,
+    mcp_state: tauri::State<'_, mcp::McpRuntimeState>,
+    prompt: String,
+    config: Option<ai::AiConfig>,
+) -> Result<ai::AiPlaylistProposal, String> {
+    let effective = match config {
+        Some(cfg) => cfg,
+        None => {
+            let path = ai::resolve_ai_config_path(Some(&app));
+            ai::load_ai_config_at_path(&path)
+        }
+    };
+    let snapshot = mcp_state.snapshot_tracks();
+    ai::generate_playlist_proposal(&effective, &prompt, &snapshot).await
+}
+
+#[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
@@ -1585,6 +1646,13 @@ pub fn run() {
             get_mcp_status,
             disconnect_mcp_client,
             sync_mcp_library_snapshot,
+            ai_get_config,
+            ai_save_config,
+            ai_set_api_key,
+            ai_delete_api_key,
+            ai_has_api_key,
+            ai_test_connection,
+            ai_generate_playlist_proposal,
             sync_window_appearance,
             exit_app
         ])

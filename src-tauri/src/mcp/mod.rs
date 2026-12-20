@@ -96,32 +96,32 @@ pub type McpEventSink = Arc<dyn Fn(McpBackendEvent) + Send + Sync>;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct McpIndexedTrack {
-    id: u32,
-    artist: String,
-    album_artist: String,
-    title: String,
-    album: String,
+pub(crate) struct McpIndexedTrack {
+    pub(crate) id: u32,
+    pub(crate) artist: String,
+    pub(crate) album_artist: String,
+    pub(crate) title: String,
+    pub(crate) album: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    genre: Option<String>,
+    pub(crate) genre: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    year: Option<u32>,
+    pub(crate) year: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    bpm: Option<u16>,
+    pub(crate) bpm: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    key: Option<String>,
+    pub(crate) key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    duration_secs: Option<u64>,
-    format: String,
-    file_path: String,
+    pub(crate) duration_secs: Option<u64>,
+    pub(crate) format: String,
+    pub(crate) file_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    lyrics_excerpt: Option<String>,
+    pub(crate) lyrics_excerpt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    artwork_url: Option<String>,
+    pub(crate) artwork_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    local_artwork_path: Option<String>,
+    pub(crate) local_artwork_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    embedded_artwork_path: Option<String>,
+    pub(crate) embedded_artwork_path: Option<String>,
 }
 
 impl McpIndexedTrack {
@@ -425,6 +425,15 @@ impl McpRuntimeState {
         };
         self.core.emit_status_changed();
         count
+    }
+
+    pub(crate) fn snapshot_tracks(&self) -> Vec<McpIndexedTrack> {
+        let snap = self
+            .core
+            .snapshot
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        snap.tracks_by_id.values().cloned().collect()
     }
 
     pub fn get_status(&self) -> McpServerStatus {

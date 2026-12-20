@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,10 +26,12 @@ import type {
   LibraryIndexFormat,
   M3u8TargetMode,
   Playlist,
+  PlaylistTrackInput,
   PlaylistTrackRef,
 } from "../../types/track";
 import { formatDuration } from "../../utils/format";
 import { formatKeyBadge } from "../../utils/musicalKey";
+import { AiPlaylistGeneratorModal } from "./AiPlaylistGeneratorModal";
 
 interface PlaylistsViewProps {
   playlists: Playlist[];
@@ -61,11 +64,17 @@ interface PlaylistsViewProps {
     chooseFolder?: boolean;
   }) => Promise<void>;
   onExportLibraryIndex: (format: LibraryIndexFormat) => Promise<void>;
+  onCreateAiPlaylist: (
+    name: string,
+    description: string | undefined,
+    tracks: PlaylistTrackInput[],
+  ) => Promise<boolean>;
   libraryTracks: AudioTrackItem[];
   isExporting: boolean;
   proDjMode: boolean;
   keyFormat: KeyFormat;
   onGoToLibrary: () => void;
+  onOpenSettings: () => void;
 }
 
 const frenchPlural = new Intl.PluralRules("fr-FR");
@@ -122,13 +131,16 @@ export function PlaylistsView({
   onCreateAndTransferTrack,
   onExportM3u8,
   onExportLibraryIndex,
+  onCreateAiPlaylist,
   libraryTracks,
   isExporting,
   proDjMode,
   keyFormat,
   onGoToLibrary,
+  onOpenSettings,
 }: PlaylistsViewProps) {
   const [isCreating, setIsCreating] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(
     null,
@@ -763,14 +775,24 @@ export function PlaylistsView({
               <span className="font-mono text-primary">.m3u8</span> propres pour
               iTunes, Musique (macOS) ou Sony PSP.
             </p>
-            <button
-              type="button"
-              onClick={() => setIsCreating(true)}
-              className="liquid-glass-primary mt-5 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-5 py-2.5 text-[13px] font-semibold"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.2} />
-              <span>Nouvelle playlist</span>
-            </button>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsCreating(true)}
+                className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-5 py-2.5 text-[13px] font-semibold transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.2} />
+                <span>Nouvelle playlist</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(true)}
+                className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2.5 text-[13px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+              >
+                <Sparkles className="h-4 w-4 text-sky-400" strokeWidth={2} />
+                <span>Générer avec l&apos;IA</span>
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -841,6 +863,15 @@ export function PlaylistsView({
                     </button>
                   )}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setAiModalOpen(true)}
+                  className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-sky-400" strokeWidth={2} />
+                  <span>Générer avec l&apos;IA</span>
+                </button>
 
                 <div ref={exportMenuRef} className="relative">
                   <button
@@ -1316,6 +1347,17 @@ export function PlaylistsView({
           </div>,
           document.body,
         )}
+
+      <AiPlaylistGeneratorModal
+        open={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        libraryTracks={libraryTracks}
+        proDjMode={proDjMode}
+        keyFormat={keyFormat}
+        onCreateFromProposal={onCreateAiPlaylist}
+        onOpenSettings={onOpenSettings}
+        onGoToLibrary={onGoToLibrary}
+      />
     </div>
   );
 }

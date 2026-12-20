@@ -1689,8 +1689,8 @@ export function SettingsView({
                       Standard MCP (Claude Desktop, Claude Code, Cursor, Hermes…)
                     </strong>{" "}
                     : choisissez le format{" "}
-                    <code className="text-primary">Standard MCP (url)</code> (
-                    <code className="text-primary">url</code>) puis collez le
+                    <code className="text-primary">Standard MCP (url)</code>{" "}
+                    puis collez le
                     JSON dans le fichier de configuration MCP de votre client (
                     <code className="text-primary">mcp.json</code> /{" "}
                     <code className="text-primary">claude_desktop_config.json</code>

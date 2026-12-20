@@ -1064,7 +1064,7 @@ pub(crate) async fn generate_playlist_proposal_with_key(
     let system_prompt = build_system_prompt();
 
     let user_prompt = format!(
-        "CONSIGNE UTILISATEUR : \"{clean_prompt}\"\n\nCatalogue disponible ({analyzed_track_count} pistes sur {total_library_count}) :\n{catalog_json}"
+        "CONSIGNE UTILISATEUR : \"{clean_prompt}\"\nRéponds impérativement dans la même langue que la consigne utilisateur ci-dessus (même si les titres du catalogue sont en anglais).\n\nCatalogue disponible ({analyzed_track_count} pistes sur {total_library_count}) :\n{catalog_json}"
     );
 
     let client = http_client()?;

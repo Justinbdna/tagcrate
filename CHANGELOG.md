@@ -4,6 +4,36 @@ Toutes les évolutions notables de **TagCrate** (anciennement Tagmaster DJ) sont
 
 ---
 
+## [0.6.0] — 2026-12-20
+
+### Ajouté — Playlists, Connecteur Agentique (MCP) & Assistant IA
+- **Vue `Playlists` native éditable & export `.m3u8` blindé** (#69, #73, #75) :
+  - Gestion complète des playlists locales dans `playlists.json` (création, renommage, description, suppression, réorganisation des playlists et des pistes, ajout depuis la Bibliothèque ou la File de révision).
+  - **Édition de playlist & pochette personnalisée** : modale d'édition (`Nom`, `Description`, photo carrée JPEG 600 px stockée localement avec validation `png`/`jpg`/`jpeg`/`webp`, réinitialisation vers la pochette automatique et purge disque automatique).
+  - **Drag-and-drop animé** : carte fantôme flottante (`translate3d`) sous le curseur pour les pistes et playlists, élément source atténué, barre d'insertion bleue avec pastille d'ancrage et transfert par dépôt sur la colonne de gauche.
+  - **Export `.m3u8` durci** : mode **`iTunes / Musique`** (`#EXTM3U`, `#PLAYLIST:`, `#EXTINF:`, chemins absolus UTF-8 propres) et mode **`Sony PSP / Relatif`** (minimaliste sans `#PLAYLIST:`, chemins relatifs POSIX `/` sans antislash ni caractères FAT32 interdits, noms de fichiers assainis).
+- **Connecteur Agentique (MCP) natif** (#70, #74, #75) :
+  - Serveur MCP local Streamable HTTP (`axum` sur `127.0.0.1:47832/mcp`, désactivé par défaut) exposant `list_library_tracks`, `search_library_tracks`, `list_playlists`, `create_playlist`, `add_tracks_to_playlist` et `export_playlist_m3u8` sans jamais modifier les fichiers audio originaux.
+  - Sélecteur de format JSON double dans **Paramètres → Connecteur Agentique (MCP)** : **`Antigravity`** (`serverUrl`) et **`Standard MCP (url)`** (Claude Desktop, Claude Code, Cursor, Hermes…), aide de connexion dépliable, gestion des sessions actives et export manuel de l'index bibliothèque (`JSON` / `CSV`).
+- **Assistant IA (Local & API)** (#67, #75) :
+  - Génération de propositions de playlists guidée par le snapshot bibliothèque Rust (avec lecture préalable des tags déjà présents sur disque et du nom de fichier avant identification en ligne, indépendant de l'état du serveur MCP).
+  - Support natif de **LM Studio (Local)** sans clé API et du mode **BYOK** (**OpenAI**, **OpenRouter**, **Compatible OpenAI**) avec clés stockées exclusivement dans le coffre-fort natif OS (`keyring`), zéro secret en clair sur disque.
+  - Modale `Générer une playlist avec l'IA` avec sélecteur défilant de 15 genres, prompt système neutre sans biais thématique, verrouillage de la langue utilisateur, filtrage strict des IDs hallucinés et écran de prévisualisation avant création.
+
+### Amélioré & Corrigé — Nomenclature Phase 1, `Various Artists` & Polish Apple HIG
+- **Nomenclature Phase 1, Pochettes 1000×1000 & fix `Various Artists`** (#68, #71, #72, #75) :
+  - Règles strictes `TPE1`/`TPE2`/`TIT2`/`TALB`, déduplication des `(feat. ...)` placés avant les mentions de version/remix, pochettes maîtres `1000×1000` (sans upscale), 5 formats d'export (`Original`, `FLAC`, `M4A / ALAC`, `M4A / AAC`, `MP3 320k`) et stockage `keyring` pour la clé Genius.
+  - **Correction faux positif `Various Artists`** : scoring API Apple Music / Deezer / MusicBrainz pénalisant les compilations multi-artistes face aux albums studio/EP/singles de l'artiste principal ; `TPE2 = Various Artists` (`TCMP=1`) réservé aux vraies compilations avérées.
+- **Polish UI Apple HIG, Micro-animations & Stabilisation QA** (#71, #75) :
+  - Conservation intégrale du Liquid Glass / DWM (`sync_window_appearance`) et opacité de `DragOverlay.tsx` (>= 95 %).
+  - Renommage latéral `Doublons`, checkboxes custom arrondies (`1 sélection` / `N sélections`), badges `FORMAT` en pilules arrondies, notifications ancrées en bas-droite, tooltips d'aide dans **Paramètres** et séparation claire entre `Mode Pro / DJ` et les outils IA/MCP.
+  - Micro-animations GPU-only (`transform`, `opacity`, `150–220ms`) sur modales, popovers, toasts, coches et guides dépliables avec respect global de `@media (prefers-reduced-motion: reduce)`.
+
+### Qualité
+- **129 tests unitaires & E2E Rust** (incluant nomenclature `ffprobe`, `Various Artists`, MCP HTTP réel, Assistant IA mock HTTP, `.m3u8` iTunes/PSP et pipeline audio/cover temporaire isolé), `cargo clippy --all-targets -- -D warnings`, `cargo check --release`, `npx tsc --noEmit` et `npm run build` validés à **0 erreur, 0 warning**.
+
+---
+
 ## [0.5.0] — 2026-11-29
 
 ### Ajouté — Audio & DJ Pro

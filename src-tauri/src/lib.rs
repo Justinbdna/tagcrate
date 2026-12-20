@@ -1787,9 +1787,9 @@ mod tests {
 
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
-                r"\\?\C:\Users\Jusju\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
+                r"\\?\C:\Users\Demo\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
             )),
-            r"C:\Users\Jusju\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
+            r"C:\Users\Demo\Documents\TagCrate_Export\Été 2026\01 - Café (Live).mp3"
         );
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
@@ -1799,15 +1799,15 @@ mod tests {
         );
         assert_eq!(
             normalize_windows_explorer_path(Path::new(
-                "C:/Users/Jusju/Documents/TagCrate_Export/Artiste Éclair/03 - Coeur.mp3"
+                "C:/Users/Demo/Documents/TagCrate_Export/Artiste Éclair/03 - Coeur.mp3"
             )),
-            r"C:\Users\Jusju\Documents\TagCrate_Export\Artiste Éclair\03 - Coeur.mp3"
+            r"C:\Users\Demo\Documents\TagCrate_Export\Artiste Éclair\03 - Coeur.mp3"
         );
         assert_eq!(
             build_windows_explorer_select_arg(Path::new(
-                r"\\?\C:/Users/Jusju/Documents/Été 2026/01 - Café (Remix).mp3"
+                r"\\?\C:/Users/Demo/Documents/Été 2026/01 - Café (Remix).mp3"
             )),
-            r#"/select,"C:\Users\Jusju\Documents\Été 2026\01 - Café (Remix).mp3""#
+            r#"/select,"C:\Users\Demo\Documents\Été 2026\01 - Café (Remix).mp3""#
         );
     }
 }

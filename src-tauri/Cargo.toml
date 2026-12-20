@@ -1,6 +1,6 @@
 [package]
 name = "tagcrate"
-version = "0.5.0"
+version = "0.6.0"
 description = "Application desktop open-source pour nettoyer, tagger, convertir et exporter des bibliothèques musicales locales"
 authors = ["Justin"]
 license = "MIT"

@@ -623,7 +623,7 @@ export function SettingsView({
             ) : (
               <Volume2 className="h-4 w-4 text-sky-400" />
             )}
-            <h3>Audio &amp; Pré-écoute</h3>
+            <h3>Volume</h3>
           </div>
           <span
             className={`numeric-tabular min-w-[3.5rem] text-right text-[12px] font-semibold ${
@@ -643,9 +643,7 @@ export function SettingsView({
             role="switch"
             aria-checked={!isAudioEffectivelyMuted}
             aria-label={
-              isAudioEffectivelyMuted
-                ? "Réactiver le son de la pré-écoute"
-                : "Couper le son de la pré-écoute"
+              isAudioEffectivelyMuted ? "Réactiver le son" : "Couper le son"
             }
             onClick={toggleAudioMuted}
             className="flex cursor-pointer items-center justify-between gap-3 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--glass-border-strong)]"
@@ -663,17 +661,9 @@ export function SettingsView({
                   <Volume2 className="h-4 w-4 text-sky-400" />
                 )}
               </span>
-              <div className="min-w-0">
-                <p className="text-[12.5px] font-medium text-primary">
-                  {isAudioEffectivelyMuted
-                    ? "Son coupé"
-                    : "Son de la pré-écoute activé"}
-                </p>
-                <p className="truncate text-[11px] text-secondary">
-                  Synchronisé en temps réel sur tous les lecteurs (Révision et
-                  Doublons)
-                </p>
-              </div>
+              <p className="min-w-0 truncate text-[12.5px] font-medium text-primary">
+                {isAudioEffectivelyMuted ? "Son coupé" : "Son activé"}
+              </p>
             </div>
             <span
               aria-hidden="true"
@@ -698,7 +688,7 @@ export function SettingsView({
                 htmlFor="prelisten-volume-slider"
                 className="text-[11px] font-semibold uppercase tracking-wider text-muted"
               >
-                Volume de sortie
+                Volume
               </label>
               <span className="text-[11px] text-secondary">
                 Défaut confortable : 65 %
@@ -730,7 +720,7 @@ export function SettingsView({
                 step={1}
                 value={audioVolumePercent}
                 onChange={(e) => setAudioVolume(Number(e.target.value) / 100)}
-                aria-label="Volume de pré-écoute"
+                aria-label="Volume"
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={audioVolumePercent}

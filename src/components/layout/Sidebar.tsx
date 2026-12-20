@@ -114,7 +114,7 @@ export function Sidebar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectView(item.id)}
-                className={`group flex w-full cursor-pointer items-center justify-between whitespace-nowrap rounded-[12px] px-3 py-2.5 text-left text-[13px] font-medium transition-all duration-200 ${
+                className={`group flex w-full cursor-pointer items-center justify-between whitespace-nowrap rounded-[12px] px-3 py-2.5 text-left text-[13px] font-medium transition-all duration-180 active:scale-[0.98] ${
                   isActive
                     ? "liquid-glass-active text-primary"
                     : "border border-transparent text-secondary hover:bg-white/[0.06] hover:text-primary"

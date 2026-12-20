@@ -26,11 +26,13 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
-use crate::models::AudioTrackItem;
+use crate::models::{AudioTrackItem, ExistingTrackTags};
 use crate::playlists::{
     self, Playlist, PlaylistTrackInput, add_tracks_to_playlist_at_path, create_playlist_at_path,
     generate_uuid_v4, list_playlists_at_path, reorder_playlist_tracks_at_path,
 };
+use crate::tagger;
+use crate::tagger::rules::{build_search_query, normalize_genre_to_english};
 
 pub const DEFAULT_MCP_PORT: u16 = 47832;
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
@@ -183,9 +185,40 @@ struct LibrarySnapshotStore {
     next_id: u32,
     path_to_id: HashMap<String, u32>,
     tracks_by_id: BTreeMap<u32, McpIndexedTrack>,
+    disk_tags_cache: HashMap<String, ExistingTrackTags>,
+}
+
+fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn truncate_lyrics_excerpt(raw: &str) -> String {
+    let count = raw.chars().count();
+    if count <= LYRICS_EXCERPT_MAX_CHARS {
+        raw.to_string()
+    } else {
+        let truncated: String = raw.chars().take(LYRICS_EXCERPT_MAX_CHARS).collect();
+        format!("{}…", truncated.trim_end())
+    }
 }
 
 impl LibrarySnapshotStore {
+    fn read_cached_disk_tags(&mut self, key: &str, file_path: &str) -> ExistingTrackTags {
+        if let Some(cached) = self.disk_tags_cache.get(key) {
+            return cached.clone();
+        }
+        let path = Path::new(file_path);
+        let tags = if path.is_file() {
+            tagger::read_existing_tags(path).unwrap_or_default()
+        } else {
+            ExistingTrackTags::default()
+        };
+        self.disk_tags_cache.insert(key.to_string(), tags.clone());
+        tags
+    }
+
     fn sync(&mut self, tracks: &[AudioTrackItem]) -> usize {
         if self.next_id == 0 {
             self.next_id = 1;
@@ -208,65 +241,102 @@ impl LibrarySnapshotStore {
                 None => {
                     let assigned = self.next_id;
                     self.next_id = self.next_id.saturating_add(1).max(1);
-                    self.path_to_id.insert(key, assigned);
+                    self.path_to_id.insert(key.clone(), assigned);
                     assigned
                 }
             };
 
             let meta = track.metadata.as_ref();
+            // Avant identification en ligne (metadata == None) ou si des champs manquent,
+            // lire les tags existants du fichier (mis en cache par chemin) et parser le nom de fichier.
+            let needs_disk_fallback = meta.is_none()
+                || meta.is_some_and(|m| {
+                    m.artist.trim().is_empty()
+                        || m.title.trim().is_empty()
+                        || m.genre.is_none()
+                        || m.year.is_none()
+                        || m.bpm.is_none()
+                        || m.initial_key.is_none()
+                        || (m.lyrics.is_none() && m.synced_lyrics.is_none())
+                });
+            let existing = if needs_disk_fallback {
+                self.read_cached_disk_tags(&key, &file_path)
+            } else {
+                ExistingTrackTags::default()
+            };
+            let parsed = build_search_query(Path::new(&file_path), &existing);
+
             let fallback_title = Path::new(&track.file_name)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or(&track.file_name)
                 .to_string();
 
-            let lyrics_excerpt = meta
-                .and_then(|m| m.lyrics.as_deref().or(m.synced_lyrics.as_deref()))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|raw| {
-                    let count = raw.chars().count();
-                    if count <= LYRICS_EXCERPT_MAX_CHARS {
-                        raw.to_string()
-                    } else {
-                        let truncated: String = raw.chars().take(LYRICS_EXCERPT_MAX_CHARS).collect();
-                        format!("{}…", truncated.trim_end())
-                    }
+            let artist = non_empty_trimmed(meta.map(|m| m.artist.as_str()))
+                .or_else(|| non_empty_trimmed(existing.artist.as_deref()))
+                .or_else(|| non_empty_trimmed(existing.album_artist.as_deref()))
+                .or_else(|| non_empty_trimmed(parsed.artist_hint.as_deref()))
+                .unwrap_or_else(|| "Artiste inconnu".to_string());
+
+            let album_artist = non_empty_trimmed(meta.map(|m| m.album_artist.as_str()))
+                .or_else(|| non_empty_trimmed(existing.album_artist.as_deref()))
+                .unwrap_or_else(|| artist.clone());
+
+            let title = non_empty_trimmed(meta.map(|m| m.title.as_str()))
+                .or_else(|| non_empty_trimmed(existing.title.as_deref()))
+                .or_else(|| non_empty_trimmed(Some(parsed.title_hint.as_str())))
+                .unwrap_or(fallback_title);
+
+            let album = non_empty_trimmed(meta.map(|m| m.album.as_str()))
+                .or_else(|| non_empty_trimmed(existing.album.as_deref()))
+                .or_else(|| non_empty_trimmed(parsed.album_hint.as_deref()))
+                .unwrap_or_default();
+
+            let genre = non_empty_trimmed(meta.and_then(|m| m.genre.as_deref()))
+                .or_else(|| {
+                    non_empty_trimmed(existing.genre.as_deref())
+                        .map(|g| normalize_genre_to_english(&g))
+                        .filter(|g| !g.is_empty())
                 });
+
+            let year = meta.and_then(|m| m.year).or(existing.year);
+            let bpm = meta
+                .and_then(|m| m.bpm)
+                .filter(|&b| b > 0)
+                .or_else(|| existing.bpm.filter(|&b| b > 0));
+            let musical_key = non_empty_trimmed(meta.and_then(|m| m.initial_key.as_deref()))
+                .or_else(|| non_empty_trimmed(existing.initial_key.as_deref()));
+
+            let lyrics_excerpt = non_empty_trimmed(
+                meta.and_then(|m| m.lyrics.as_deref().or(m.synced_lyrics.as_deref())),
+            )
+            .or_else(|| {
+                non_empty_trimmed(existing.lyrics.as_deref().or(existing.synced_lyrics.as_deref()))
+            })
+            .map(|raw| truncate_lyrics_excerpt(&raw));
+
+            let embedded_artwork_path = track
+                .embedded_artwork_path
+                .clone()
+                .or(existing.embedded_artwork_path);
 
             let indexed = McpIndexedTrack {
                 id,
-                artist: meta
-                    .map(|m| m.artist.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "Artiste inconnu".to_string()),
-                album_artist: meta
-                    .map(|m| m.album_artist.trim().to_string())
-                    .unwrap_or_default(),
-                title: meta
-                    .map(|m| m.title.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(fallback_title),
-                album: meta.map(|m| m.album.trim().to_string()).unwrap_or_default(),
-                genre: meta
-                    .and_then(|m| m.genre.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-                year: meta.and_then(|m| m.year),
-                bpm: meta.and_then(|m| m.bpm).filter(|&b| b > 0),
-                key: meta
-                    .and_then(|m| m.initial_key.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
+                artist,
+                album_artist,
+                title,
+                album,
+                genre,
+                year,
+                bpm,
+                key: musical_key,
                 duration_secs: track.duration_secs.filter(|&d| d > 0),
                 format: track.extension.trim().to_ascii_uppercase(),
                 file_path,
                 lyrics_excerpt,
                 artwork_url: meta.and_then(|m| m.artwork_url.clone()),
                 local_artwork_path: track.local_artwork_path.clone(),
-                embedded_artwork_path: track.embedded_artwork_path.clone(),
+                embedded_artwork_path,
             };
 
             next_map.insert(id, indexed);
@@ -428,6 +498,20 @@ impl McpRuntimeState {
         };
         self.core.emit_status_changed();
         count
+    }
+
+    pub async fn sync_library_snapshot_async(&self, tracks: Vec<AudioTrackItem>) -> usize {
+        let core = Arc::clone(&self.core);
+        tokio::task::spawn_blocking(move || {
+            let count = {
+                let mut snap = core.snapshot.lock().unwrap_or_else(|p| p.into_inner());
+                snap.sync(&tracks)
+            };
+            core.emit_status_changed();
+            count
+        })
+        .await
+        .unwrap_or(0)
     }
 
     pub(crate) fn snapshot_tracks(&self) -> Vec<McpIndexedTrack> {
@@ -1889,5 +1973,96 @@ mod tests {
         assert!(!status.active);
         assert_eq!(status.config_snippet, antigravity_raw);
         assert_eq!(status.standard_config_snippet, standard_raw);
+    }
+
+    #[test]
+    fn snapshot_reads_existing_disk_tags_and_filename_before_online_lookup() {
+        use lofty::config::WriteOptions;
+        use lofty::prelude::*;
+        use lofty::tag::{Tag, TagType};
+
+        let dir = std::env::temp_dir().join(format!(
+            "tagcrate_mcp_snapshot_tags_{}_{}",
+            std::process::id(),
+            generate_uuid_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        // 1. Fichier MP3 synthétique réel contenant déjà des tags sur disque (avant identification en ligne)
+        let mp3_path = dir.join("01 Do What U Want.mp3");
+        let mut frame = vec![0u8; 417];
+        frame[0] = 0xFF;
+        frame[1] = 0xFB;
+        frame[2] = 0x90;
+        frame[3] = 0x64;
+        let mut audio_bytes = Vec::with_capacity(417 * 3);
+        for _ in 0..3 {
+            audio_bytes.extend_from_slice(&frame);
+        }
+        std::fs::write(&mp3_path, audio_bytes).expect("write mp3");
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.set_title("Do What U Want".to_string());
+        tag.set_artist("Lady Gaga".to_string());
+        tag.set_album("ARTPOP".to_string());
+        tag.set_genre("Pop".to_string());
+        tag.insert_text(ItemKey::AlbumArtist, "Lady Gaga".to_string());
+        tag.save_to_path(&mp3_path, WriteOptions::default())
+            .expect("write tags");
+
+        let runtime = McpRuntimeState::default();
+        let synced = runtime.sync_library_snapshot(&[
+            AudioTrackItem {
+                id: "pending-with-tags".to_string(),
+                source_path: mp3_path.to_string_lossy().into_owned(),
+                file_name: "01 Do What U Want.mp3".to_string(),
+                parent_folder: dir.to_string_lossy().into_owned(),
+                extension: "MP3".to_string(),
+                size_bytes: 1251,
+                has_protected_keyword: false,
+                status: crate::models::TrackStatus::Pending,
+                metadata: None,
+                exported_path: None,
+                local_artwork_path: None,
+                embedded_artwork_path: None,
+                review_reason: None,
+                candidates: Vec::new(),
+                last_query_used: None,
+                duration_secs: Some(227),
+                bitrate_kbps: Some(128),
+                sample_rate_hz: Some(44100),
+            },
+            AudioTrackItem {
+                id: "pending-filename-only".to_string(),
+                source_path: "/tmp/nonexistent/Daft Punk - One More Time.mp3".to_string(),
+                file_name: "Daft Punk - One More Time.mp3".to_string(),
+                parent_folder: "Downloads".to_string(),
+                extension: "MP3".to_string(),
+                size_bytes: 4_000_000,
+                has_protected_keyword: false,
+                status: crate::models::TrackStatus::Pending,
+                metadata: None,
+                exported_path: None,
+                local_artwork_path: None,
+                embedded_artwork_path: None,
+                review_reason: None,
+                candidates: Vec::new(),
+                last_query_used: None,
+                duration_secs: Some(320),
+                bitrate_kbps: Some(320),
+                sample_rate_hz: Some(44100),
+            },
+        ]);
+        assert_eq!(synced, 2);
+
+        let tracks = runtime.snapshot_tracks();
+        assert_eq!(tracks[0].artist, "Lady Gaga");
+        assert_eq!(tracks[0].title, "Do What U Want");
+        assert_eq!(tracks[0].album, "ARTPOP");
+        assert_eq!(tracks[0].genre.as_deref(), Some("Pop"));
+
+        assert_eq!(tracks[1].artist, "Daft Punk");
+        assert_eq!(tracks[1].title, "One More Time");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1144,6 +1144,28 @@ export function WorkspacePage() {
               if (updated) showToast(`Playlist renommée en « ${updated.name} »`);
               return updated;
             }}
+            onUpdatePlaylistDetails={async (id, name, description) => {
+              const updated = await playlistsState.updatePlaylistDetails(
+                id,
+                name,
+                description,
+              );
+              if (updated) showToast(`Playlist « ${updated.name} » mise à jour`);
+              return updated;
+            }}
+            onSetPlaylistCover={async (id, sourceImagePath) => {
+              const updated = await playlistsState.setPlaylistCover(
+                id,
+                sourceImagePath,
+              );
+              if (updated) showToast("Photo de couverture enregistrée");
+              return updated;
+            }}
+            onClearPlaylistCover={async (id) => {
+              const updated = await playlistsState.clearPlaylistCover(id);
+              if (updated) showToast("Pochette automatique restaurée");
+              return updated;
+            }}
             onDeletePlaylist={async (id) => {
               const ok = await playlistsState.deletePlaylist(id);
               if (ok) showToast("Playlist supprimée");

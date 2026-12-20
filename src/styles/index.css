@@ -610,6 +610,82 @@ html.light[data-glass-tint="clear"] .content-surface {
   background: var(--scrollbar-thumb-hover);
 }
 
+/* Apple HIG Micro-Animations (GPU-only: transform & opacity, 150–220ms) */
+@keyframes hig-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes hig-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes hig-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes hig-check-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes hig-collapse-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-hig-modal {
+  animation: hig-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-hig-popover {
+  animation: hig-popover-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-hig-toast {
+  animation: hig-toast-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-hig-check {
+  animation: hig-check-pop 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-hig-collapse {
+  animation: hig-collapse-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Apple HIG : respect de prefers-reduced-motion sans désactiver le Liquid Glass */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -619,5 +695,13 @@ html.light[data-glass-tint="clear"] .content-surface {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 120ms !important;
+  }
+
+  .animate-hig-modal,
+  .animate-hig-popover,
+  .animate-hig-toast,
+  .animate-hig-check,
+  .animate-hig-collapse {
+    animation: none !important;
   }
 }

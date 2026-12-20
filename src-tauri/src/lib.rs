@@ -1298,6 +1298,45 @@ async fn rename_playlist(
 }
 
 #[tauri::command]
+async fn update_playlist_details(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    name: String,
+    description: Option<String>,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::update_playlist_details(&app, &playlist_id, &name, description)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de mise à jour de la playlist : {err}"))?
+}
+
+#[tauri::command]
+async fn set_playlist_cover(
+    app: tauri::AppHandle,
+    playlist_id: String,
+    source_image_path: String,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::set_playlist_cover(&app, &playlist_id, Path::new(&source_image_path))
+    })
+    .await
+    .map_err(|err| format!("Erreur interne d'enregistrement de la pochette : {err}"))?
+}
+
+#[tauri::command]
+async fn clear_playlist_cover(
+    app: tauri::AppHandle,
+    playlist_id: String,
+) -> Result<playlists::Playlist, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        playlists::clear_playlist_cover(&app, &playlist_id)
+    })
+    .await
+    .map_err(|err| format!("Erreur interne de suppression de la pochette : {err}"))?
+}
+
+#[tauri::command]
 async fn delete_playlist(
     app: tauri::AppHandle,
     playlist_id: String,
@@ -1481,13 +1520,13 @@ fn disconnect_mcp_client(
 }
 
 #[tauri::command]
-fn sync_mcp_library_snapshot(
+async fn sync_mcp_library_snapshot(
     app: tauri::AppHandle,
     state: tauri::State<'_, mcp::McpRuntimeState>,
     tracks: Vec<AudioTrackItem>,
-) -> usize {
+) -> Result<usize, String> {
     configure_mcp_runtime_for_app(&app, &state);
-    state.sync_library_snapshot(&tracks)
+    Ok(state.sync_library_snapshot_async(tracks).await)
 }
 
 #[tauri::command]
@@ -1633,6 +1672,9 @@ pub fn run() {
             list_playlists,
             create_playlist,
             rename_playlist,
+            update_playlist_details,
+            set_playlist_cover,
+            clear_playlist_cover,
             delete_playlist,
             reorder_playlists,
             add_tracks_to_playlist,

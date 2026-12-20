@@ -1192,7 +1192,7 @@ export function SettingsView({
             </button>
 
             {showGeniusGuide && (
-              <div className="mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
+              <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                 <p>
                   Les paroles synchronisées (<code className="text-primary">SYLT</code> +{" "}
                   <code className="text-primary">.lrc</code>) fonctionnent sans
@@ -1326,7 +1326,7 @@ export function SettingsView({
               </button>
 
               {showDiscogsGuide && (
-                <div className="mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
+                <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                   <p>
                     Utile pour identifier vinyles, maxis club et pressages
                     physiques (stocké de façon sécurisée dans :{" "}
@@ -1675,7 +1675,7 @@ export function SettingsView({
               </button>
 
               {showMcpGuide && (
-                <div className="mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
+                <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                   <p>
                     <strong className="text-primary">Antigravity</strong> :
                     choisissez le format{" "}
@@ -1711,13 +1711,17 @@ export function SettingsView({
               )}
             </div>
 
-            {/* Library Index Export (JSON / CSV) — Developer Area */}
+            {/* Library Index Export (JSON / CSV) */}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
               <div className="min-w-0">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                   Index bibliothèque (MCP)
                 </span>
-                <p className="numeric-tabular text-[11px] text-secondary">
+                <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
+                  Export manuel de votre catalogue en fichier brut (tableur,
+                  sauvegarde ou IA web sans connecteur MCP).
+                </p>
+                <p className="numeric-tabular mt-0.5 text-[11px] text-muted">
                   {libraryTrackCount > 0
                     ? `${libraryTrackCount} piste${libraryTrackCount > 1 ? "s" : ""} prête${libraryTrackCount > 1 ? "s" : ""} à exporter`
                     : "Importez des pistes pour exporter l'index"}

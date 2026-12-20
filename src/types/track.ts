@@ -394,6 +394,7 @@ export interface Playlist {
   id: string;
   name: string;
   description?: string;
+  coverPath?: string;
   order: number;
   createdAt: number;
   updatedAt: number;

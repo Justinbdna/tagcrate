@@ -341,6 +341,34 @@ export async function renamePlaylist(
   return invoke<Playlist>("rename_playlist", { playlistId, name, description });
 }
 
+export async function updatePlaylistDetails(
+  playlistId: string,
+  name: string,
+  description: string | null,
+): Promise<Playlist> {
+  return invoke<Playlist>("update_playlist_details", {
+    playlistId,
+    name,
+    description,
+  });
+}
+
+export async function setPlaylistCover(
+  playlistId: string,
+  sourceImagePath: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("set_playlist_cover", {
+    playlistId,
+    sourceImagePath,
+  });
+}
+
+export async function clearPlaylistCover(
+  playlistId: string,
+): Promise<Playlist> {
+  return invoke<Playlist>("clear_playlist_cover", { playlistId });
+}
+
 export async function deletePlaylist(playlistId: string): Promise<Playlist[]> {
   return invoke<Playlist[]>("delete_playlist", { playlistId });
 }

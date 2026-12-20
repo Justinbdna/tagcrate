@@ -681,18 +681,21 @@ fn select_context_tracks(
 pub(crate) fn build_system_prompt() -> &'static str {
     concat!(
         "Tu es l'assistant de curation musicale intégré à TagCrate.\n",
-        "On te fournit un catalogue JSON de pistes locales identifiées par un champ numérique `id`.\n",
-        "Règles impératives :\n",
-        "1. LANGUE STRICTE : réponds OBLIGATOIREMENT dans la même langue que la consigne utilisateur. Si la consigne est en français, `name`, `description` et `reasoning` doivent être entièrement en français (jamais en anglais).\n",
-        "2. IDS EXACTS : sélectionne UNIQUEMENT des `id` numériques qui existent exactement dans le catalogue fourni. N'invente JAMAIS d'id, de morceau, d'artiste ou de chemin de fichier.\n",
-        "3. ZÉRO REMPLISSAGE & EXCLUSION STRICTE : n'inclus JAMAIS une piste qui contredit la consigne utilisateur (par exemple : aucune chanson chantée, pop vocale ou rap/hip-hop pour une demande « sans paroles », « instrumental » ou « focus sans paroles »). Privilégie la justesse absolue : il vaut largement mieux renvoyer 1 seule piste vraiment pertinente — ou `track_ids: []` avec une explication honnête dans `reasoning` — plutôt que d'ajouter des titres hors sujet pour faire du nombre.\n",
-        "4. Choisis un ordre d'écoute cohérent et musical parmi les pistes réellement conformes (aucun minimum imposé : 0, 1 ou plusieurs pistes selon la pertinence réelle).\n",
-        "5. Réponds UNIQUEMENT par un objet JSON valide sans aucun texte avant ni après, respectant exactement ce format :\n",
-        "{\"name\":\"Nom court de la playlist\",\"description\":\"Courte description en 1 phrase\",\"reasoning\":\"Brève explication honnête de ta sélection ou pourquoi aucune piste ne correspond\",\"track_ids\":[1]}"
+        "Tu reçois une consigne utilisateur et un catalogue JSON de pistes locales identifiées par un champ numérique `id`.\n",
+        "Règles strictes :\n",
+        "1. Réponds UNIQUEMENT par un objet JSON valide, sans aucun texte ni balise autour, contenant les 4 clés exactes : `name`, `description`, `reasoning`, `track_ids`.\n",
+        "2. Rédige `name`, `description` et `reasoning` exactement dans la langue de la consigne utilisateur.\n",
+        "3. Sélectionne UNIQUEMENT selon les critères demandés dans la consigne utilisateur, sans jamais inventer ni supposer un critère absent de cette consigne. Exploite les champs fournis (`artist`, `title`, `album`, `genre`, `year`, `bpm`, `key`, `hints`).\n",
+        "4. Fais foi en priorité au champ `genre` et aux métadonnées du catalogue fourni : si la consigne demande un genre ou un critère précis, chaque piste retenue doit correspondre à ce critère dans ses champs fournis — préfère renvoyer 1 seule piste exacte plutôt que d'ajouter une piste d'un autre genre. N'utilise que des `id` numériques du catalogue fourni.\n",
+        "5. Ne renvoie `track_ids: []` que si véritablement aucune piste du catalogue ne correspond à la demande ; explique alors brièvement pourquoi dans `reasoning`."
     )
 }
 
-fn derive_track_context_hints(track: &McpIndexedTrack) -> (Option<&'static str>, Vec<&'static str>) {
+fn derive_track_context_hints(track: &McpIndexedTrack) -> (bool, Vec<&'static str>) {
+    if track.lyrics_excerpt.is_some() {
+        return (false, Vec::new());
+    }
+
     let title_lower = track.title.to_lowercase();
     let album_lower = track.album.to_lowercase();
     let genre_lower = track.genre.as_deref().unwrap_or("").to_lowercase();
@@ -701,37 +704,27 @@ fn derive_track_context_hints(track: &McpIndexedTrack) -> (Option<&'static str>,
         || album_lower.contains("instrumental")
         || genre_lower.contains("instrumental");
 
-    let soundtrack_like = genre_lower.contains("soundtrack")
-        || genre_lower.contains("classical")
-        || genre_lower.contains("score")
+    let reliable_soundtrack_score = album_lower.contains("original game soundtrack")
+        || album_lower.contains("original score")
+        || album_lower.contains("original motion picture soundtrack")
         || album_lower.contains("soundtrack")
         || album_lower.contains("(ost)")
         || album_lower.contains("[ost]")
+        || genre_lower.contains("soundtrack")
+        || genre_lower.contains("score")
         || title_lower.contains("pause menu")
         || title_lower.contains("main theme");
 
-    let ambient_or_lofi = genre_lower.contains("ambient")
-        || genre_lower.contains("lo-fi")
-        || genre_lower.contains("lofi")
-        || genre_lower.contains("piano");
-
     let mut hints: Vec<&'static str> = Vec::new();
-    if explicit_instrumental || ambient_or_lofi {
+    if explicit_instrumental {
         hints.push("instrumental");
     }
-    if soundtrack_like {
+    if reliable_soundtrack_score {
         hints.push("soundtrack");
     }
 
-    let paroles = if track.lyrics_excerpt.is_some() {
-        Some("oui")
-    } else if explicit_instrumental {
-        Some("non")
-    } else {
-        None
-    };
-
-    (paroles, hints)
+    let is_reliably_instrumental = explicit_instrumental || reliable_soundtrack_score;
+    (is_reliably_instrumental, hints)
 }
 
 fn serialize_track_for_llm(track: &McpIndexedTrack) -> Value {
@@ -757,9 +750,13 @@ fn serialize_track_for_llm(track: &McpIndexedTrack) -> Value {
     if let Some(duration_secs) = track.duration_secs {
         obj.insert("durationSecs".to_string(), json!(duration_secs));
     }
-    let (paroles, hints) = derive_track_context_hints(track);
-    if let Some(p) = paroles {
-        obj.insert("paroles".to_string(), json!(p));
+    // Ne jamais marquer `paroles: "non"` par défaut si les paroles n'ont simplement pas été téléchargées.
+    if track.lyrics_excerpt.is_some() {
+        obj.insert("paroles".to_string(), json!("oui"));
+    }
+    let (is_instrumental, hints) = derive_track_context_hints(track);
+    if is_instrumental {
+        obj.insert("instrumental".to_string(), json!(true));
     }
     if !hints.is_empty() {
         obj.insert("hints".to_string(), json!(hints));
@@ -1067,14 +1064,14 @@ pub(crate) async fn generate_playlist_proposal_with_key(
     let system_prompt = build_system_prompt();
 
     let user_prompt = format!(
-        "Consigne utilisateur : {clean_prompt}\n\nCatalogue disponible ({analyzed_track_count} pistes sur {total_library_count}) :\n{catalog_json}"
+        "CONSIGNE UTILISATEUR : \"{clean_prompt}\"\n\nCatalogue disponible ({analyzed_track_count} pistes sur {total_library_count}) :\n{catalog_json}"
     );
 
     let client = http_client()?;
     let url = format!("{}/chat/completions", sanitized.base_url);
     let payload = json!({
         "model": model_used,
-        "temperature": 0.3,
+        "temperature": 0.15,
         "messages": [
             { "role": "system", "content": system_prompt },
             { "role": "user", "content": user_prompt }
@@ -1756,33 +1753,67 @@ mod tests {
     }
 
     #[test]
-    fn system_prompt_enforces_user_language_and_strict_zero_filler_exclusion() {
+    fn system_prompt_is_neutral_without_thematic_bias_and_never_marks_pop_as_no_lyrics() {
         let prompt = build_system_prompt();
+        let lower = prompt.to_lowercase();
         assert!(
-            prompt.contains("LANGUE STRICTE") && prompt.contains("en français"),
-            "system prompt must strictly enforce matching user language"
+            !lower.contains("sans paroles")
+                && !lower.contains("instrumental")
+                && !lower.contains("rap")
+                && !lower.contains("pop")
+                && !lower.contains("chill"),
+            "system prompt must not contain thematic anchor examples that bias small 7B/8B models: {prompt}"
         );
         assert!(
-            prompt.contains("ZÉRO REMPLISSAGE") && prompt.contains("sans paroles"),
-            "system prompt must forbid filler tracks contradicting constraints"
+            prompt.contains("dans la langue de la consigne utilisateur"),
+            "system prompt must enforce user language"
         );
         assert!(
-            prompt.contains("1 seule piste") && prompt.contains("track_ids: []"),
-            "system prompt must explicitly allow 1 or 0 matching tracks"
+            prompt.contains("track_ids: []"),
+            "system prompt must explain empty selection rule"
         );
 
-        let mut instrumental_track = sample_snapshot()[0].clone();
-        instrumental_track.title = "Unity (Instrumental)".to_string();
-        instrumental_track.genre = Some("Soundtrack".to_string());
-        instrumental_track.lyrics_excerpt = None;
-        let serialized_inst = serialize_track_for_llm(&instrumental_track);
-        assert_eq!(serialized_inst["paroles"], "non");
-        assert_eq!(serialized_inst["hints"], json!(["instrumental", "soundtrack"]));
+        // Une chanson Pop sans paroles téléchargées ne doit JAMAIS être marquée paroles:"non" ni instrumental:true
+        let pop_without_lyrics = McpIndexedTrack {
+            id: 10,
+            artist: "Lady Gaga".to_string(),
+            album_artist: "Lady Gaga".to_string(),
+            title: "Do What U Want".to_string(),
+            album: "ARTPOP".to_string(),
+            genre: Some("Pop".to_string()),
+            year: Some(2013),
+            bpm: Some(98),
+            key: None,
+            duration_secs: Some(227),
+            format: "M4A".to_string(),
+            file_path: "/tmp/isolated/lady-gaga.m4a".to_string(),
+            lyrics_excerpt: None,
+            artwork_url: None,
+            local_artwork_path: None,
+            embedded_artwork_path: None,
+        };
+        let serialized_pop = serialize_track_for_llm(&pop_without_lyrics);
+        assert!(serialized_pop.get("paroles").is_none());
+        assert!(serialized_pop.get("instrumental").is_none());
+        assert!(serialized_pop.get("hints").is_none());
 
+        // Une piste Soundtrack / Instrumental fiable reçoit bien instrumental:true
+        let mut soundtrack_track = sample_snapshot()[0].clone();
+        soundtrack_track.title = "Unity".to_string();
+        soundtrack_track.album = "Assassin's Creed Unity (Original Game Soundtrack)".to_string();
+        soundtrack_track.genre = Some("Soundtrack".to_string());
+        soundtrack_track.lyrics_excerpt = None;
+        let serialized_ost = serialize_track_for_llm(&soundtrack_track);
+        assert!(serialized_ost.get("paroles").is_none());
+        assert_eq!(serialized_ost["instrumental"], json!(true));
+        assert_eq!(serialized_ost["hints"], json!(["soundtrack"]));
+
+        // Une piste avec paroles chargées reçoit paroles:"oui"
         let mut vocal_track = sample_snapshot()[0].clone();
         vocal_track.lyrics_excerpt = Some("One more time, we're gonna celebrate".to_string());
         let serialized_vocal = serialize_track_for_llm(&vocal_track);
         assert_eq!(serialized_vocal["paroles"], "oui");
+        assert!(serialized_vocal.get("instrumental").is_none());
     }
 
     #[tokio::test]

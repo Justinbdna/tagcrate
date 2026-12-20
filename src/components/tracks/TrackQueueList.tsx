@@ -93,7 +93,7 @@ function RoundedCheckbox({
           viewBox="0 0 12 12"
           fill="none"
           aria-hidden="true"
-          className="h-2.5 w-2.5"
+          className="animate-hig-check h-2.5 w-2.5"
         >
           <path
             d="M2.5 6H9.5"
@@ -107,7 +107,7 @@ function RoundedCheckbox({
           viewBox="0 0 12 12"
           fill="none"
           aria-hidden="true"
-          className="h-2.5 w-2.5"
+          className="animate-hig-check h-2.5 w-2.5"
         >
           <path
             d="M2.25 6.25L4.75 8.75L9.75 3.5"
@@ -656,7 +656,7 @@ export function TrackQueueList({
             <div
               role="listbox"
               aria-label="Filtrer par format audio"
-              className="modal-surface origin-top-left absolute left-0 top-full z-30 mt-1.5 min-w-[164px] rounded-[16px] p-1.5"
+              className="modal-surface animate-hig-popover origin-top-left absolute left-0 top-full z-30 mt-1.5 min-w-[164px] rounded-[16px] p-1.5"
             >
               <button
                 type="button"

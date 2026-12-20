@@ -341,7 +341,7 @@ export function AiPlaylistGeneratorModal({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md"
     >
-      <div className="modal-surface-solid relative flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-[24px] p-5 sm:p-6">
+      <div className="modal-surface-solid animate-hig-modal relative flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-[24px] p-5 sm:p-6">
         {/* Modal Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
@@ -490,7 +490,7 @@ export function AiPlaylistGeneratorModal({
                           role="listbox"
                           aria-label="Choisir un genre musical"
                           style={{ top, left, width: menuWidth }}
-                          className={`modal-surface-solid custom-scrollbar fixed z-[60] max-h-[236px] overflow-y-auto rounded-[14px] p-1.5 ${
+                          className={`modal-surface-solid animate-hig-popover custom-scrollbar fixed z-[60] max-h-[236px] overflow-y-auto rounded-[14px] p-1.5 ${
                             openUp ? "origin-bottom-left" : "origin-top-left"
                           }`}
                         >
@@ -760,7 +760,7 @@ export function AiPlaylistGeneratorModal({
                                   viewBox="0 0 12 12"
                                   fill="none"
                                   aria-hidden="true"
-                                  className="h-2.5 w-2.5"
+                                  className="animate-hig-check h-2.5 w-2.5"
                                 >
                                   <path
                                     d="M2.25 6.25L4.75 8.75L9.75 3.5"

@@ -1,7 +1,7 @@
 //! Client API MusicBrainz (sans clé API) + Cover Art Archive.
 //!
 //! Respecte strictement le rate-limit MusicBrainz (1 requête/seconde) et envoie
-//! le header `User-Agent: TagCrate/0.5.0`.
+//! le header `User-Agent: TagCrate/0.6.0`.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};

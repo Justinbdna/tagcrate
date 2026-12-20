@@ -1436,7 +1436,8 @@ mod tests {
     fn never_injects_bulk_folder_names_into_search_query_but_keeps_real_artist_folders() {
         let tags = ExistingTrackTags::default();
 
-        let all_music = build_search_query(Path::new("D:/all music/008 - Pause Menu.mp3"), &tags);
+        let all_music =
+            build_search_query(Path::new("/Volumes/Archive/all music/008 - Pause Menu.mp3"), &tags);
         assert_eq!(all_music.artist_hint, None);
         assert_eq!(all_music.album_hint, None);
         assert!(

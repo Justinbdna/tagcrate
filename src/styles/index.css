@@ -42,6 +42,10 @@
     --modal-card-border: rgba(255, 255, 255, 0.1);
     --modal-shadow: 0 28px 68px rgba(0, 0, 0, 0.62),
       0 4px 18px rgba(0, 0, 0, 0.36);
+    --modal-solid-bg: rgba(22, 24, 31, 0.99);
+    --modal-solid-field-bg: rgba(15, 17, 23, 0.99);
+    --modal-solid-subcard-bg: rgba(31, 34, 44, 0.98);
+    --modal-solid-border: rgba(255, 255, 255, 0.13);
     --comparator-card-bg: rgba(20, 22, 28, 0.86);
     --comparator-card-border: rgba(255, 255, 255, 0.12);
 
@@ -151,6 +155,10 @@
     --modal-card-border: rgba(15, 23, 42, 0.11);
     --modal-shadow: 0 24px 58px rgba(15, 23, 42, 0.18),
       0 4px 16px rgba(15, 23, 42, 0.08);
+    --modal-solid-bg: rgba(255, 255, 255, 0.99);
+    --modal-solid-field-bg: rgba(245, 247, 251, 0.99);
+    --modal-solid-subcard-bg: rgba(241, 245, 249, 0.98);
+    --modal-solid-border: rgba(15, 23, 42, 0.13);
     --comparator-card-bg: rgba(255, 255, 255, 0.96);
     --comparator-card-border: rgba(15, 23, 42, 0.13);
 
@@ -490,6 +498,23 @@ html.light[data-glass-tint="clear"] .content-surface {
 .modal-subcard {
   background: var(--modal-card-bg);
   border: 1px solid var(--modal-card-border);
+}
+
+/* Surface modale Apple HIG quasi-opaque (zéro bavure d'arrière-plan) */
+.modal-surface-solid {
+  background: var(--modal-solid-bg);
+  border: 1px solid var(--modal-solid-border);
+  box-shadow: var(--modal-shadow);
+}
+
+.modal-field-solid {
+  background: var(--modal-solid-field-bg);
+  border: 1px solid var(--modal-solid-border);
+}
+
+.modal-subcard-solid {
+  background: var(--modal-solid-subcard-bg);
+  border: 1px solid var(--modal-solid-border);
 }
 
 .comparator-card {

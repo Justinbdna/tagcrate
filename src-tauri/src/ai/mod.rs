@@ -678,6 +678,62 @@ fn select_context_tracks(
     (selected, true)
 }
 
+pub(crate) fn build_system_prompt() -> &'static str {
+    concat!(
+        "Tu es l'assistant de curation musicale intégré à TagCrate.\n",
+        "On te fournit un catalogue JSON de pistes locales identifiées par un champ numérique `id`.\n",
+        "Règles impératives :\n",
+        "1. LANGUE STRICTE : réponds OBLIGATOIREMENT dans la même langue que la consigne utilisateur. Si la consigne est en français, `name`, `description` et `reasoning` doivent être entièrement en français (jamais en anglais).\n",
+        "2. IDS EXACTS : sélectionne UNIQUEMENT des `id` numériques qui existent exactement dans le catalogue fourni. N'invente JAMAIS d'id, de morceau, d'artiste ou de chemin de fichier.\n",
+        "3. ZÉRO REMPLISSAGE & EXCLUSION STRICTE : n'inclus JAMAIS une piste qui contredit la consigne utilisateur (par exemple : aucune chanson chantée, pop vocale ou rap/hip-hop pour une demande « sans paroles », « instrumental » ou « focus sans paroles »). Privilégie la justesse absolue : il vaut largement mieux renvoyer 1 seule piste vraiment pertinente — ou `track_ids: []` avec une explication honnête dans `reasoning` — plutôt que d'ajouter des titres hors sujet pour faire du nombre.\n",
+        "4. Choisis un ordre d'écoute cohérent et musical parmi les pistes réellement conformes (aucun minimum imposé : 0, 1 ou plusieurs pistes selon la pertinence réelle).\n",
+        "5. Réponds UNIQUEMENT par un objet JSON valide sans aucun texte avant ni après, respectant exactement ce format :\n",
+        "{\"name\":\"Nom court de la playlist\",\"description\":\"Courte description en 1 phrase\",\"reasoning\":\"Brève explication honnête de ta sélection ou pourquoi aucune piste ne correspond\",\"track_ids\":[1]}"
+    )
+}
+
+fn derive_track_context_hints(track: &McpIndexedTrack) -> (Option<&'static str>, Vec<&'static str>) {
+    let title_lower = track.title.to_lowercase();
+    let album_lower = track.album.to_lowercase();
+    let genre_lower = track.genre.as_deref().unwrap_or("").to_lowercase();
+
+    let explicit_instrumental = title_lower.contains("instrumental")
+        || album_lower.contains("instrumental")
+        || genre_lower.contains("instrumental");
+
+    let soundtrack_like = genre_lower.contains("soundtrack")
+        || genre_lower.contains("classical")
+        || genre_lower.contains("score")
+        || album_lower.contains("soundtrack")
+        || album_lower.contains("(ost)")
+        || album_lower.contains("[ost]")
+        || title_lower.contains("pause menu")
+        || title_lower.contains("main theme");
+
+    let ambient_or_lofi = genre_lower.contains("ambient")
+        || genre_lower.contains("lo-fi")
+        || genre_lower.contains("lofi")
+        || genre_lower.contains("piano");
+
+    let mut hints: Vec<&'static str> = Vec::new();
+    if explicit_instrumental || ambient_or_lofi {
+        hints.push("instrumental");
+    }
+    if soundtrack_like {
+        hints.push("soundtrack");
+    }
+
+    let paroles = if track.lyrics_excerpt.is_some() {
+        Some("oui")
+    } else if explicit_instrumental {
+        Some("non")
+    } else {
+        None
+    };
+
+    (paroles, hints)
+}
+
 fn serialize_track_for_llm(track: &McpIndexedTrack) -> Value {
     let mut obj = serde_json::Map::new();
     obj.insert("id".to_string(), json!(track.id));
@@ -697,6 +753,16 @@ fn serialize_track_for_llm(track: &McpIndexedTrack) -> Value {
     }
     if let Some(key) = track.key.as_deref() {
         obj.insert("key".to_string(), json!(key));
+    }
+    if let Some(duration_secs) = track.duration_secs {
+        obj.insert("durationSecs".to_string(), json!(duration_secs));
+    }
+    let (paroles, hints) = derive_track_context_hints(track);
+    if let Some(p) = paroles {
+        obj.insert("paroles".to_string(), json!(p));
+    }
+    if !hints.is_empty() {
+        obj.insert("hints".to_string(), json!(hints));
     }
     Value::Object(obj)
 }
@@ -889,28 +955,35 @@ fn resolve_validated_proposal(
         }
     }
 
-    if tracks.is_empty() {
-        if !rejected_ids.is_empty() {
-            return Err(format!(
-                "Le modèle IA n'a renvoyé aucun ID valide de votre bibliothèque ({} identifiant(s) inexistant(s) écarté(s)). Reformulez votre demande ou changez de modèle.",
-                rejected_ids.len()
-            ));
-        }
-        return Err(
-            "Le modèle IA n'a sélectionné aucune piste correspondant à votre consigne.".to_string(),
-        );
+    if tracks.is_empty() && !rejected_ids.is_empty() {
+        return Err(format!(
+            "Le modèle IA n'a renvoyé aucun ID valide de votre bibliothèque ({} identifiant(s) inexistant(s) écarté(s)). Reformulez votre demande ou changez de modèle.",
+            rejected_ids.len()
+        ));
     }
 
     let name = {
         let cleaned = raw.name.trim();
         if cleaned.is_empty() {
-            "Playlist suggérée par l'IA".to_string()
+            if tracks.is_empty() {
+                "Aucune piste correspondante".to_string()
+            } else {
+                "Playlist suggérée par l'IA".to_string()
+            }
         } else {
             cleaned.chars().take(80).collect()
         }
     };
     let description = raw.description.trim().chars().take(240).collect();
-    let reasoning = raw.reasoning.trim().chars().take(500).collect();
+    let reasoning = {
+        let cleaned: String = raw.reasoning.trim().chars().take(500).collect();
+        if cleaned.is_empty() && tracks.is_empty() {
+            "Aucune piste de votre bibliothèque actuelle ne correspond strictement à cette consigne."
+                .to_string()
+        } else {
+            cleaned
+        }
+    };
 
     Ok(AiPlaylistProposal {
         name,
@@ -991,16 +1064,7 @@ pub(crate) async fn generate_playlist_proposal_with_key(
     )
     .map_err(|err| format!("Impossible de préparer l'index bibliothèque pour l'IA : {err}"))?;
 
-    let system_prompt = concat!(
-        "Tu es l'assistant de curation musicale intégré à TagCrate.\n",
-        "On te fournit un catalogue JSON de pistes locales identifiées par un champ numérique `id`.\n",
-        "Règles impératives :\n",
-        "1. Sélectionne UNIQUEMENT des `id` numériques qui existent exactement dans le catalogue fourni.\n",
-        "2. N'invente JAMAIS d'id, de morceau, d'artiste ou de chemin de fichier.\n",
-        "3. Choisis un ordre d'écoute cohérent et musical (entre 3 et 25 pistes selon la taille du catalogue).\n",
-        "4. Réponds UNIQUEMENT par un objet JSON valide sans aucun texte avant ni après, respectant exactement ce format :\n",
-        "{\"name\":\"Nom court de la playlist\",\"description\":\"Courte description en 1 phrase\",\"reasoning\":\"Brève explication de ta sélection\",\"track_ids\":[1,4,12]}"
-    );
+    let system_prompt = build_system_prompt();
 
     let user_prompt = format!(
         "Consigne utilisateur : {clean_prompt}\n\nCatalogue disponible ({analyzed_track_count} pistes sur {total_library_count}) :\n{catalog_json}"
@@ -1689,5 +1753,111 @@ mod tests {
         assert!(!mcp_state.get_status().active);
 
         let _ = shutdown.send(());
+    }
+
+    #[test]
+    fn system_prompt_enforces_user_language_and_strict_zero_filler_exclusion() {
+        let prompt = build_system_prompt();
+        assert!(
+            prompt.contains("LANGUE STRICTE") && prompt.contains("en français"),
+            "system prompt must strictly enforce matching user language"
+        );
+        assert!(
+            prompt.contains("ZÉRO REMPLISSAGE") && prompt.contains("sans paroles"),
+            "system prompt must forbid filler tracks contradicting constraints"
+        );
+        assert!(
+            prompt.contains("1 seule piste") && prompt.contains("track_ids: []"),
+            "system prompt must explicitly allow 1 or 0 matching tracks"
+        );
+
+        let mut instrumental_track = sample_snapshot()[0].clone();
+        instrumental_track.title = "Unity (Instrumental)".to_string();
+        instrumental_track.genre = Some("Soundtrack".to_string());
+        instrumental_track.lyrics_excerpt = None;
+        let serialized_inst = serialize_track_for_llm(&instrumental_track);
+        assert_eq!(serialized_inst["paroles"], "non");
+        assert_eq!(serialized_inst["hints"], json!(["instrumental", "soundtrack"]));
+
+        let mut vocal_track = sample_snapshot()[0].clone();
+        vocal_track.lyrics_excerpt = Some("One more time, we're gonna celebrate".to_string());
+        let serialized_vocal = serialize_track_for_llm(&vocal_track);
+        assert_eq!(serialized_vocal["paroles"], "oui");
+    }
+
+    #[tokio::test]
+    async fn handles_single_track_and_empty_track_proposals_cleanly() {
+        let snapshot = sample_snapshot();
+
+        // 1. Proposition à 1 seule piste pertinente (ex. Focus sans paroles)
+        let (single_url, shutdown_single) = spawn_mock_lm_server(MockLmState {
+            models: vec!["mistral-7b".to_string()],
+            chat_status: StatusCode::OK,
+            chat_body: json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "{\"name\":\"Focus Instrumental\",\"description\":\"Une seule piste instrumentale adaptée.\",\"reasoning\":\"Seule la piste 2 est purement instrumentale.\",\"track_ids\":[2]}"
+                    }
+                }]
+            }),
+            expected_bearer: None,
+        })
+        .await;
+
+        let single_cfg = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url: single_url,
+            model: "mistral-7b".to_string(),
+            max_tracks_context: 250,
+        };
+        let single_prop = generate_playlist_proposal_with_key(
+            &single_cfg,
+            None,
+            "Focus sans paroles",
+            &snapshot,
+        )
+        .await
+        .expect("1-track proposal must succeed cleanly");
+        assert_eq!(single_prop.track_ids, vec![2]);
+        assert_eq!(single_prop.tracks.len(), 1);
+        assert_eq!(single_prop.name, "Focus Instrumental");
+        let _ = shutdown_single.send(());
+
+        // 2. Proposition honnête à 0 piste (track_ids: []) sans erreur ni crash
+        let (empty_url, shutdown_empty) = spawn_mock_lm_server(MockLmState {
+            models: vec!["mistral-7b".to_string()],
+            chat_status: StatusCode::OK,
+            chat_body: json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "{\"name\":\"Aucune piste instrumentale\",\"description\":\"Aucun morceau sans paroles détecté.\",\"reasoning\":\"Toutes les pistes disponibles comportent des paroles ou sont orientées club vocal.\",\"track_ids\":[]}"
+                    }
+                }]
+            }),
+            expected_bearer: None,
+        })
+        .await;
+
+        let empty_cfg = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url: empty_url,
+            model: "mistral-7b".to_string(),
+            max_tracks_context: 250,
+        };
+        let empty_prop = generate_playlist_proposal_with_key(
+            &empty_cfg,
+            None,
+            "Focus sans paroles",
+            &snapshot,
+        )
+        .await
+        .expect("honest 0-track proposal must return Ok with reasoning");
+        assert!(empty_prop.tracks.is_empty());
+        assert!(empty_prop.track_ids.is_empty());
+        assert!(empty_prop.rejected_ids.is_empty());
+        assert!(empty_prop.reasoning.contains("paroles"));
+        let _ = shutdown_empty.send(());
     }
 }

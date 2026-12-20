@@ -4,6 +4,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  HelpCircle,
   KeyRound,
   Loader2,
   PlugZap,
@@ -33,38 +34,55 @@ const PROVIDER_OPTIONS: ReadonlyArray<{
   id: AiProvider;
   label: string;
   defaultUrl: string;
+  defaultModel: string;
   modelPlaceholder: string;
   hint: string;
+  tooltip: string;
 }> = [
   {
     id: "lm_studio",
     label: "LM Studio (Local)",
     defaultUrl: "http://127.0.0.1:1234/v1",
+    defaultModel: "",
     modelPlaceholder: "Auto-détecté ou ID du modèle chargé…",
     hint: "100 % local et privé, sans clé API (serveur local LM Studio sur 127.0.0.1:1234).",
+    tooltip:
+      "Modèles exécutés localement sur votre machine (gratuit, 100 % privé, sans clé API).",
   },
   {
     id: "openai",
     label: "OpenAI",
     defaultUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4o-mini",
     modelPlaceholder: "ex. gpt-4o-mini",
     hint: "Utilise votre propre clé API OpenAI stockée dans le coffre-fort natif.",
+    tooltip:
+      "Accès direct aux modèles officiels OpenAI (GPT-4o mini, etc.) via votre clé API.",
   },
   {
     id: "openrouter",
     label: "OpenRouter",
     defaultUrl: "https://openrouter.ai/api/v1",
-    modelPlaceholder: "ex. anthropic/claude-3.5-haiku",
+    defaultModel: "openai/gpt-4o-mini",
+    modelPlaceholder: "ex. openai/gpt-4o-mini",
     hint: "Accès multi-modèles via votre clé OpenRouter stockée dans le coffre-fort natif.",
+    tooltip:
+      "Passerelle multi-modèles : 1 seule clé API pour utiliser Claude, Gemini, Llama, DeepSeek, GPT…",
   },
   {
     id: "custom_openai",
     label: "Compatible OpenAI",
     defaultUrl: "http://127.0.0.1:1234/v1",
+    defaultModel: "",
     modelPlaceholder: "Identifiant du modèle…",
     hint: "Tout endpoint compatible OpenAI (/v1/models et /v1/chat/completions).",
+    tooltip:
+      "Tout autre serveur compatible avec l'API OpenAI (Ollama, Groq, Mistral API, serveur perso).",
   },
 ];
+
+const CONTEXT_MAX_TOOLTIP =
+  "Nombre maximal de pistes envoyées à l'IA en une fois. Plus c'est élevé, plus l'IA voit votre bibliothèque, mais plus c'est lent (100–250 conseillé en local).";
 
 const CONTEXT_LIMIT_OPTIONS = [100, 250, 500] as const;
 
@@ -117,7 +135,12 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
     aiGetConfig()
       .then(async (loaded) => {
         if (!active) return;
-        setConfig(loaded);
+        const loadedMeta = getProviderMeta(loaded.provider);
+        const hydrated =
+          !loaded.model.trim() && loadedMeta.defaultModel
+            ? { ...loaded, model: loadedMeta.defaultModel }
+            : loaded;
+        setConfig(hydrated);
         if (loaded.provider !== "lm_studio") {
           const exists = await aiHasApiKey(loaded.provider).catch(() => false);
           if (active) setHasApiKey(exists);
@@ -183,11 +206,15 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
     const prevMeta = getProviderMeta(config.provider);
     const shouldReplaceUrl =
       !config.baseUrl.trim() || config.baseUrl.trim() === prevMeta.defaultUrl;
+    const nextModel =
+      nextProvider === config.provider
+        ? config.model.trim() || nextMeta.defaultModel
+        : nextMeta.defaultModel;
     const nextConfig: AiConfig = {
       ...config,
       provider: nextProvider,
       baseUrl: shouldReplaceUrl ? nextMeta.defaultUrl : config.baseUrl,
-      model: nextProvider === config.provider ? config.model : "",
+      model: nextModel,
     };
 
     setConfig(nextConfig);
@@ -324,13 +351,19 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
   return (
     <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.02em] text-primary">
-          <Sparkles
-            className="text-semantic-info h-4 w-4 shrink-0"
-            strokeWidth={2}
-          />
-          <h3>Assistant IA (LM Studio &amp; BYOK)</h3>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.02em] text-primary">
+            <Sparkles
+              className="text-semantic-info h-4 w-4 shrink-0"
+              strokeWidth={2}
+            />
+            <h3>Assistant IA (Local &amp; API)</h3>
+          </div>
+          <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
+            Utilise votre IA directement dans TagCrate pour trier vos titres et
+            créer des playlists.
+          </p>
         </div>
 
         <span
@@ -364,22 +397,38 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
           aria-label="Fournisseur Assistant IA"
           className="grid grid-cols-2 gap-1 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1 sm:grid-cols-4"
         >
-          {PROVIDER_OPTIONS.map((option) => {
+          {PROVIDER_OPTIONS.map((option, idx) => {
             const isSelected = config.provider === option.id;
+            const tooltipId = `ai-provider-tooltip-${option.id}`;
+            const tooltipAlignClass =
+              idx === 0
+                ? "left-0"
+                : idx === PROVIDER_OPTIONS.length - 1
+                  ? "right-0"
+                  : "left-1/2 -translate-x-1/2";
             return (
-              <button
-                key={option.id}
-                type="button"
-                disabled={isLoading}
-                onClick={() => void handleSelectProvider(option.id)}
-                className={`cursor-pointer whitespace-nowrap rounded-[8px] px-2.5 py-1.5 text-[12px] font-medium transition-all active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 ${
-                  isSelected
-                    ? "liquid-glass-active text-primary"
-                    : "text-secondary hover:text-primary"
-                }`}
-              >
-                {option.label}
-              </button>
+              <div key={option.id} className="group relative flex">
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  aria-describedby={tooltipId}
+                  onClick={() => void handleSelectProvider(option.id)}
+                  className={`w-full cursor-pointer whitespace-nowrap rounded-[8px] px-2.5 py-1.5 text-[12px] font-medium transition-all active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 ${
+                    isSelected
+                      ? "liquid-glass-active text-primary"
+                      : "text-secondary hover:text-primary"
+                  }`}
+                >
+                  {option.label}
+                </button>
+                <span
+                  id={tooltipId}
+                  role="tooltip"
+                  className={`modal-surface-solid pointer-events-none absolute bottom-full z-40 mb-2 w-60 rounded-[12px] px-3 py-2 text-left text-[11px] font-normal leading-snug text-primary opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 ${tooltipAlignClass}`}
+                >
+                  {option.tooltip}
+                </span>
+              </div>
             );
           })}
         </div>
@@ -597,13 +646,19 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-medium text-muted">
-            Contexte max
+        <div className="group relative flex items-center gap-2">
+          <span
+            tabIndex={0}
+            aria-describedby="ai-context-max-tooltip"
+            className="inline-flex cursor-help items-center gap-1 rounded-[6px] text-[11px] font-medium text-muted transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+          >
+            <span>Contexte max</span>
+            <HelpCircle className="h-3.5 w-3.5 shrink-0 opacity-75" />
           </span>
           <div
             role="group"
             aria-label="Nombre maximal de pistes envoyées à l'IA"
+            aria-describedby="ai-context-max-tooltip"
             className="flex items-center gap-0.5 rounded-[10px] border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
           >
             {CONTEXT_LIMIT_OPTIONS.map((limit) => {
@@ -628,6 +683,13 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
               );
             })}
           </div>
+          <span
+            id="ai-context-max-tooltip"
+            role="tooltip"
+            className="modal-surface-solid pointer-events-none absolute bottom-full right-0 z-40 mb-2 w-72 rounded-[12px] px-3 py-2 text-left text-[11px] font-normal leading-snug text-primary opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+          >
+            {CONTEXT_MAX_TOOLTIP}
+          </span>
         </div>
       </div>
 

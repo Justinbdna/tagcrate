@@ -1415,10 +1415,17 @@ export function SettingsView({
 
         return (
           <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.02em] text-primary">
-                <Terminal className="text-semantic-accent h-4 w-4 shrink-0" />
-                <h3>Développeur &amp; MCP (Pro)</h3>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.02em] text-primary">
+                  <Terminal className="text-semantic-accent h-4 w-4 shrink-0" />
+                  <h3>Connecteur Agentique (MCP)</h3>
+                </div>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
+                  Mode agentique : permet à un agent IA externe (Antigravity,
+                  Cursor, LM Studio…) de piloter TagCrate et de faire le tri à
+                  votre place.
+                </p>
               </div>
 
               <span
@@ -1692,7 +1699,7 @@ export function SettingsView({
                     : pour générer des playlists directement sans activer ce
                     serveur, utilisez simplement la carte{" "}
                     <strong className="text-primary">
-                      Assistant IA (LM Studio &amp; BYOK)
+                      Assistant IA (Local &amp; API)
                     </strong>{" "}
                     juste au-dessus.
                   </p>

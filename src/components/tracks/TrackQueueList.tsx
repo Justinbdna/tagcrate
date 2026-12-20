@@ -331,7 +331,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
         </div>
       </div>
 
-      <span className="w-fit rounded-md border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2 py-0.5 text-[10.5px] font-semibold tracking-wider text-secondary">
+      <span className="w-fit rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2.5 py-0.5 text-[10.5px] font-semibold tracking-wider text-secondary">
         {track.extension}
       </span>
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   Check,
   ChevronDown,
@@ -26,8 +26,17 @@ import {
   Terminal,
   Trash2,
   Unplug,
+  Volume1,
+  Volume2,
+  VolumeX,
   Wrench,
 } from "lucide-react";
+import { useAudioSettings } from "../../hooks/useAudioSettings";
+import {
+  formatAudioVolumeLabel,
+  getAudioVolumeIconLevel,
+  getEffectiveAudioVolume,
+} from "../../utils/audioSettings";
 import {
   checkFfmpegStatus,
   getApiKeysSettings,
@@ -304,6 +313,26 @@ export function SettingsView({
     kind: "success" | "error";
     text: string;
   } | null>(null);
+  const {
+    volume: audioVolume,
+    muted: audioMuted,
+    setVolume: setAudioVolume,
+    toggleMuted: toggleAudioMuted,
+  } = useAudioSettings();
+  const isAudioEffectivelyMuted = audioMuted || audioVolume <= 0;
+  const effectiveAudioVolume = getEffectiveAudioVolume({
+    volume: audioVolume,
+    muted: audioMuted,
+  });
+  const audioVolumePercent = Math.round(effectiveAudioVolume * 100);
+  const audioVolumeIconLevel = getAudioVolumeIconLevel({
+    volume: audioVolume,
+    muted: audioMuted,
+  });
+  const audioVolumeLabel = formatAudioVolumeLabel({
+    volume: audioVolume,
+    muted: audioMuted,
+  });
 
   useEffect(() => {
     return () => {
@@ -580,6 +609,141 @@ export function SettingsView({
               />
             </span>
           </button>
+        </div>
+      </div>
+
+      {/* Audio & Pre-listening Section (Apple HIG / macOS System Settings) */}
+      <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
+            {audioVolumeIconLevel === "mute" ? (
+              <VolumeX className="h-4 w-4 text-muted" />
+            ) : audioVolumeIconLevel === "low" ? (
+              <Volume1 className="h-4 w-4 text-sky-400" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-sky-400" />
+            )}
+            <h3>Volume</h3>
+          </div>
+          <span
+            className={`numeric-tabular min-w-[3.5rem] text-right text-[12px] font-semibold ${
+              audioMuted || audioVolumePercent === 0
+                ? "text-muted"
+                : "text-secondary"
+            }`}
+          >
+            {audioVolumeLabel}
+          </span>
+        </div>
+
+        <div className="mt-3.5 flex flex-col gap-3">
+          {/* Interrupteur Activer / Couper le son (macOS System Settings switch) */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!isAudioEffectivelyMuted}
+            aria-label={
+              isAudioEffectivelyMuted ? "Réactiver le son" : "Couper le son"
+            }
+            onClick={toggleAudioMuted}
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--glass-border-strong)]"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)]"
+              >
+                {audioVolumeIconLevel === "mute" ? (
+                  <VolumeX className="h-4 w-4 text-muted" />
+                ) : audioVolumeIconLevel === "low" ? (
+                  <Volume1 className="h-4 w-4 text-sky-400" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-sky-400" />
+                )}
+              </span>
+              <p className="min-w-0 truncate text-[12.5px] font-medium text-primary">
+                {isAudioEffectivelyMuted ? "Son coupé" : "Son activé"}
+              </p>
+            </div>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                !isAudioEffectivelyMuted
+                  ? "bg-[var(--accent-primary)]"
+                  : "border border-[var(--content-border)] bg-[var(--glass-pill-bg)]"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  !isAudioEffectivelyMuted ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </span>
+          </button>
+
+          {/* Curseur de volume fluide et tactile (0 % à 100 %) */}
+          <div className="flex flex-col gap-2 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="prelisten-volume-slider"
+                className="text-[11px] font-semibold uppercase tracking-wider text-muted"
+              >
+                Volume
+              </label>
+              <span className="text-[11px] text-secondary">
+                Défaut confortable : 65 %
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={toggleAudioMuted}
+                aria-label={audioMuted ? "Réactiver le son" : "Couper le son"}
+                title={audioMuted ? "Réactiver le son" : "Couper le son"}
+                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-transform duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary active:scale-95"
+              >
+                {audioVolumeIconLevel === "mute" ? (
+                  <VolumeX className="h-4 w-4 text-muted" />
+                ) : audioVolumeIconLevel === "low" ? (
+                  <Volume1 className="h-4 w-4 text-sky-400" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-sky-400" />
+                )}
+              </button>
+
+              <input
+                id="prelisten-volume-slider"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={audioVolumePercent}
+                onChange={(e) => setAudioVolume(Number(e.target.value) / 100)}
+                aria-label="Volume"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={audioVolumePercent}
+                aria-valuetext={audioVolumeLabel}
+                style={
+                  { "--slider-fill": `${audioVolumePercent}%` } as CSSProperties
+                }
+                className={`apple-volume-slider min-w-0 flex-1 cursor-pointer ${
+                  audioMuted ? "opacity-55" : ""
+                }`}
+              />
+
+              <button
+                type="button"
+                onClick={() => setAudioVolume(1)}
+                aria-label="Régler le volume à 100 %"
+                title="Volume maximum (100 %)"
+                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-transform duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary active:scale-95"
+              >
+                <Volume2 className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 

@@ -41,7 +41,7 @@ import type {
   TrackCandidate,
   TrackMetadata,
 } from "../../types/track";
-import { useI18n } from "../../hooks/useI18n";
+import { useI18n, useOnLanguageChange } from "../../hooks/useI18n";
 import type { TranslationKey } from "../../i18n";
 import { formatDuration, formatFileSize } from "../../utils/format";
 import { formatKeyBadge, formatKeyPrimary } from "../../utils/musicalKey";
@@ -389,6 +389,11 @@ export function ReviewQueueView({
   const [directArtworkUrl, setDirectArtworkUrl] = useState("");
   const [isApplyingArtworkUrl, setIsApplyingArtworkUrl] = useState(false);
   const [directUrlError, setDirectUrlError] = useState<string | null>(null);
+  useOnLanguageChange(() => {
+    setActionError(null);
+    setArtworkPickerError(null);
+    setDirectUrlError(null);
+  });
   const [previewLoadError, setPreviewLoadError] = useState(false);
   const [isDetectingKey, setIsDetectingKey] = useState(false);
   const [form, setForm] = useState<ManualFormState>({

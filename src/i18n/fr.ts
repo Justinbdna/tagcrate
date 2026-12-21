@@ -525,9 +525,6 @@ export const fr = {
     "Normalisation LUFS/ReplayGain, BPM et tonalité (Key)",
 
   "settings.volume.title": "Volume",
-  "settings.volume.mutedState": "Son coupé",
-  "settings.volume.activeState": "Son activé",
-  "settings.volume.defaultHint": "Défaut confortable : 65 %",
   "settings.volume.maxAria": "Régler le volume à 100 %",
   "settings.volume.maxTitle": "Volume maximum (100 %)",
 
@@ -708,6 +705,8 @@ export const fr = {
   "aiCard.keyDeleteError": "Impossible de supprimer la clé API.",
   "aiCard.testFailed": "Échec du test de connexion IA.",
   "aiCard.statusConnected": "Connecté · {models}",
+  "aiCard.connectedBanner.one": "Connecté · {count} modèle détecté ({ms} ms)",
+  "aiCard.connectedBanner.other": "Connecté · {count} modèles détectés ({ms} ms)",
   "aiCard.statusUnreachable": "Non joignable",
   "aiCard.statusLocal": "Local (LM Studio)",
   "aiCard.statusKeySaved": "Clé enregistrée",

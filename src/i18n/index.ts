@@ -19,6 +19,7 @@ export const DICTIONARIES: Readonly<Record<Language, TranslationDictionary>> = {
 };
 
 export type { TranslationDictionary, TranslationKey };
+export { localizeBackendMessage } from "./backendMessages.ts";
 export { fr, en };
 
 const PLURAL_RULES: Readonly<Record<Language, Intl.PluralRules>> = {

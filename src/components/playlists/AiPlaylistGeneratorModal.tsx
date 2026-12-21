@@ -13,7 +13,8 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { useI18n } from "../../hooks/useI18n";
+import { useI18n, useOnLanguageChange } from "../../hooks/useI18n";
+import { localizeBackendMessage } from "../../i18n";
 import type { TranslationKey } from "../../i18n";
 import {
   aiGeneratePlaylistProposal,
@@ -116,6 +117,7 @@ export function AiPlaylistGeneratorModal({
   const [isGenerating, setIsGenerating] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  useOnLanguageChange(() => setErrorMessage(null));
   const [proposal, setProposal] = useState<AiPlaylistProposal | null>(null);
   const [editedName, setEditedName] = useState("");
   const [editedDescription, setEditedDescription] = useState("");
@@ -544,7 +546,7 @@ export function AiPlaylistGeneratorModal({
               <div className="badge-danger flex flex-col gap-2.5 rounded-[14px] border px-3.5 py-3 text-[12px] leading-relaxed">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{errorMessage}</span>
+                  <span>{localizeBackendMessage(errorMessage, language)}</span>
                 </div>
                 {showSettingsShortcut && (
                   <div className="pl-6">
@@ -840,7 +842,7 @@ export function AiPlaylistGeneratorModal({
             {errorMessage && (
               <div className="badge-danger flex items-center gap-2 rounded-[12px] border px-3 py-2 text-[12px]">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>{errorMessage}</span>
+                <span>{localizeBackendMessage(errorMessage, language)}</span>
               </div>
             )}
 

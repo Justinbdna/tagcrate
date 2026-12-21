@@ -514,9 +514,6 @@ export const en: TranslationDictionary = {
   "settings.appearance.proDjDesc": "LUFS/ReplayGain normalization, BPM, and Key",
 
   "settings.volume.title": "Volume",
-  "settings.volume.mutedState": "Sound Muted",
-  "settings.volume.activeState": "Sound On",
-  "settings.volume.defaultHint": "Comfortable default: 65%",
   "settings.volume.maxAria": "Set volume to 100%",
   "settings.volume.maxTitle": "Maximum volume (100%)",
 
@@ -694,6 +691,8 @@ export const en: TranslationDictionary = {
   "aiCard.keyDeleteError": "Could not delete API key.",
   "aiCard.testFailed": "AI connection test failed.",
   "aiCard.statusConnected": "Connected · {models}",
+  "aiCard.connectedBanner.one": "Connected · {count} model detected ({ms} ms)",
+  "aiCard.connectedBanner.other": "Connected · {count} models detected ({ms} ms)",
   "aiCard.statusUnreachable": "Unreachable",
   "aiCard.statusLocal": "Local (LM Studio)",
   "aiCard.statusKeySaved": "Key Saved",

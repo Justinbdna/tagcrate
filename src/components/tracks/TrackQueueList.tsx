@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../../hooks/useI18n";
+import { localizeBackendMessage } from "../../i18n";
 import type { Language, TranslationKey } from "../../i18n";
 import { toLocalAssetUrl } from "../../services/tauriBridge";
 import { AddToPlaylistPopover } from "../playlists/AddToPlaylistPopover";
@@ -372,7 +373,12 @@ const TrackQueueRow = memo(function TrackQueueRow({
           </button>
         ) : (
           <span
-            title={track.exportedPath ?? track.reviewReason}
+            title={
+              track.exportedPath ??
+              (track.reviewReason
+                ? localizeBackendMessage(track.reviewReason, language)
+                : undefined)
+            }
             className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${badge.className}`}
           >
             {showGreenCheck && <CheckCircle2 className="h-3 w-3 shrink-0" />}

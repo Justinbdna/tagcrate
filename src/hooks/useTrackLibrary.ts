@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { t, tp } from "../i18n";
-import { useI18n } from "./useI18n";
+import { getLanguage, localizeBackendMessage, t, tp } from "../i18n";
+import { useI18n, useOnLanguageChange } from "./useI18n";
 import {
   clearEmbeddedArtworkCache,
   clearSessionCache,
@@ -219,8 +219,15 @@ export function useTrackLibrary(
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [batchProgress, setBatchProgress] =
     useState<PipelineProgressEvent | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeState, setNoticeState] = useState<{ render: () => string } | null>(null);
+  const setNotice = useCallback((render: (() => string) | null) => {
+    setNoticeState(render ? { render } : null);
+  }, []);
+  // Le message est reconstruit à chaque changement de langue (jamais figé en FR/EN).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const notice = useMemo(() => (noticeState ? noticeState.render() : null), [noticeState, language]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  useOnLanguageChange(() => setErrorMessage(null));
   // Signature du dernier export par piste (`mode|profil|format|norm|key|dir`)
   // pour débloquer instantanément le ré-export dès qu'on change de profil ou format.
   const [exportedSignatures, setExportedSignatures] = useState<
@@ -480,7 +487,7 @@ export function useTrackLibrary(
           (t) => t.status === "completed" && Boolean(t.exportedPath),
         ).length;
         const remaining = restored.tracks.length - exported;
-        setNotice(
+        setNotice(() => 
           t("library.sessionResumedNotice", {
             exported: tp(
               "library.alreadyProcessed.one",
@@ -658,7 +665,7 @@ export function useTrackLibrary(
       }
 
       if (addedCount === 0 && incoming.length === 0) {
-        setNotice(
+        setNotice(() => 
           skippedCount > 0
             ? tp(
                 "library.noAudioFoundWithSkipped.one",
@@ -670,15 +677,15 @@ export function useTrackLibrary(
         return;
       }
 
-      const segments: string[] = [];
+      const segments: Array<() => string> = [];
       if (addedCount > 0) {
         segments.push(
-          tp("library.addedTracks.one", "library.addedTracks.other", addedCount),
+          () => tp("library.addedTracks.one", "library.addedTracks.other", addedCount),
         );
       }
       if (duplicateCount > 0) {
         segments.push(
-          tp(
+          () => tp(
             "library.alreadyPresent.one",
             "library.alreadyPresent.other",
             duplicateCount,
@@ -687,14 +694,14 @@ export function useTrackLibrary(
       }
       if (skippedCount > 0) {
         segments.push(
-          tp(
+          () => tp(
             "library.nonAudioSkipped.one",
             "library.nonAudioSkipped.other",
             skippedCount,
           ),
         );
       }
-      setNotice(segments.join(" · "));
+      setNotice(() => segments.map((part) => part()).join(" · "));
     },
     [],
   );
@@ -852,10 +859,11 @@ export function useTrackLibrary(
                 : item,
             ),
           );
-          setNotice(
+          const identified = result.metadata;
+          setNotice(() =>
             t("library.identifiedNotice", {
-              artist: result.metadata.artist,
-              title: result.metadata.title,
+              artist: identified.artist,
+              title: identified.title,
             }),
           );
         } else {
@@ -873,7 +881,7 @@ export function useTrackLibrary(
             ),
           );
           if (result.reason) {
-            setNotice(result.reason);
+            setNotice(() => localizeBackendMessage(result.reason, getLanguage()));
           }
         }
       } catch (err) {
@@ -935,7 +943,7 @@ export function useTrackLibrary(
       (item) => item.status === "pending" || item.status === "failed",
     );
     if (targetTracks.length === 0) {
-      setNotice(t("library.allAlreadyAnalyzed"));
+      setNotice(() => t("library.allAlreadyAnalyzed"));
       return null;
     }
 
@@ -968,10 +976,10 @@ export function useTrackLibrary(
       await persistSessionNow(tracksRef.current, exportModeRef.current);
 
       if (stopRequestedRef.current && !summary.interruptedByNetwork) {
-        const stoppedParts: string[] = [];
+        const stoppedParts: Array<() => string> = [];
         if (summary.completedCount > 0) {
           stoppedParts.push(
-            tp(
+            () => tp(
               "dock.identifiedCount.one",
               "dock.identifiedCount.other",
               summary.completedCount,
@@ -980,29 +988,29 @@ export function useTrackLibrary(
         }
         if (summary.needsReviewCount > 0) {
           stoppedParts.push(
-            t("dock.needsReviewCount", { count: summary.needsReviewCount }),
+            () => t("dock.needsReviewCount", { count: summary.needsReviewCount }),
           );
         }
         const pendingLeft = tracksRef.current.filter(
           (item) => item.status === "pending",
         ).length;
-        stoppedParts.push(t("dock.pendingCount", { count: pendingLeft }));
-        setNotice(
-          t("library.lookupStopped", { parts: stoppedParts.join(" · ") }),
+        stoppedParts.push(() => t("dock.pendingCount", { count: pendingLeft }));
+        setNotice(() => 
+          t("library.lookupStopped", { parts: stoppedParts.map((part) => part()).join(" · ") }),
         );
         return summary;
       }
 
       if (summary.interruptedByNetwork) {
         setNetworkInterruption(buildInterruptionState("lookup", summary));
-        setNotice(t("library.lookupPaused"));
+        setNotice(() => t("library.lookupPaused"));
         return summary;
       }
 
-      const parts: string[] = [];
+      const parts: Array<() => string> = [];
       if (summary.completedCount > 0) {
         parts.push(
-          tp(
+          () => tp(
             "dock.identifiedCount.one",
             "dock.identifiedCount.other",
             summary.completedCount,
@@ -1011,17 +1019,17 @@ export function useTrackLibrary(
       }
       if (summary.needsReviewCount > 0) {
         parts.push(
-          t("dock.needsReviewCount", { count: summary.needsReviewCount }),
+          () => t("dock.needsReviewCount", { count: summary.needsReviewCount }),
         );
       }
       if (summary.failedCount > 0) {
         parts.push(
-          tp("dock.failedCount.one", "dock.failedCount.other", summary.failedCount),
+          () => tp("dock.failedCount.one", "dock.failedCount.other", summary.failedCount),
         );
       }
-      setNotice(
+      setNotice(() => 
         parts.length > 0
-          ? t("library.lookupFinishedParts", { parts: parts.join(" · ") })
+          ? t("library.lookupFinishedParts", { parts: parts.map((part) => part()).join(" · ") })
           : t("library.lookupFinished"),
       );
       return summary;
@@ -1092,7 +1100,7 @@ export function useTrackLibrary(
               : allCompletedTracks;
 
       if (targetTracks.length === 0) {
-        setNotice(t("library.noTracksReadyToExport"));
+        setNotice(() => t("library.noTracksReadyToExport"));
         return null;
       }
 
@@ -1152,12 +1160,12 @@ export function useTrackLibrary(
 
         if (summary.interruptedByNetwork) {
           setNetworkInterruption(buildInterruptionState("export", summary));
-          setNotice(t("library.exportPaused"));
+          setNotice(() => t("library.exportPaused"));
           return summary;
         }
 
-        const parts = [
-          tp(
+        const parts: Array<() => string> = [
+          () => tp(
             "dock.exportedCount.one",
             "dock.exportedCount.other",
             summary.completedCount,
@@ -1165,19 +1173,19 @@ export function useTrackLibrary(
         ];
         if (summary.needsReviewCount > 0) {
           parts.push(
-            t("dock.needsReviewCount", { count: summary.needsReviewCount }),
+            () => t("dock.needsReviewCount", { count: summary.needsReviewCount }),
           );
         }
         if (summary.failedCount > 0) {
           parts.push(
-            tp(
+            () => tp(
               "dock.failedCount.one",
               "dock.failedCount.other",
               summary.failedCount,
             ),
           );
         }
-        setNotice(t("library.batchFinished", { parts: parts.join(" · ") }));
+        setNotice(() => t("library.batchFinished", { parts: parts.map((part) => part()).join(" · ") }));
         return summary;
       } catch (err) {
         const message =
@@ -1225,7 +1233,7 @@ export function useTrackLibrary(
 
     try {
       const openedPath = await openExportDirectory(customExportDirRef.current);
-      setNotice(t("library.exportFolderOpened", { path: openedPath }));
+      setNotice(() => t("library.exportFolderOpened", { path: openedPath }));
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : t("library.openExportFolderError"),
@@ -1267,7 +1275,7 @@ export function useTrackLibrary(
             : item,
         ),
       );
-      setNotice(
+      setNotice(() => 
         t("library.validatedNotice", {
           artist: metadata.artist,
           title: metadata.title,
@@ -1301,7 +1309,7 @@ export function useTrackLibrary(
         ...prev,
         [trackId]: currentExportSignatureRef.current,
       }));
-      setNotice(
+      setNotice(() => 
         t("library.exportedFromReviewNotice", {
           artist: result.metadata.artist,
           title: result.metadata.title,

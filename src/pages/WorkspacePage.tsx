@@ -20,7 +20,8 @@ import {
   type ToastPayload,
 } from "../components/ui/ToastNotification";
 import { useAppHealth } from "../hooks/useAppHealth";
-import { useI18n } from "../hooks/useI18n";
+import { useI18n, useOnLanguageChange } from "../hooks/useI18n";
+import { localizeBackendMessage } from "../i18n";
 import { usePlaylists, toPlaylistTrackInput } from "../hooks/usePlaylists";
 import { useTheme } from "../hooks/useTheme";
 import { useTrackLibrary } from "../hooks/useTrackLibrary";
@@ -79,7 +80,7 @@ const VALID_EXPORT_FORMATS: ReadonlySet<ExportFormatMode> = new Set([
 ]);
 
 export function WorkspacePage() {
-  const { t, tp } = useI18n();
+  const { language, t, tp } = useI18n();
   const [activeView, setActiveView] = useState<AppView>("library");
   const [exportMode, setExportMode] = useState<ExportMode>("dynamic");
   const [customExportDir, setCustomExportDirState] = useState<string | null>(
@@ -146,6 +147,7 @@ export function WorkspacePage() {
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
   const [isTogglingMcp, setIsTogglingMcp] = useState(false);
   const [mcpError, setMcpError] = useState<string | null>(null);
+  useOnLanguageChange(() => setMcpError(null));
 
   const setToolInstalling = useCallback(
     (tool: DependencyTool, value: boolean) => {
@@ -1096,7 +1098,7 @@ export function WorkspacePage() {
           <div className="modal-surface text-semantic-danger flex shrink-0 items-center justify-between gap-3 rounded-[16px] border-rose-500/35 px-4 py-2.5 text-[12.5px] font-medium">
             <span className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{library.errorMessage}</span>
+              <span>{localizeBackendMessage(library.errorMessage, language)}</span>
             </span>
             <button
               type="button"

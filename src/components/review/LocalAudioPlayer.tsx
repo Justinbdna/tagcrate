@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Pause, Play, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useAudioSettings } from "../../hooks/useAudioSettings";
-import { useI18n } from "../../hooks/useI18n";
+import { useI18n, useOnLanguageChange } from "../../hooks/useI18n";
 import {
   formatAudioVolumeLabel,
   getAudioVolumeIconLevel,
@@ -49,6 +49,7 @@ export function LocalAudioPlayer({
   const [probedDuration, setProbedDuration] = useState(0);
   const { volume, muted, setVolume, toggleMuted } = useAudioSettings();
   const [loadError, setLoadError] = useState<string | null>(null);
+  useOnLanguageChange(() => setLoadError(null));
 
   const effectiveVolume = getEffectiveAudioVolume({ volume, muted });
   const volumePercent = Math.round(effectiveVolume * 100);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
+import { useOnLanguageChange } from "./useI18n";
 import {
   addTracksToPlaylist as addTracksToPlaylistApi,
   clearPlaylistCover as clearPlaylistCoverApi,
@@ -94,6 +95,7 @@ export function usePlaylists() {
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useOnLanguageChange(() => setError(null));
 
   const commitPlaylists = useCallback((next: Playlist[]) => {
     playlistsRef.current = next;

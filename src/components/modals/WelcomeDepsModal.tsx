@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { Download, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { useI18n } from "../../hooks/useI18n";
+import { localizeBackendMessage } from "../../i18n";
 import type { TranslationKey } from "../../i18n";
 import type {
   BinaryDependencyStatus,
@@ -45,7 +46,7 @@ export function WelcomeDepsModal({
   onInstallAll,
   onDismissLater,
 }: WelcomeDepsModalProps) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
 
   if (!open || !status || status.allAvailable) {
     return null;
@@ -153,7 +154,7 @@ export function WelcomeDepsModal({
                         />
                       </div>
                       <span className="shrink-0 text-[10.5px] text-muted">
-                        {toolProgress.message}
+                        {localizeBackendMessage(toolProgress.message, language)}
                       </span>
                     </div>
                   )}
@@ -164,7 +165,7 @@ export function WelcomeDepsModal({
 
           {errorMessage && (
             <div className="badge-danger rounded-[12px] border px-3.5 py-2 text-[12px] leading-snug">
-              {errorMessage}
+              {localizeBackendMessage(errorMessage, language)}
             </div>
           )}
 

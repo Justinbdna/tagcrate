@@ -9,6 +9,7 @@ import {
   getLocale,
   getPluralCategory,
   interpolate,
+  localizeBackendMessage,
   loadLanguage,
   normalizeLanguage,
   saveLanguage,
@@ -192,5 +193,55 @@ describe("i18n runtime, persistence, interpolation & plurals", () => {
       translatePlural("en", "common.trackCount.one", "common.trackCount.other", 5),
       "5 tracks",
     );
+  });
+});
+
+describe("backend message localization", () => {
+  it("keeps French untouched and translates known Rust messages in English", () => {
+    const fr1 = "Suggestions disponibles";
+    assert.equal(localizeBackendMessage(fr1, "fr"), fr1);
+    assert.equal(localizeBackendMessage(fr1, "en"), "Suggestions available");
+    assert.equal(
+      localizeBackendMessage("Version protégée (« remix ») · À réviser", "en"),
+      "Protected version (“remix”) · Needs review",
+    );
+    assert.equal(
+      localizeBackendMessage("Téléchargement de FFmpeg (42%)…", "en"),
+      "Downloading FFmpeg (42%)…",
+    );
+    assert.equal(
+      localizeBackendMessage(
+        "Limite de requêtes atteinte (HTTP 429). Réessayez dans quelques instants.",
+        "en",
+      ),
+      "Rate limit reached (HTTP 429). Try again in a moment.",
+    );
+    assert.equal(localizeBackendMessage("Message inconnu", "en"), "Message inconnu");
+    assert.equal(localizeBackendMessage(null, "en"), "");
+  });
+
+  it("formats the AI connection banner with FR/EN plurals", () => {
+    assert.equal(
+      translatePlural("fr", "aiCard.connectedBanner.one", "aiCard.connectedBanner.other", 4, { ms: 13 }),
+      "Connecté · 4 modèles détectés (13 ms)",
+    );
+    assert.equal(
+      translatePlural("en", "aiCard.connectedBanner.one", "aiCard.connectedBanner.other", 4, { ms: 13 }),
+      "Connected · 4 models detected (13 ms)",
+    );
+    assert.equal(
+      translatePlural("en", "aiCard.connectedBanner.one", "aiCard.connectedBanner.other", 1, { ms: 8 }),
+      "Connected · 1 model detected (8 ms)",
+    );
+  });
+
+  it("renders the resumed-session notice in both languages from structured counts", () => {
+    const build = (lang: Language) =>
+      translate(lang, "library.sessionResumedNotice", {
+        exported: translatePlural(lang, "library.alreadyProcessed.one", "library.alreadyProcessed.other", 0),
+        remaining: translatePlural(lang, "library.remainingCount.one", "library.remainingCount.other", 5),
+      });
+    assert.equal(build("fr"), "Session reprise — 0 piste déjà traitée · 5 restantes");
+    assert.match(build("en"), /^Session resumed — 0 tracks already processed · 5 remaining$/);
   });
 });

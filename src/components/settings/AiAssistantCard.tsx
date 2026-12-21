@@ -11,7 +11,8 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useI18n } from "../../hooks/useI18n";
+import { useI18n, useOnLanguageChange } from "../../hooks/useI18n";
+import { localizeBackendMessage } from "../../i18n";
 import type { TranslationKey } from "../../i18n";
 import {
   aiDeleteApiKey,
@@ -96,7 +97,7 @@ function getProviderMeta(provider: AiProvider) {
 }
 
 export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
-  const { t, tp } = useI18n();
+  const { t, tp, language } = useI18n();
   const [config, setConfig] = useState<AiConfig>(DEFAULT_CONFIG);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
@@ -115,6 +116,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
   } | null>(null);
 
   const isDesktop = isTauriEnvironment();
+  useOnLanguageChange(() => setFeedback(null));
   const providerMeta = getProviderMeta(config.provider);
   const providerLabel = providerMeta.labelKey
     ? t(providerMeta.labelKey)
@@ -714,7 +716,16 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           )}
           <div className="min-w-0 flex-1">
-            <p className="numeric-tabular">{testResult.message}</p>
+            <p className="numeric-tabular">
+              {testResult.ok && testResult.models.length > 0
+                ? tp(
+                    "aiCard.connectedBanner.one",
+                    "aiCard.connectedBanner.other",
+                    testResult.models.length,
+                    { ms: testResult.latencyMs },
+                  )
+                : localizeBackendMessage(testResult.message, language)}
+            </p>
           </div>
         </div>
       )}

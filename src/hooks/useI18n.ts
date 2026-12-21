@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import {
   getLocale,
   i18nStore,
@@ -60,4 +60,26 @@ export function useI18n(): UseI18nResult {
     t,
     tp,
   };
+}
+
+/**
+ * Exécute `callback` à chaque changement de langue (jamais au montage).
+ * Sert à purger les bannières d'erreur transitoires déjà formatées dans l'ancienne langue.
+ */
+export function useOnLanguageChange(callback: () => void): void {
+  const language = useSyncExternalStore(
+    i18nStore.subscribe,
+    i18nStore.getSnapshot,
+    i18nStore.getSnapshot,
+  );
+  const previous = useRef(language);
+  const latest = useRef(callback);
+  latest.current = callback;
+
+  useEffect(() => {
+    if (previous.current !== language) {
+      previous.current = language;
+      latest.current();
+    }
+  }, [language]);
 }

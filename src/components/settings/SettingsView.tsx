@@ -34,10 +34,10 @@ import {
 } from "lucide-react";
 import { useAudioSettings } from "../../hooks/useAudioSettings";
 import { useI18n } from "../../hooks/useI18n";
+import { localizeBackendMessage } from "../../i18n";
 import type { TranslationKey } from "../../i18n";
 import {
   formatAudioVolumeLabel,
-  getAudioVolumeIconLevel,
   getEffectiveAudioVolume,
 } from "../../utils/audioSettings";
 import {
@@ -328,10 +328,6 @@ export function SettingsView({
     muted: audioMuted,
   });
   const audioVolumePercent = Math.round(effectiveAudioVolume * 100);
-  const audioVolumeIconLevel = getAudioVolumeIconLevel({
-    volume: audioVolume,
-    muted: audioMuted,
-  });
   const audioVolumeLabel = formatAudioVolumeLabel(
     {
       volume: audioVolume,
@@ -625,142 +621,71 @@ export function SettingsView({
       <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
-            {audioVolumeIconLevel === "mute" ? (
-              <VolumeX className="h-4 w-4 text-muted" />
-            ) : audioVolumeIconLevel === "low" ? (
-              <Volume1 className="h-4 w-4 text-sky-400" />
-            ) : (
-              <Volume2 className="h-4 w-4 text-sky-400" />
-            )}
+            <Volume2 className="h-4 w-4 text-sky-400" />
             <h3>{t("settings.volume.title")}</h3>
           </div>
           <span
             className={`numeric-tabular min-w-[3.5rem] text-right text-[12px] font-semibold ${
-              audioMuted || audioVolumePercent === 0
-                ? "text-muted"
-                : "text-secondary"
+              isAudioEffectivelyMuted ? "text-muted" : "text-secondary"
             }`}
           >
             {audioVolumeLabel}
           </span>
         </div>
 
-        <div className="mt-3.5 flex flex-col gap-3">
-          {/* Interrupteur Activer / Couper le son (macOS System Settings switch) */}
+        <div className="mt-3.5 flex items-center gap-3">
           <button
             type="button"
-            role="switch"
-            aria-checked={!isAudioEffectivelyMuted}
+            onClick={toggleAudioMuted}
             aria-label={
               isAudioEffectivelyMuted
                 ? t("audio.unmuteAria")
                 : t("audio.muteAria")
             }
-            onClick={toggleAudioMuted}
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--glass-border-strong)]"
+            title={
+              isAudioEffectivelyMuted
+                ? t("audio.unmuteAria")
+                : t("audio.muteAria")
+            }
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-[transform,background-color,color] duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:scale-95"
           >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span
-                aria-hidden="true"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)]"
-              >
-                {audioVolumeIconLevel === "mute" ? (
-                  <VolumeX className="h-4 w-4 text-muted" />
-                ) : audioVolumeIconLevel === "low" ? (
-                  <Volume1 className="h-4 w-4 text-sky-400" />
-                ) : (
-                  <Volume2 className="h-4 w-4 text-sky-400" />
-                )}
-              </span>
-              <p className="min-w-0 truncate text-[12.5px] font-medium text-primary">
-                {isAudioEffectivelyMuted
-                  ? t("settings.volume.mutedState")
-                  : t("settings.volume.activeState")}
-              </p>
-            </div>
-            <span
-              aria-hidden="true"
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                !isAudioEffectivelyMuted
-                  ? "bg-[var(--accent-primary)]"
-                  : "border border-[var(--content-border)] bg-[var(--glass-pill-bg)]"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  !isAudioEffectivelyMuted ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </span>
+            {isAudioEffectivelyMuted ? (
+              <VolumeX className="h-4 w-4 text-muted" />
+            ) : (
+              <Volume1 className="h-4 w-4 text-sky-400" />
+            )}
           </button>
 
-          {/* Curseur de volume fluide et tactile (0 % à 100 %) */}
-          <div className="flex flex-col gap-2 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="prelisten-volume-slider"
-                className="text-[11px] font-semibold uppercase tracking-wider text-muted"
-              >
-                {t("settings.volume.title")}
-              </label>
-              <span className="text-[11px] text-secondary">
-                {t("settings.volume.defaultHint")}
-              </span>
-            </div>
+          <input
+            id="prelisten-volume-slider"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={audioVolumePercent}
+            onChange={(e) => setAudioVolume(Number(e.target.value) / 100)}
+            aria-label={t("settings.volume.title")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={audioVolumePercent}
+            aria-valuetext={audioVolumeLabel}
+            style={
+              { "--slider-fill": `${audioVolumePercent}%` } as CSSProperties
+            }
+            className={`apple-volume-slider min-w-0 flex-1 cursor-pointer ${
+              audioMuted ? "opacity-55" : ""
+            }`}
+          />
 
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={toggleAudioMuted}
-                aria-label={
-                  audioMuted ? t("audio.unmuteAria") : t("audio.muteAria")
-                }
-                title={
-                  audioMuted ? t("audio.unmuteAria") : t("audio.muteAria")
-                }
-                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-transform duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary active:scale-95"
-              >
-                {audioVolumeIconLevel === "mute" ? (
-                  <VolumeX className="h-4 w-4 text-muted" />
-                ) : audioVolumeIconLevel === "low" ? (
-                  <Volume1 className="h-4 w-4 text-sky-400" />
-                ) : (
-                  <Volume2 className="h-4 w-4 text-sky-400" />
-                )}
-              </button>
-
-              <input
-                id="prelisten-volume-slider"
-                type="range"
-                min={0}
-                max={100}
-                step={1}
-                value={audioVolumePercent}
-                onChange={(e) => setAudioVolume(Number(e.target.value) / 100)}
-                aria-label={t("settings.volume.title")}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={audioVolumePercent}
-                aria-valuetext={audioVolumeLabel}
-                style={
-                  { "--slider-fill": `${audioVolumePercent}%` } as CSSProperties
-                }
-                className={`apple-volume-slider min-w-0 flex-1 cursor-pointer ${
-                  audioMuted ? "opacity-55" : ""
-                }`}
-              />
-
-              <button
-                type="button"
-                onClick={() => setAudioVolume(1)}
-                aria-label={t("settings.volume.maxAria")}
-                title={t("settings.volume.maxTitle")}
-                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-transform duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary active:scale-95"
-              >
-                <Volume2 className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setAudioVolume(1)}
+            aria-label={t("settings.volume.maxAria")}
+            title={t("settings.volume.maxTitle")}
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-[transform,background-color,color] duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:scale-95"
+          >
+            <Volume2 className="h-4 w-4" />
+          </button>
         </div>
       </div>
 
@@ -1311,7 +1236,7 @@ export function SettingsView({
                       />
                     </div>
                     <span className="shrink-0 text-[10.5px] text-muted">
-                      {progress.message}
+                      {localizeBackendMessage(progress.message, language)}
                     </span>
                   </div>
                 )}
@@ -1322,7 +1247,7 @@ export function SettingsView({
 
         {depsError && (
           <div className="badge-danger mt-2.5 rounded-[12px] border px-3 py-2 text-[11.5px]">
-            {depsError}
+            {localizeBackendMessage(depsError, language)}
           </div>
         )}
       </div>

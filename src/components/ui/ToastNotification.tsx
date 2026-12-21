@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Check, X } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 
 export interface ToastPayload {
   id: number;
@@ -22,6 +23,7 @@ export function ToastNotification({
   durationMs = 3500,
   hasBottomDock = true,
 }: ToastNotificationProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => {
@@ -68,7 +70,7 @@ export function ToastNotification({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Fermer la notification"
+          aria-label={t("toast.closeAria")}
           className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-black/10 hover:text-primary dark:hover:bg-white/10"
         >
           <X className="h-3 w-3" />

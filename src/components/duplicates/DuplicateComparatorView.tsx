@@ -11,6 +11,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 import { makeDuplicatePairKey } from "../../hooks/useTrackLibrary";
 import { toLocalAssetUrl } from "../../services/tauriBridge";
 import type { AudioTrackItem, DuplicateGroup } from "../../types/track";
@@ -51,9 +52,9 @@ function qualityScore(track: AudioTrackItem): number {
   return formatWeight + bitrateWeight + track.sizeBytes;
 }
 
-function formatSampleRate(hz?: number): string {
+function formatSampleRate(hz: number | undefined, locale: string): string {
   if (!hz || hz <= 0) return "";
-  return `${(hz / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} kHz`;
+  return `${(hz / 1000).toLocaleString(locale, { maximumFractionDigits: 1 })} kHz`;
 }
 
 function TrackCompareCard({
@@ -79,6 +80,7 @@ function TrackCompareCard({
   externalPauseSignal: number;
   onPlayStart: () => void;
 }) {
+  const { language, locale, t } = useI18n();
   const [artworkBroken, setArtworkBroken] = useState(false);
   const artworkSrc = track.localArtworkPath
     ? toLocalAssetUrl(track.localArtworkPath)
@@ -101,7 +103,7 @@ function TrackCompareCard({
 
   const bitrateParts: string[] = [];
   if (track.bitrateKbps) bitrateParts.push(`${track.bitrateKbps} kbps`);
-  const sr = formatSampleRate(track.sampleRateHz);
+  const sr = formatSampleRate(track.sampleRateHz, locale);
   if (sr) bitrateParts.push(sr);
   const bitrateLabel = bitrateParts.length > 0 ? bitrateParts.join(" · ") : "—";
 
@@ -122,7 +124,9 @@ function TrackCompareCard({
                 type="button"
                 role="checkbox"
                 aria-checked={Boolean(isSelected)}
-                aria-label={`Sélectionner ${badgeLabel} à conserver`}
+                aria-label={t("duplicates.selectKeepAria", {
+                  badge: badgeLabel,
+                })}
                 onClick={onToggleSelect}
                 className={`flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border transition-colors ${
                   isSelected
@@ -140,7 +144,7 @@ function TrackCompareCard({
             </span>
             {isLossless && (
               <span className="badge-info shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold">
-                Lossless
+                {t("duplicates.lossless")}
               </span>
             )}
           </div>
@@ -148,7 +152,7 @@ function TrackCompareCard({
           {isRecommended && (
             <span className="badge-success inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold">
               <Sparkles className="h-3 w-3" />
-              Qualité recommandée
+              {t("duplicates.recommended")}
             </span>
           )}
         </div>
@@ -214,7 +218,7 @@ function TrackCompareCard({
         <div className="modal-subcard grid min-w-0 grid-cols-2 gap-x-2.5 gap-y-1.5 overflow-hidden rounded-[12px] px-2.5 py-2 text-[11px]">
           <div className="flex min-w-0 items-baseline gap-1.5">
             <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">
-              Format
+              {t("duplicates.format")}
             </span>
             <span className="min-w-0 truncate font-semibold text-primary">
               {track.extension}
@@ -223,7 +227,7 @@ function TrackCompareCard({
 
           <div className="flex min-w-0 items-baseline gap-1.5">
             <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">
-              Audio
+              {t("duplicates.audio")}
             </span>
             <span className="min-w-0 truncate font-semibold tabular-nums text-primary">
               {bitrateLabel}
@@ -232,10 +236,10 @@ function TrackCompareCard({
 
           <div className="flex min-w-0 items-baseline gap-1.5">
             <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted">
-              Taille
+              {t("duplicates.size")}
             </span>
             <span className="min-w-0 truncate font-semibold tabular-nums text-primary">
-              {formatFileSize(track.sizeBytes)}
+              {formatFileSize(track.sizeBytes, language)}
             </span>
           </div>
 
@@ -267,7 +271,7 @@ function TrackCompareCard({
             className="liquid-glass-pill flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold text-primary transition-colors hover:border-sky-400/50"
           >
             <Check className="text-semantic-info h-3 w-3 shrink-0" strokeWidth={2.4} />
-            <span className="truncate">Garder uniquement celle-ci</span>
+            <span className="truncate">{t("duplicates.keepOnlyThis")}</span>
           </button>
         )}
       </div>
@@ -289,6 +293,7 @@ export function DuplicateComparatorView({
   onDeleteAll,
   onBackToLibrary,
 }: DuplicateComparatorViewProps) {
+  const { t } = useI18n();
   const [pauseSignals, setPauseSignals] = useState<Record<string, number>>({});
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
@@ -375,18 +380,18 @@ export function DuplicateComparatorView({
         </div>
         <div>
           <h3 className="text-[17px] font-semibold text-primary">
-            Aucun doublon en attente
+            {t("duplicates.emptyTitle")}
           </h3>
           <p className="mt-1 text-[13px] text-secondary">
-            Tous les doublons ont été traités.
+            {t("duplicates.emptyDesc")}
           </p>
         </div>
         <button
           type="button"
           onClick={onBackToLibrary}
-          className="liquid-glass-primary cursor-pointer rounded-full px-5 py-2 text-[12.5px] font-semibold"
+          className="liquid-glass-primary cursor-pointer whitespace-nowrap rounded-full px-5 py-2 text-[12.5px] font-semibold"
         >
-          Retour à la Bibliothèque
+          {t("common.backToLibrary")}
         </button>
       </section>
     );
@@ -442,14 +447,12 @@ export function DuplicateComparatorView({
               {activeGroup.displayLabel}
             </h3>
             <p className="truncate text-[11.5px] text-secondary sm:text-[12px]">
-              {groupTracks.length} fichiers · Groupe {activeGroupIndex + 1}/
-              {groups.length}
-              {isMultiMode && (
-                <span>
-                  {" "}
-                  · Cochez les pistes à conserver ou choisissez-en une directement
-                </span>
-              )}
+              {t("duplicates.groupProgress", {
+                fileCount: groupTracks.length,
+                current: activeGroupIndex + 1,
+                total: groups.length,
+              })}
+              {isMultiMode && <span>{t("duplicates.multiHint")}</span>}
             </p>
           </div>
         </div>
@@ -466,7 +469,7 @@ export function DuplicateComparatorView({
                     (activeGroupIndex - 1 + groups.length) % groups.length;
                   onSelectGroup(groups[prevIdx].groupKey);
                 }}
-                aria-label="Groupe précédent"
+                aria-label={t("duplicates.prevGroupAria")}
                 className="liquid-glass-pill flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-secondary hover:text-primary"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -478,7 +481,7 @@ export function DuplicateComparatorView({
                   const nextIdx = (activeGroupIndex + 1) % groups.length;
                   onSelectGroup(groups[nextIdx].groupKey);
                 }}
-                aria-label="Groupe suivant"
+                aria-label={t("duplicates.nextGroupAria")}
                 className="liquid-glass-pill flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-secondary hover:text-primary"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -498,7 +501,7 @@ export function DuplicateComparatorView({
               return (
                 <TrackCompareCard
                   key={track.id}
-                  badgeLabel={`PISTE ${idx + 1}`}
+                  badgeLabel={t("duplicates.trackBadgeNumber", { num: idx + 1 })}
                   accentClass={
                     MULTI_BADGE_CLASSES[idx % MULTI_BADGE_CLASSES.length]
                   }
@@ -523,7 +526,7 @@ export function DuplicateComparatorView({
           trackB && (
             <div className="grid grid-cols-1 auto-rows-max content-start gap-3 pb-4 sm:gap-4 md:grid-cols-2">
               <TrackCompareCard
-                badgeLabel="PISTE A"
+                badgeLabel={t("duplicates.trackBadgeA")}
                 accentClass="badge-info"
                 track={trackA}
                 isRecommended={qualityScore(trackA) > qualityScore(trackB)}
@@ -533,7 +536,7 @@ export function DuplicateComparatorView({
               />
 
               <TrackCompareCard
-                badgeLabel="PISTE B"
+                badgeLabel={t("duplicates.trackBadgeB")}
                 accentClass="badge-duplicate"
                 track={trackB}
                 isRecommended={qualityScore(trackB) > qualityScore(trackA)}
@@ -565,10 +568,12 @@ export function DuplicateComparatorView({
                   onKeepSelected(keepIds, dropIds);
                 }
               }}
-              className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 sm:px-5 sm:py-2 sm:text-[12.5px]"
+              className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 sm:px-5 sm:py-2 sm:text-[12.5px]"
             >
               <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
-              <span>Conserver la sélection ({selectedIds.size})</span>
+              <span>
+                {t("duplicates.keepSelection", { count: selectedIds.size })}
+              </span>
             </button>
 
             <button
@@ -577,10 +582,10 @@ export function DuplicateComparatorView({
                 stopAllPlayers();
                 onKeepAll(allGroupIds);
               }}
-              className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary sm:px-4 sm:py-2 sm:text-[12.5px]"
+              className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary sm:px-4 sm:py-2 sm:text-[12.5px]"
             >
               <Users className="text-semantic-success h-3.5 w-3.5" />
-              <span>Tout garder</span>
+              <span>{t("duplicates.keepAll")}</span>
             </button>
 
             <button
@@ -589,10 +594,10 @@ export function DuplicateComparatorView({
                 stopAllPlayers();
                 onDeleteAll(allGroupIds);
               }}
-              className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold sm:px-4 sm:py-2 sm:text-[12.5px]"
+              className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-semibold sm:px-4 sm:py-2 sm:text-[12.5px]"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Tout supprimer</span>
+              <span>{t("duplicates.deleteAll")}</span>
             </button>
           </div>
         ) : (
@@ -603,24 +608,24 @@ export function DuplicateComparatorView({
                 type="button"
                 onClick={() => {
                   stopAllPlayers();
-                  onKeepTrack(trackA.id, trackB.id, "Piste A");
+                  onKeepTrack(trackA.id, trackB.id, t("duplicates.trackLabelA"));
                 }}
-                className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-semibold sm:px-5 sm:py-2 sm:text-[12.5px]"
+                className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-[12px] font-semibold sm:px-5 sm:py-2 sm:text-[12.5px]"
               >
                 <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
-                <span>Garder A</span>
+                <span>{t("duplicates.keepA")}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
                   stopAllPlayers();
-                  onKeepTrack(trackB.id, trackA.id, "Piste B");
+                  onKeepTrack(trackB.id, trackA.id, t("duplicates.trackLabelB"));
                 }}
-                className="btn-semantic-accent flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-semibold sm:px-5 sm:py-2 sm:text-[12.5px]"
+                className="btn-semantic-accent flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-[12px] font-semibold sm:px-5 sm:py-2 sm:text-[12.5px]"
               >
                 <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
-                <span>Garder B</span>
+                <span>{t("duplicates.keepB")}</span>
               </button>
 
               <button
@@ -629,10 +634,10 @@ export function DuplicateComparatorView({
                   stopAllPlayers();
                   onKeepBoth(trackA.id, trackB.id);
                 }}
-                className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary sm:px-4 sm:py-2 sm:text-[12.5px]"
+                className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary sm:px-4 sm:py-2 sm:text-[12.5px]"
               >
                 <Users className="text-semantic-success h-3.5 w-3.5" />
-                <span>Garder les deux</span>
+                <span>{t("duplicates.keepBoth")}</span>
               </button>
 
               <button
@@ -641,10 +646,10 @@ export function DuplicateComparatorView({
                   stopAllPlayers();
                   onDeleteBoth(trackA.id, trackB.id);
                 }}
-                className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold sm:px-4 sm:py-2 sm:text-[12.5px]"
+                className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-semibold sm:px-4 sm:py-2 sm:text-[12.5px]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Supprimer les deux</span>
+                <span>{t("duplicates.deleteBoth")}</span>
               </button>
             </div>
           )

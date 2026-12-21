@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ListMusic, Plus } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 import type { Playlist } from "../../types/track";
 
 interface AddToPlaylistPopoverProps {
@@ -15,21 +16,16 @@ interface AddToPlaylistPopoverProps {
 const POPOVER_WIDTH = 264;
 const POPOVER_MARGIN = 8;
 
-const frenchPlural = new Intl.PluralRules("fr-FR");
-
-function formatTrackCount(count: number): string {
-  const unit = frenchPlural.select(count) === "one" ? "piste" : "pistes";
-  return `${count} ${unit}`;
-}
-
 export function AddToPlaylistPopover({
   anchorEl,
   playlists,
-  title = "Ajouter à une playlist",
+  title,
   onSelectPlaylist,
   onCreateAndAdd,
   onClose,
 }: AddToPlaylistPopoverProps) {
+  const { t, tp } = useI18n();
+  const resolvedTitle = title ?? t("playlistPopover.defaultTitle");
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [newName, setNewName] = useState("");
@@ -122,7 +118,7 @@ export function AddToPlaylistPopover({
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label={title}
+      aria-label={resolvedTitle}
       style={{
         width: `${POPOVER_WIDTH}px`,
         top: position?.top ?? -9999,
@@ -133,7 +129,7 @@ export function AddToPlaylistPopover({
       }`}
     >
       <div className="px-2.5 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
-        {title}
+        {resolvedTitle}
       </div>
 
       {playlists.length > 0 ? (
@@ -156,7 +152,11 @@ export function AddToPlaylistPopover({
                   <span className="truncate">{playlist.name}</span>
                 </span>
                 <span className="numeric-tabular shrink-0 whitespace-nowrap text-[11px] text-muted">
-                  {formatTrackCount(playlist.tracks.length)}
+                  {tp(
+                    "common.trackCount.one",
+                    "common.trackCount.other",
+                    playlist.tracks.length,
+                  )}
                 </span>
               </button>
             </li>
@@ -164,7 +164,7 @@ export function AddToPlaylistPopover({
         </ul>
       ) : (
         <p className="px-2.5 py-2 text-[12px] text-muted">
-          Aucune playlist pour le moment.
+          {t("playlistPopover.empty")}
         </p>
       )}
 
@@ -177,8 +177,8 @@ export function AddToPlaylistPopover({
           type="text"
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
-          placeholder="Nouvelle playlist…"
-          aria-label="Nom de la nouvelle playlist"
+          placeholder={t("playlistPopover.newPlaceholder")}
+          aria-label={t("playlistPopover.newAria")}
           className="min-w-0 flex-1 rounded-[10px] border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2.5 py-1.5 text-[12px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
         />
         <button
@@ -187,7 +187,7 @@ export function AddToPlaylistPopover({
           className="liquid-glass-primary inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-          <span>Créer</span>
+          <span>{t("common.create")}</span>
         </button>
       </form>
     </div>,

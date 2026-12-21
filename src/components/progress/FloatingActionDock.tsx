@@ -8,6 +8,7 @@ import {
   Square,
   Upload,
 } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 import type {
   ExportMode,
   HardwareProfile,
@@ -56,6 +57,7 @@ export function FloatingActionDock({
   onSelectHardwareProfile,
   onOpenSettings,
 }: FloatingActionDockProps) {
+  const { t, tp } = useI18n();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -99,40 +101,60 @@ export function FloatingActionDock({
 
   let progressLabel: string;
   if (isRunningBatch && batchProgress) {
-    const verb = batchAction === "lookup" ? "Identification" : "Export";
-    progressLabel = `${verb} (${batchProgress.currentIndex} / ${batchProgress.totalTracks} · ${batchProgress.percent} %) — ${batchProgress.currentFileName}`;
+    const verb =
+      batchAction === "lookup" ? t("dock.verbLookup") : t("dock.verbExport");
+    progressLabel = t("dock.progressRunning", {
+      verb,
+      current: batchProgress.currentIndex,
+      total: batchProgress.totalTracks,
+      percent: batchProgress.percent,
+      fileName: batchProgress.currentFileName,
+    });
   } else if (isRunningBatch) {
     progressLabel =
       batchAction === "lookup"
-        ? "Identification en cours…"
-        : "Préparation de l'export…";
+        ? t("dock.lookupRunning")
+        : t("dock.exportPreparing");
   } else if (hasAnyProcessed) {
     const parts: string[] = [];
     if (queueStats.pendingCount > 0) {
-      parts.push(`${queueStats.pendingCount} en attente`);
+      parts.push(t("dock.pendingCount", { count: queueStats.pendingCount }));
     }
     if (queueStats.identifiedCount > 0) {
       parts.push(
-        `${queueStats.identifiedCount} identifiée${queueStats.identifiedCount > 1 ? "s" : ""}`,
+        tp(
+          "dock.identifiedCount.one",
+          "dock.identifiedCount.other",
+          queueStats.identifiedCount,
+        ),
       );
     }
     if (queueStats.exportedCount > 0) {
       parts.push(
-        `${queueStats.exportedCount} exportée${queueStats.exportedCount > 1 ? "s" : ""}`,
+        tp(
+          "dock.exportedCount.one",
+          "dock.exportedCount.other",
+          queueStats.exportedCount,
+        ),
       );
     }
     if (queueStats.needsReviewCount > 0) {
-      parts.push(`${queueStats.needsReviewCount} à réviser`);
+      parts.push(
+        t("dock.needsReviewCount", { count: queueStats.needsReviewCount }),
+      );
     }
     if (queueStats.failedCount > 0) {
       parts.push(
-        `${queueStats.failedCount} erreur${queueStats.failedCount > 1 ? "s" : ""}`,
+        tp(
+          "dock.failedCount.one",
+          "dock.failedCount.other",
+          queueStats.failedCount,
+        ),
       );
     }
     progressLabel = parts.join(" · ");
   } else {
-    progressLabel =
-      notice ?? "Prêt à identifier puis exporter sans modifier les originaux";
+    progressLabel = notice ?? t("dock.readyNotice");
   }
 
   const showForceRetry =
@@ -145,19 +167,28 @@ export function FloatingActionDock({
       <div className="relative z-10 min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] font-medium text-primary">
           <span className="numeric-tabular">
-            {queueStats.totalCount} piste{queueStats.totalCount > 1 ? "s" : ""}
+            {tp(
+              "common.trackCount.one",
+              "common.trackCount.other",
+              queueStats.totalCount,
+            )}
           </span>
           <span className="text-muted">·</span>
           <span className="numeric-tabular text-secondary">{totalSizeLabel}</span>
           <span className="text-muted">·</span>
           <span className="text-secondary">
-            Export {exportMode === "dynamic" ? "Dynamique" : "Plat"}
+            {t("common.exportModeLabel", {
+              mode:
+                exportMode === "dynamic"
+                  ? t("common.exportDynamic")
+                  : t("common.exportFlat"),
+            })}
           </span>
           <span className="text-muted">·</span>
           <button
             type="button"
             onClick={onOpenSettings}
-            title="Ouvrir les paramètres de profil matériel"
+            title={t("dock.openProfileSettingsTitle")}
             className="cursor-pointer whitespace-nowrap rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-[var(--content-card-hover)]"
           >
             {HARDWARE_PROFILE_LABELS[hardwareProfile]}
@@ -166,8 +197,11 @@ export function FloatingActionDock({
             <>
               <span className="text-muted">·</span>
               <span className="text-semantic-warning font-semibold">
-                {protectedCount} version{protectedCount > 1 ? "s" : ""} protégée
-                {protectedCount > 1 ? "s" : ""}
+                {tp(
+                  "dock.protectedCount.one",
+                  "dock.protectedCount.other",
+                  protectedCount,
+                )}
               </span>
             </>
           )}
@@ -203,7 +237,7 @@ export function FloatingActionDock({
             onClick={() => setProfileMenuOpen((prev) => !prev)}
             aria-haspopup="listbox"
             aria-expanded={profileMenuOpen}
-            title="Changer le profil d'export matériel"
+            title={t("dock.changeProfileTitle")}
             className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-45"
           >
             <HardwareProfileIcon
@@ -221,7 +255,7 @@ export function FloatingActionDock({
           {profileMenuOpen && (
             <div
               role="listbox"
-              aria-label="Profil d'export matériel"
+              aria-label={t("dock.profileMenuAria")}
               className="modal-surface origin-bottom-right absolute bottom-full right-0 z-40 mb-2 w-40 rounded-[16px] p-1.5"
             >
               {PROFILE_OPTIONS.map((profileId) => {
@@ -265,8 +299,8 @@ export function FloatingActionDock({
           <button
             type="button"
             onClick={onForceRunBatch}
-            title="Tout relancer dans le mode d'export actuel"
-            aria-label="Tout relancer"
+            title={t("dock.retryAllTitle")}
+            aria-label={t("dock.retryAllAria")}
             className="liquid-glass-pill flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-secondary hover:text-primary"
           >
             <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.9} />
@@ -277,12 +311,12 @@ export function FloatingActionDock({
           <button
             type="button"
             onClick={onStopLookup}
-            title="Arrêter l'identification (les pistes déjà identifiées sont conservées)"
-            aria-label="Arrêter l'identification"
+            title={t("dock.stopLookupTitle")}
+            aria-label={t("dock.stopLookupAria")}
             className="btn-semantic-danger flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-semibold"
           >
             <Square className="h-3 w-3 fill-current" strokeWidth={2} />
-            <span>Arrêter</span>
+            <span>{t("dock.stop")}</span>
           </button>
         )}
 
@@ -290,7 +324,7 @@ export function FloatingActionDock({
           type="button"
           onClick={onRunLookup}
           disabled={isRunningBatch || queueStats.identifiableCount === 0}
-          title="Identifier les pistes en attente (lecture seule, sans exporter)"
+          title={t("dock.lookupTitle")}
           className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-45"
         >
           {isRunningBatch && batchAction === "lookup" ? (
@@ -300,8 +334,10 @@ export function FloatingActionDock({
           )}
           <span>
             {queueStats.identifiableCount > 0
-              ? `Identifier (${queueStats.identifiableCount})`
-              : "Identifier"}
+              ? t("dock.lookupWithCount", {
+                  count: queueStats.identifiableCount,
+                })
+              : t("dock.lookup")}
           </span>
         </button>
 
@@ -311,8 +347,8 @@ export function FloatingActionDock({
           disabled={isRunningBatch || queueStats.exportableCount === 0}
           title={
             queueStats.isReexportMode
-              ? "Ré-exporter les pistes prêtes dans le profil et format audio sélectionnés"
-              : "Exporter les pistes prêtes vers le dossier d'export (sans modifier les originaux)"
+              ? t("dock.reexportTitle")
+              : t("dock.exportTitle")
           }
           className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
         >
@@ -323,8 +359,14 @@ export function FloatingActionDock({
           )}
           <span>
             {queueStats.exportableCount > 0
-              ? `${queueStats.isReexportMode ? "Ré-exporter" : "Exporter"} (${queueStats.exportableCount})`
-              : "Exporter"}
+              ? queueStats.isReexportMode
+                ? t("dock.reexportWithCount", {
+                    count: queueStats.exportableCount,
+                  })
+                : t("dock.exportWithCount", {
+                    count: queueStats.exportableCount,
+                  })
+              : t("dock.export")}
           </span>
         </button>
       </div>

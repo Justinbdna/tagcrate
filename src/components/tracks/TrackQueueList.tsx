@@ -18,6 +18,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
+import type { Language, TranslationKey } from "../../i18n";
 import { toLocalAssetUrl } from "../../services/tauriBridge";
 import { AddToPlaylistPopover } from "../playlists/AddToPlaylistPopover";
 import type {
@@ -53,12 +55,6 @@ interface TrackQueueListProps {
   playlists?: Playlist[];
   onAddTracksToPlaylist?: (playlistId: string, tracks: AudioTrackItem[]) => void;
   onCreatePlaylistAndAddTracks?: (name: string, tracks: AudioTrackItem[]) => void;
-}
-
-const frenchPlural = new Intl.PluralRules("fr-FR");
-
-function formatSelectionCount(count: number): string {
-  return `${count} ${frenchPlural.select(count) === "one" ? "sélection" : "sélections"}`;
 }
 
 interface RoundedCheckboxProps {
@@ -122,42 +118,42 @@ function RoundedCheckbox({
   );
 }
 
-function getHumanReviewSubline(track: AudioTrackItem): string {
+function getHumanReviewSublineKey(track: AudioTrackItem): TranslationKey {
   if (track.status === "failed") {
-    return "Erreur lors de l'identification";
+    return "tracks.reviewSublineFailed";
   }
   if (track.candidates && track.candidates.length > 0) {
-    return "Suggestions disponibles";
+    return "tracks.reviewSublineCandidates";
   }
   if (track.hasProtectedKeyword) {
-    return "Version protégée — à vérifier";
+    return "tracks.reviewSublineProtected";
   }
-  return "À réviser";
+  return "tracks.reviewSublineDefault";
 }
 
-const STATUS_BADGE: Record<
+const STATUS_BADGE_META: Record<
   TrackStatus,
-  { label: string; className: string }
+  { labelKey: TranslationKey; className: string }
 > = {
   pending: {
-    label: "En attente",
+    labelKey: "tracks.status.pending",
     className:
       "border-[var(--content-border)] bg-[var(--content-card-bg)] text-secondary",
   },
   processing: {
-    label: "Recherche…",
+    labelKey: "tracks.status.processingLookup",
     className: "badge-info",
   },
   completed: {
-    label: "Identifié",
+    labelKey: "tracks.status.identified",
     className: "badge-success",
   },
   needs_review: {
-    label: "À réviser",
+    labelKey: "tracks.status.needsReview",
     className: "badge-warning",
   },
   failed: {
-    label: "Erreur",
+    labelKey: "tracks.status.failed",
     className: "badge-danger",
   },
 };
@@ -173,6 +169,8 @@ interface TrackQueueRowProps {
   isResumedSession: boolean;
   keyFormat: KeyFormat;
   proDjMode: boolean;
+  language: Language;
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
   artworkSrc?: string;
   isArtworkBroken: boolean;
   isSelected: boolean;
@@ -197,6 +195,8 @@ const TrackQueueRow = memo(function TrackQueueRow({
   isResumedSession,
   keyFormat,
   proDjMode,
+  language,
+  t,
   artworkSrc,
   isArtworkBroken,
   isSelected,
@@ -211,13 +211,21 @@ const TrackQueueRow = memo(function TrackQueueRow({
 }: TrackQueueRowProps) {
   const badge =
     track.status === "completed" && track.exportedPath
-      ? { label: "Exporté", className: STATUS_BADGE.completed.className }
+      ? {
+          label: t("tracks.status.exported"),
+          className: STATUS_BADGE_META.completed.className,
+        }
       : track.status === "processing"
         ? {
-            label: isProcessingExport ? "Export…" : "Recherche…",
-            className: STATUS_BADGE.processing.className,
+            label: isProcessingExport
+              ? t("tracks.status.processingExport")
+              : t("tracks.status.processingLookup"),
+            className: STATUS_BADGE_META.processing.className,
           }
-        : STATUS_BADGE[track.status];
+        : {
+            label: t(STATUS_BADGE_META[track.status].labelKey),
+            className: STATUS_BADGE_META[track.status].className,
+          };
   const isReviewable =
     track.status === "needs_review" || track.status === "failed";
   const isExported =
@@ -245,7 +253,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
         <RoundedCheckbox
           checked={isSelected}
           onChange={() => onToggleSelect(track.id)}
-          ariaLabel={`Sélectionner ${track.fileName}`}
+          ariaLabel={t("tracks.selectTrackAria", { fileName: track.fileName })}
         />
         <span className="numeric-tabular w-5 text-center text-[11.5px] font-medium text-muted">
           {index + 1}
@@ -278,11 +286,11 @@ const TrackQueueRow = memo(function TrackQueueRow({
             </p>
             {track.hasProtectedKeyword && (
               <span
-                title="Mot-clé intouchable détecté (Live, Remix, Acoustic, Sped Up, Chopped, Instrumental, Mashup) — protégé contre un écrasement studio Apple Music"
+                title={t("tracks.protectedTooltip")}
                 className="inline-flex shrink-0 items-center gap-1 rounded-full border badge-warning px-2 py-0.5 text-[10px] font-semibold"
               >
                 <ShieldAlert className="h-3 w-3" />
-                Version protégée
+                {t("tracks.protectedBadge")}
               </span>
             )}
             {dupGroup && (
@@ -290,12 +298,14 @@ const TrackQueueRow = memo(function TrackQueueRow({
                 type="button"
                 onClick={() => onOpenDuplicates(dupGroup.groupKey)}
                 disabled={isBusy}
-                title={`Ouvrir le Comparateur A/B (${dupGroup.trackIds.length} fichiers)`}
+                title={t("tracks.openDuplicatesTitle", {
+                  count: dupGroup.trackIds.length,
+                })}
                 className="badge-duplicate inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-transform hover:scale-105 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Copy className="h-2.5 w-2.5" />
                 <span>
-                  {formatDuplicateBadgeLabel(dupGroup.trackIds.length)}
+                  {formatDuplicateBadgeLabel(dupGroup.trackIds.length, language)}
                 </span>
               </button>
             )}
@@ -308,9 +318,9 @@ const TrackQueueRow = memo(function TrackQueueRow({
               {meta.genre ? ` · ${meta.genre}` : ""}
               {proDjMode && meta.bpm ? ` · ${meta.bpm} BPM` : ""}
               {proDjMode && keyBadge ? ` · ${keyBadge}` : ""}
-              {` · Album Artist : ${meta.albumArtist}`}
+              {` · ${t("tracks.albumArtistMeta", { artist: meta.albumArtist })}`}
               {meta.discTotal && meta.discTotal > 1
-                ? ` · Disque ${meta.discNumber ?? 1}/${meta.discTotal}`
+                ? ` · ${t("tracks.discMeta", { disc: meta.discNumber ?? 1, total: meta.discTotal })}`
                 : ""}
             </p>
           ) : isReviewable ? (
@@ -321,7 +331,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
                   : "text-semantic-warning"
               }`}
             >
-              {getHumanReviewSubline(track)}
+              {t(getHumanReviewSublineKey(track))}
             </p>
           ) : (
             <p className="truncate text-[11px] text-muted">
@@ -336,7 +346,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
       </span>
 
       <span className="numeric-tabular text-right text-[12px] text-secondary">
-        {formatFileSize(track.sizeBytes)}
+        {formatFileSize(track.sizeBytes, language)}
       </span>
 
       <div className="flex justify-center">
@@ -344,8 +354,8 @@ const TrackQueueRow = memo(function TrackQueueRow({
           <button
             type="button"
             onClick={() => onOpenReviewTrack(track.id)}
-            title="Ouvrir dans la File de révision"
-            className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition-transform hover:scale-105 ${badge.className}`}
+            title={t("tracks.openReviewTitle")}
+            className={`cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition-transform hover:scale-105 ${badge.className}`}
           >
             {badge.label}
           </button>
@@ -353,8 +363,8 @@ const TrackQueueRow = memo(function TrackQueueRow({
           <button
             type="button"
             onClick={() => onRevealExportedFile(track.exportedPath!)}
-            title="Afficher le fichier exporté"
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition-transform hover:scale-105 hover:brightness-105 ${badge.className}`}
+            title={t("tracks.revealExportedTitle")}
+            className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition-transform hover:scale-105 hover:brightness-105 ${badge.className}`}
           >
             <CheckCircle2 className="h-3 w-3 shrink-0" />
             <span>{badge.label}</span>
@@ -363,7 +373,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
         ) : (
           <span
             title={track.exportedPath ?? track.reviewReason}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${badge.className}`}
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${badge.className}`}
           >
             {showGreenCheck && <CheckCircle2 className="h-3 w-3 shrink-0" />}
             <span>{badge.label}</span>
@@ -375,8 +385,10 @@ const TrackQueueRow = memo(function TrackQueueRow({
         <button
           type="button"
           onClick={(e) => onOpenPlaylistPicker(track, e.currentTarget)}
-          title="Ajouter à une playlist"
-          aria-label={`Ajouter ${track.fileName} à une playlist`}
+          title={t("tracks.addToPlaylistTitle")}
+          aria-label={t("tracks.addToPlaylistAria", {
+            fileName: track.fileName,
+          })}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] text-secondary transition-colors hover:bg-sky-500/15 hover:text-sky-400"
         >
           <ListPlus className="h-3.5 w-3.5" />
@@ -386,8 +398,8 @@ const TrackQueueRow = memo(function TrackQueueRow({
           type="button"
           onClick={() => onOpenReviewTrack(track.id)}
           disabled={isRunningBatch || track.status === "processing"}
-          title="Éditer les métadonnées ou rechercher une autre version"
-          aria-label={`Éditer ${track.fileName}`}
+          title={t("tracks.editTrackTitle")}
+          aria-label={t("tracks.editTrackAria", { fileName: track.fileName })}
           className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
             isReviewable
               ? "text-semantic-warning hover:bg-amber-500/15"
@@ -401,8 +413,8 @@ const TrackQueueRow = memo(function TrackQueueRow({
           type="button"
           onClick={() => onLookupTrack(track.id)}
           disabled={isRunningBatch || track.status === "processing"}
-          title="Identifier cette piste (lecture seule, sans modifier le fichier)"
-          aria-label={`Identifier ${track.fileName}`}
+          title={t("tracks.lookupTrackTitle")}
+          aria-label={t("tracks.lookupTrackAria", { fileName: track.fileName })}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] text-sky-400 transition-colors hover:bg-sky-500/20 disabled:cursor-wait disabled:opacity-50"
         >
           {track.status === "processing" ? (
@@ -416,7 +428,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
           type="button"
           onClick={() => onRemoveTrack(track.id)}
           disabled={isRunningBatch}
-          aria-label={`Retirer ${track.fileName}`}
+          aria-label={t("tracks.removeTrackAria", { fileName: track.fileName })}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-muted opacity-60 transition-all hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
         >
           <X className="h-3.5 w-3.5" />
@@ -447,6 +459,7 @@ export function TrackQueueList({
   onAddTracksToPlaylist,
   onCreatePlaylistAndAddTracks,
 }: TrackQueueListProps) {
+  const { language, t, tp } = useI18n();
   const isBusy = isScanning || isRunningBatch;
   const [query, setQuery] = useState("");
   const [selectedExt, setSelectedExt] = useState<string>("ALL");
@@ -556,7 +569,7 @@ export function TrackQueueList({
       : (formatCounts.find(([ext]) => ext === selectedExt)?.[1] ?? 0);
   const activeFormatLabel =
     selectedExt === "ALL"
-      ? `Tous (${tracks.length})`
+      ? t("tracks.filterAll", { count: tracks.length })
       : `.${selectedExt} (${activeFormatCount})`;
 
   const filteredTracks = useMemo(() => {
@@ -620,14 +633,14 @@ export function TrackQueueList({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filtrer par titre, artiste ou dossier…"
+            placeholder={t("tracks.filterPlaceholder")}
             className="w-full bg-transparent text-[12.5px] text-primary placeholder:text-muted focus:outline-none"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
-              aria-label="Effacer la recherche"
+              aria-label={t("tracks.clearSearchAria")}
               className="cursor-pointer text-muted hover:text-primary"
             >
               <X className="h-3.5 w-3.5" />
@@ -655,7 +668,7 @@ export function TrackQueueList({
           {formatMenuOpen && (
             <div
               role="listbox"
-              aria-label="Filtrer par format audio"
+              aria-label={t("tracks.filterByFormatAria")}
               className="modal-surface animate-hig-popover origin-top-left absolute left-0 top-full z-30 mt-1.5 min-w-[164px] rounded-[16px] p-1.5"
             >
               <button
@@ -672,7 +685,9 @@ export function TrackQueueList({
                     : "text-secondary hover:bg-[var(--content-card-hover)] hover:text-primary"
                 }`}
               >
-                <span className="tabular-nums">Tous ({tracks.length})</span>
+                <span className="tabular-nums">
+                  {t("tracks.filterAll", { count: tracks.length })}
+                </span>
                 {selectedExt === "ALL" && (
                   <Check className="text-semantic-info h-3.5 w-3.5 shrink-0" />
                 )}
@@ -714,7 +729,11 @@ export function TrackQueueList({
           {selectedTracks.length > 0 && onAddTracksToPlaylist && (
             <div className="flex items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/12 py-0.5 pl-3 pr-1">
               <span className="numeric-tabular whitespace-nowrap text-[11.5px] font-semibold text-primary">
-                {formatSelectionCount(selectedTracks.length)}
+                {tp(
+                  "tracks.selectionCount.one",
+                  "tracks.selectionCount.other",
+                  selectedTracks.length,
+                )}
               </span>
               <button
                 type="button"
@@ -727,12 +746,12 @@ export function TrackQueueList({
                 className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold"
               >
                 <ListPlus className="h-3 w-3" />
-                <span>Playlist</span>
+                <span>{t("tracks.playlistShort")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedTrackIds(new Set())}
-                aria-label="Effacer la sélection"
+                aria-label={t("tracks.clearSelectionAria")}
                 className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-secondary hover:bg-white/10 hover:text-primary"
               >
                 <X className="h-3 w-3" />
@@ -743,31 +762,31 @@ export function TrackQueueList({
             type="button"
             onClick={onPickFolder}
             disabled={isBusy}
-            title="Ajouter un autre dossier"
+            title={t("tracks.addFolderTitle")}
             className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
-            <span>+ Dossier</span>
+            <span>{t("tracks.addFolder")}</span>
           </button>
           <button
             type="button"
             onClick={onPickFiles}
             disabled={isBusy}
-            title="Ajouter des fichiers individuels"
+            title={t("tracks.addFilesTitle")}
             className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FileAudio2 className="h-3.5 w-3.5 text-indigo-400" />
-            <span>+ Fichiers</span>
+            <span>{t("tracks.addFiles")}</span>
           </button>
           <button
             type="button"
             onClick={onClearAll}
             disabled={isBusy}
-            title="Vider la file d'attente"
+            title={t("tracks.clearQueueTitle")}
             className="btn-semantic-danger flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>Vider</span>
+            <span>{t("tracks.clearQueue")}</span>
           </button>
         </div>
       </div>
@@ -779,15 +798,15 @@ export function TrackQueueList({
             checked={allFilteredSelected}
             indeterminate={someFilteredSelected}
             onChange={handleToggleSelectAllVisible}
-            ariaLabel="Sélectionner toutes les pistes affichées"
+            ariaLabel={t("tracks.selectAllAria")}
           />
           <span className="w-5 text-center">#</span>
         </div>
-        <span>Fichier audio &amp; aperçu métadonnées</span>
-        <span>Format</span>
-        <span className="text-right">Taille</span>
-        <span className="text-center">Statut</span>
-        <span className="text-right">Actions</span>
+        <span>{t("tracks.col.fileAndMeta")}</span>
+        <span>{t("tracks.col.format")}</span>
+        <span className="text-right">{t("tracks.col.size")}</span>
+        <span className="text-center">{t("tracks.col.status")}</span>
+        <span className="text-right">{t("tracks.col.actions")}</span>
       </div>
 
       {/* Scrollable Virtualized Track List (Clean, Crisp Content Layer) */}
@@ -797,7 +816,7 @@ export function TrackQueueList({
       >
         {filteredTracks.length === 0 ? (
           <div className="flex h-40 flex-col items-center justify-center text-center text-[13px] text-muted">
-            Aucune piste ne correspond à ce filtre.
+            {t("tracks.emptyFilter")}
           </div>
         ) : (
           <ul
@@ -829,6 +848,8 @@ export function TrackQueueList({
                   isResumedSession={isResumedSession}
                   keyFormat={keyFormat}
                   proDjMode={proDjMode}
+                  language={language}
+                  t={t}
                   artworkSrc={artworkSrc}
                   isArtworkBroken={
                     Boolean(artworkSrc) &&
@@ -855,8 +876,10 @@ export function TrackQueueList({
         playlists={playlists}
         title={
           playlistPicker && playlistPicker.tracks.length > 1
-            ? `Ajouter ${playlistPicker.tracks.length} pistes à une playlist`
-            : "Ajouter à une playlist"
+            ? t("tracks.addMultipleToPlaylistTitle", {
+                count: playlistPicker.tracks.length,
+              })
+            : t("tracks.addToPlaylistTitle")
         }
         onSelectPlaylist={(playlistId) => {
           if (playlistPicker && onAddTracksToPlaylist) {

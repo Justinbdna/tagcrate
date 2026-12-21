@@ -1,5 +1,7 @@
 import { createPortal } from "react-dom";
 import { Download, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
+import type { TranslationKey } from "../../i18n";
 import type {
   BinaryDependencyStatus,
   DependencyProgressEvent,
@@ -10,19 +12,17 @@ import type {
 export const ESSENTIAL_TOOLS_META: Array<{
   tool: DependencyTool;
   label: string;
-  subtitle: string;
+  subtitleKey: TranslationKey;
 }> = [
   {
     tool: "ffmpeg",
     label: "FFmpeg",
-    subtitle:
-      "Conversion MP3 / AAC, profils iPod/PSP et redimensionnement des pochettes.",
+    subtitleKey: "deps.ffmpegSubtitle",
   },
   {
     tool: "yt-dlp",
     label: "yt-dlp",
-    subtitle:
-      "Recherche étendue sur YouTube et SoundCloud pour les titres rares.",
+    subtitleKey: "deps.ytdlpSubtitle",
   },
 ];
 
@@ -45,6 +45,8 @@ export function WelcomeDepsModal({
   onInstallAll,
   onDismissLater,
 }: WelcomeDepsModalProps) {
+  const { t } = useI18n();
+
   if (!open || !status || status.allAvailable) {
     return null;
   }
@@ -76,19 +78,17 @@ export function WelcomeDepsModal({
                 id="welcome-deps-title"
                 className="text-[17px] font-semibold tracking-tight text-primary"
               >
-                Bienvenue dans TagCrate
+                {t("welcomeModal.title")}
               </h2>
               <p className="mt-1 text-[12.5px] leading-relaxed text-secondary">
-                Installez FFmpeg et yt-dlp en 1 clic pour activer toutes les
-                fonctions (conversion MP3 / AAC, profils iPod/PSP, pochettes et
-                recherche YouTube/SoundCloud).
+                {t("welcomeModal.subtitle")}
               </p>
             </div>
           </div>
 
           {/* 2 Essential Component Rows */}
           <div className="modal-subcard divide-y divide-[var(--content-divider)] rounded-[14px] px-4 py-1">
-            {ESSENTIAL_TOOLS_META.map(({ tool, label, subtitle }) => {
+            {ESSENTIAL_TOOLS_META.map(({ tool, label, subtitleKey }) => {
               const toolStatus = getToolStatus(tool);
               const isBusy = Boolean(installingTools[tool]);
               const toolProgress = progress[tool];
@@ -101,10 +101,10 @@ export function WelcomeDepsModal({
                 : "";
               const badgeText =
                 source === "managed"
-                  ? `Intégré${versionSuffix}`
+                  ? `${t("deps.sourceManaged")}${versionSuffix}`
                   : source === "system"
-                    ? `Système${versionSuffix}`
-                    : "Absent";
+                    ? `${t("deps.sourceSystem")}${versionSuffix}`
+                    : t("deps.sourceMissing");
               const badgeClass =
                 source === "managed"
                   ? "badge-success"
@@ -128,7 +128,7 @@ export function WelcomeDepsModal({
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
-                        {subtitle}
+                        {t(subtitleKey)}
                       </p>
                     </div>
 
@@ -175,7 +175,7 @@ export function WelcomeDepsModal({
               onClick={onDismissLater}
               className="liquid-glass-pill cursor-pointer rounded-full px-4 py-2 text-[12.5px] font-medium text-primary"
             >
-              Plus tard
+              {t("welcomeModal.later")}
             </button>
             <button
               type="button"
@@ -186,17 +186,17 @@ export function WelcomeDepsModal({
               {isInstalling ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Installation en cours…</span>
+                  <span>{t("welcomeModal.installing")}</span>
                 </>
               ) : hasError ? (
                 <>
                   <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Réessayer</span>
+                  <span>{t("common.retry")}</span>
                 </>
               ) : (
                 <>
                   <Download className="h-3.5 w-3.5" />
-                  <span>Tout installer</span>
+                  <span>{t("welcomeModal.installAll")}</span>
                 </>
               )}
             </button>

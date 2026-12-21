@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Pause, Play, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useAudioSettings } from "../../hooks/useAudioSettings";
+import { useI18n } from "../../hooks/useI18n";
 import {
   formatAudioVolumeLabel,
   getAudioVolumeIconLevel,
@@ -40,6 +41,7 @@ export function LocalAudioPlayer({
   fallbackDurationSecs,
   compact = false,
 }: LocalAudioPlayerProps) {
+  const { language, t } = useI18n();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -51,7 +53,11 @@ export function LocalAudioPlayer({
   const effectiveVolume = getEffectiveAudioVolume({ volume, muted });
   const volumePercent = Math.round(effectiveVolume * 100);
   const volumeIconLevel = getAudioVolumeIconLevel({ volume, muted });
-  const volumeLabel = formatAudioVolumeLabel({ volume, muted });
+  const volumeLabel = formatAudioVolumeLabel(
+    { volume, muted },
+    t("audio.muted"),
+    language === "fr" ? " " : "",
+  );
 
   const isNative = isTauriEnvironment();
   const assetUrl = isNative ? toLocalAssetUrl(sourcePath) : "";
@@ -152,9 +158,7 @@ export function LocalAudioPlayer({
       setIsPlaying(true);
     } catch {
       setIsPlaying(false);
-      setLoadError(
-        `Lecture impossible pour « ${fileName} » dans la WebView.`,
-      );
+      setLoadError(t("audio.playError", { fileName }));
     }
   };
 
@@ -206,9 +210,7 @@ export function LocalAudioPlayer({
           }}
           onError={() => {
             setIsPlaying(false);
-            setLoadError(
-              `Format ou accès audio non lisible pour « ${fileName} ».`,
-            );
+            setLoadError(t("audio.formatError", { fileName }));
           }}
         />
       )}
@@ -218,13 +220,13 @@ export function LocalAudioPlayer({
           type="button"
           onClick={() => void togglePlay()}
           disabled={!isNative}
-          aria-label={isPlaying ? "Mettre en pause" : "Lire l'extrait local"}
+          aria-label={isPlaying ? t("audio.pauseAria") : t("audio.playAria")}
           title={
             isNative
               ? isPlaying
-                ? "Pause"
-                : "Écouter le fichier local"
-              : "Lecture audio disponible dans l'app desktop Tauri"
+                ? t("audio.pauseTitle")
+                : t("audio.playTitle")
+              : t("audio.desktopOnlyTitle")
           }
           className={`liquid-glass-pill flex shrink-0 cursor-pointer items-center justify-center rounded-full text-primary disabled:cursor-not-allowed disabled:opacity-45 ${
             compact ? "h-8 w-8" : "h-9 w-9"
@@ -265,7 +267,7 @@ export function LocalAudioPlayer({
             }
             disabled={!isNative || displayDuration <= 0}
             onChange={(e) => handleSeek(Number(e.target.value))}
-            aria-label="Position de lecture"
+            aria-label={t("audio.seekAria")}
             className="h-1.5 min-w-0 flex-1 cursor-pointer accent-sky-400 disabled:cursor-default disabled:opacity-45"
           />
           <span
@@ -282,9 +284,11 @@ export function LocalAudioPlayer({
             type="button"
             onClick={toggleMute}
             disabled={!isNative}
-            aria-label={muted ? "Réactiver le son" : "Couper le son"}
+            aria-label={muted ? t("audio.unmuteAria") : t("audio.muteAria")}
             title={
-              muted ? "Réactiver le son (Coupé)" : `Couper le son (${volumeLabel})`
+              muted
+                ? t("audio.unmuteTitle", { mutedLabel: t("audio.muted") })
+                : t("audio.muteTitle", { volumeLabel })
             }
             className={`flex cursor-pointer items-center justify-center rounded-full text-secondary transition-transform duration-150 hover:bg-white/[0.06] hover:text-primary active:scale-95 disabled:opacity-45 ${
               compact ? "h-6 w-6" : "h-7 w-7"
@@ -306,9 +310,9 @@ export function LocalAudioPlayer({
             value={volumePercent}
             disabled={!isNative}
             onChange={(e) => handleVolumeChange(Number(e.target.value) / 100)}
-            aria-label="Volume de pré-écoute"
+            aria-label={t("audio.volumeSliderAria")}
             aria-valuetext={volumeLabel}
-            title={`Volume : ${volumeLabel}`}
+            title={t("audio.volumeTooltip", { volumeLabel })}
             style={{ "--slider-fill": `${volumePercent}%` } as CSSProperties}
             className={`apple-volume-slider apple-volume-slider--compact ${compact ? "w-11" : "w-16"} cursor-pointer ${
               muted ? "opacity-55" : ""

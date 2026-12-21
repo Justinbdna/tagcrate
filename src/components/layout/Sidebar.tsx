@@ -8,6 +8,7 @@ import {
   ListMusic,
   Settings,
 } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 import type { AppView, HealthStatus } from "../../types/track";
 
 interface SidebarProps {
@@ -40,6 +41,7 @@ export function Sidebar({
   exportDirPath,
   onOpenExportFolder,
 }: SidebarProps) {
+  const { t } = useI18n();
   const exportFolderName = getFolderDisplayName(exportDirPath);
   const navItems: {
     id: AppView;
@@ -50,19 +52,19 @@ export function Sidebar({
   }[] = [
     {
       id: "library",
-      label: "Bibliothèque",
+      label: t("nav.library"),
       icon: Library,
       badge: trackCount > 0 ? trackCount : undefined,
     },
     {
       id: "playlists",
-      label: "Playlists",
+      label: t("nav.playlists"),
       icon: ListMusic,
       badge: playlistCount > 0 ? playlistCount : undefined,
     },
     {
       id: "review",
-      label: "File de révision",
+      label: t("nav.review"),
       icon: ListChecks,
       badge: reviewCount > 0 ? reviewCount : undefined,
     },
@@ -70,7 +72,7 @@ export function Sidebar({
       ? [
           {
             id: "duplicates" as AppView,
-            label: "Doublons",
+            label: t("nav.duplicates"),
             icon: Copy,
             badge: duplicateGroupCount,
             badgeClass: "badge-duplicate border",
@@ -79,7 +81,7 @@ export function Sidebar({
       : []),
     {
       id: "settings",
-      label: "Paramètres",
+      label: t("nav.settings"),
       icon: Settings,
     },
   ];
@@ -102,9 +104,9 @@ export function Sidebar({
           </div>
         </div>
 
-        <nav className="flex flex-col gap-1" aria-label="Navigation principale">
+        <nav className="flex flex-col gap-1" aria-label={t("nav.ariaLabel")}>
           <span className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-            Espace de travail
+            {t("nav.workspace")}
           </span>
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -149,7 +151,9 @@ export function Sidebar({
       <button
         type="button"
         onClick={onOpenExportFolder}
-        title={`Ouvrir ${exportDirPath || "Documents/TagCrate_Export"}`}
+        title={t("nav.openExportFolder", {
+          path: exportDirPath || "Documents/TagCrate_Export",
+        })}
         className="liquid-glass-pill group relative z-10 flex w-full cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 py-2 text-[11.5px] font-medium text-secondary hover:text-primary"
       >
         <span className="flex min-w-0 items-center gap-2">

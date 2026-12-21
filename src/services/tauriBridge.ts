@@ -2,6 +2,7 @@ import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import { getLanguage, t, type Language } from "../i18n";
 import type {
   AiConfig,
   AiConnectionTestResult,
@@ -205,7 +206,7 @@ export async function openExportDirectoryDialog(): Promise<string | null> {
   const result = await open({
     directory: true,
     multiple: false,
-    title: "Choisir le dossier de destination des exports",
+    title: t("dialog.exportDirTitle"),
   });
   const normalized = normalizeDialogResult(result);
   return normalized[0] ?? null;
@@ -452,7 +453,7 @@ export async function openPlaylistExportDirDialog(): Promise<string | null> {
   const result = await open({
     directory: true,
     multiple: false,
-    title: "Choisir le dossier d'export des playlists (.m3u8)",
+    title: t("dialog.playlistExportDirTitle"),
   });
   const normalized = normalizeDialogResult(result);
   return normalized[0] ?? null;
@@ -554,10 +555,12 @@ export async function aiTestConnection(
 export async function aiGeneratePlaylistProposal(
   prompt: string,
   config?: AiConfig,
+  uiLanguage: Language = getLanguage(),
 ): Promise<AiPlaylistProposal> {
   return invoke<AiPlaylistProposal>("ai_generate_playlist_proposal", {
     prompt,
     config: config ?? undefined,
+    uiLanguage,
   });
 }
 
@@ -569,10 +572,10 @@ export async function openArtworkFileDialog(): Promise<string | null> {
   const result = await open({
     directory: false,
     multiple: false,
-    title: "Choisir une pochette locale (JPG, PNG, WEBP)",
+    title: t("dialog.artworkTitle"),
     filters: [
       {
-        name: "Images (JPG, JPEG, PNG, WEBP)",
+        name: t("dialog.artworkFilter"),
         extensions: ARTWORK_EXTENSIONS,
       },
     ],
@@ -626,7 +629,7 @@ export async function openFolderDialog(): Promise<string[]> {
   const result = await open({
     directory: true,
     multiple: true,
-    title: "Sélectionner un ou plusieurs dossiers musicaux",
+    title: t("dialog.folderTitle"),
   });
   return normalizeDialogResult(result);
 }
@@ -635,10 +638,10 @@ export async function openAudioFilesDialog(): Promise<string[]> {
   const result = await open({
     directory: false,
     multiple: true,
-    title: "Sélectionner des fichiers audio",
+    title: t("dialog.audioFilesTitle"),
     filters: [
       {
-        name: "Fichiers Audio (MP3, M4A, AAC, FLAC, WAV)",
+        name: t("dialog.audioFilesFilter"),
         extensions: AUDIO_EXTENSIONS,
       },
     ],

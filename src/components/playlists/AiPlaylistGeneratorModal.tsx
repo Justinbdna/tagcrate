@@ -13,6 +13,8 @@ import {
   Tag,
   X,
 } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
+import type { TranslationKey } from "../../i18n";
 import {
   aiGeneratePlaylistProposal,
   isTauriEnvironment,
@@ -44,34 +46,23 @@ interface AiPlaylistGeneratorModalProps {
   onGoToLibrary: () => void;
 }
 
-const PROMPT_GENRES: ReadonlyArray<string> = [
-  "Pop",
-  "Hip-Hop / Rap",
-  "R&B / Soul",
-  "Électro / House",
-  "Techno / Drum & Bass",
-  "Rock",
-  "Metal / Punk",
-  "Jazz",
-  "Funk / Disco",
-  "Classique / Bandes originales",
-  "Variété française / Chanson",
-  "Reggaeton / Latino",
-  "Afrobeats / Dancehall",
-  "K-Pop / J-Pop",
-  "Chill / Lo-Fi",
+const PROMPT_GENRE_KEYS: ReadonlyArray<TranslationKey> = [
+  "aiModal.genre.pop",
+  "aiModal.genre.hipHop",
+  "aiModal.genre.rnb",
+  "aiModal.genre.electro",
+  "aiModal.genre.techno",
+  "aiModal.genre.rock",
+  "aiModal.genre.metal",
+  "aiModal.genre.jazz",
+  "aiModal.genre.funk",
+  "aiModal.genre.classical",
+  "aiModal.genre.frenchPop",
+  "aiModal.genre.reggaeton",
+  "aiModal.genre.afrobeats",
+  "aiModal.genre.kpop",
+  "aiModal.genre.chill",
 ];
-
-const frenchPlural = new Intl.PluralRules("fr-FR");
-
-function formatTrackCount(count: number): string {
-  return `${count} ${frenchPlural.select(count) === "one" ? "piste" : "pistes"}`;
-}
-
-function formatSelectedTrackSummary(selected: number, total: number): string {
-  const isOne = frenchPlural.select(selected) === "one";
-  return `${selected} ${isOne ? "piste sélectionnée" : "pistes sélectionnées"} sur ${total}`;
-}
 
 function resolveProposedArtwork(
   track: AiProposedTrack,
@@ -120,6 +111,7 @@ export function AiPlaylistGeneratorModal({
   onOpenSettings,
   onGoToLibrary,
 }: AiPlaylistGeneratorModalProps) {
+  const { language, t, tp } = useI18n();
   const [prompt, setPrompt] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -205,13 +197,13 @@ export function AiPlaylistGeneratorModal({
     setPrompt((prev) => {
       const trimmed = prev.trim();
       if (!trimmed) {
-        return `Playlist ${genre} cohérente et sélectionnée uniquement parmi les titres correspondants.`;
+        return t("aiModal.genrePromptNew", { genre });
       }
       if (trimmed.toLowerCase().includes(genre.toLowerCase())) {
         return trimmed;
       }
       const sep = /[.!?]$/.test(trimmed) ? " " : " — ";
-      return `${trimmed}${sep}style ${genre}`;
+      return t("aiModal.genrePromptAppend", { prompt: trimmed, sep, genre });
     });
     setErrorMessage(null);
     setGenreMenuOpen(false);
@@ -222,6 +214,9 @@ export function AiPlaylistGeneratorModal({
 
   const hasLibrary = libraryTracks.length > 0;
   const isDesktop = isTauriEnvironment();
+  const promptGenres = PROMPT_GENRE_KEYS.map((key) => t(key));
+  const formatTrackCount = (count: number) =>
+    tp("common.trackCount.one", "common.trackCount.other", count);
 
   const selectedTracks = proposal
     ? proposal.tracks.filter((t) => selectedIndexIds.has(t.indexId))
@@ -236,9 +231,7 @@ export function AiPlaylistGeneratorModal({
     const cleaned = prompt.trim();
     if (!cleaned || !hasLibrary || isGenerating) return;
     if (!isDesktop) {
-      setErrorMessage(
-        "La génération de playlists IA nécessite l'application desktop TagCrate (Tauri).",
-      );
+      setErrorMessage(t("aiModal.desktopOnlyError"));
       return;
     }
 
@@ -246,7 +239,11 @@ export function AiPlaylistGeneratorModal({
     setIsGenerating(true);
     try {
       await syncMcpLibrarySnapshot(libraryTracks);
-      const nextProposal = await aiGeneratePlaylistProposal(cleaned);
+      const nextProposal = await aiGeneratePlaylistProposal(
+        cleaned,
+        undefined,
+        language,
+      );
       setProposal(nextProposal);
       setEditedName(nextProposal.name);
       setEditedDescription(nextProposal.description);
@@ -257,7 +254,7 @@ export function AiPlaylistGeneratorModal({
           ? err.message
           : typeof err === "string"
             ? err
-            : "Impossible de générer une proposition de playlist.";
+            : t("aiModal.generateFallbackError");
       setErrorMessage(msg);
     } finally {
       setIsGenerating(false);
@@ -297,7 +294,7 @@ export function AiPlaylistGeneratorModal({
         setSelectedIndexIds(new Set());
         onClose();
       } else {
-        setErrorMessage("Impossible d'enregistrer la nouvelle playlist.");
+        setErrorMessage(t("aiModal.createFallbackError"));
       }
     } finally {
       setIsCreating(false);
@@ -323,11 +320,15 @@ export function AiPlaylistGeneratorModal({
     Boolean(errorMessage) &&
     (errorMessage!.toLowerCase().includes("lm studio") ||
       errorMessage!.toLowerCase().includes("clé api") ||
+      errorMessage!.toLowerCase().includes("api key") ||
       errorMessage!.toLowerCase().includes("paramètres") ||
+      errorMessage!.toLowerCase().includes("settings") ||
       errorMessage!.toLowerCase().includes("401") ||
       errorMessage!.toLowerCase().includes("modèle") ||
+      errorMessage!.toLowerCase().includes("model") ||
       errorMessage!.toLowerCase().includes("joignable") ||
-      errorMessage!.toLowerCase().includes("joindre"));
+      errorMessage!.toLowerCase().includes("joindre") ||
+      errorMessage!.toLowerCase().includes("reach"));
 
   return createPortal(
     <div
@@ -354,15 +355,21 @@ export function AiPlaylistGeneratorModal({
                 className="truncate text-[17px] font-semibold tracking-[-0.02em] text-primary"
               >
                 {proposal
-                  ? "Prévisualisation de la playlist IA"
-                  : "Générer une playlist avec l'IA"}
+                  ? t("aiModal.titlePreview")
+                  : t("aiModal.titleCreate")}
               </h2>
               <p className="numeric-tabular mt-0.5 text-[12px] text-secondary">
                 {proposal
-                  ? `${formatTrackCount(proposal.analyzedTrackCount)} analysées sur ${proposal.totalLibraryCount} · ${proposal.modelUsed}`
+                  ? t("aiModal.subtitlePreview", {
+                      analyzed: formatTrackCount(proposal.analyzedTrackCount),
+                      total: proposal.totalLibraryCount,
+                      model: proposal.modelUsed,
+                    })
                   : hasLibrary
-                    ? `${formatTrackCount(libraryTracks.length)} disponibles dans l'index local`
-                    : "Aucune piste indexée pour le moment"}
+                    ? t("aiModal.subtitleAvailable", {
+                        tracks: formatTrackCount(libraryTracks.length),
+                      })
+                    : t("aiModal.subtitleEmpty")}
               </p>
             </div>
           </div>
@@ -371,7 +378,7 @@ export function AiPlaylistGeneratorModal({
             type="button"
             disabled={isGenerating || isCreating}
             onClick={onClose}
-            aria-label="Fermer"
+            aria-label={t("common.close")}
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <X className="h-4 w-4" />
@@ -385,12 +392,10 @@ export function AiPlaylistGeneratorModal({
               <Music className="h-5 w-5 text-sky-400" strokeWidth={1.85} />
             </div>
             <p className="text-[14px] font-semibold text-primary">
-              Votre bibliothèque audio est vide
+              {t("aiModal.emptyLibraryTitle")}
             </p>
             <p className="mt-1 max-w-[44ch] text-[12.5px] leading-relaxed text-secondary">
-              Importez d&apos;abord vos morceaux dans la Bibliothèque pour que
-              l&apos;Assistant IA puisse composer une playlist uniquement à
-              partir de vos fichiers réels.
+              {t("aiModal.emptyLibraryDesc")}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
               <button
@@ -399,14 +404,14 @@ export function AiPlaylistGeneratorModal({
                 className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-semibold transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Aller à la bibliothèque</span>
+                <span>{t("common.goToLibrary")}</span>
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
               >
-                Fermer
+                {t("common.close")}
               </button>
             </div>
           </div>
@@ -418,7 +423,7 @@ export function AiPlaylistGeneratorModal({
                 htmlFor="ai-prompt-textarea"
                 className="text-[12px] font-semibold text-primary"
               >
-                Décrivez l&apos;ambiance, le genre ou l&apos;occasion
+                {t("aiModal.promptLabel")}
               </label>
               <textarea
                 ref={promptInputRef}
@@ -433,7 +438,7 @@ export function AiPlaylistGeneratorModal({
                     void handleGenerate();
                   }
                 }}
-                placeholder="Ex. Un set House et French Touch progressif autour de 122 BPM pour bien démarrer la soirée…"
+                placeholder={t("aiModal.promptPlaceholder")}
                 className="modal-field-solid w-full resize-none rounded-[14px] px-3.5 py-2.5 text-[13px] leading-relaxed text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 disabled:opacity-60"
               />
 
@@ -450,7 +455,7 @@ export function AiPlaylistGeneratorModal({
                     className="modal-subcard-solid inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium text-primary transition-all hover:border-sky-400/50 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Tag className="h-3 w-3 text-sky-400" />
-                    <span>Genre…</span>
+                    <span>{t("aiModal.genreButton")}</span>
                     <ChevronDown
                       className={`h-3 w-3 text-secondary transition-transform duration-150 ${
                         genreMenuOpen ? "rotate-180" : ""
@@ -488,13 +493,13 @@ export function AiPlaylistGeneratorModal({
                         <div
                           ref={genreListRef}
                           role="listbox"
-                          aria-label="Choisir un genre musical"
+                          aria-label={t("aiModal.genreMenuAria")}
                           style={{ top, left, width: menuWidth }}
                           className={`modal-surface-solid animate-hig-popover custom-scrollbar fixed z-[60] max-h-[236px] overflow-y-auto rounded-[14px] p-1.5 ${
                             openUp ? "origin-bottom-left" : "origin-top-left"
                           }`}
                         >
-                          {PROMPT_GENRES.map((genre) => (
+                          {promptGenres.map((genre) => (
                             <button
                               key={genre}
                               type="button"
@@ -526,11 +531,10 @@ export function AiPlaylistGeneratorModal({
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-400" />
                 <div className="min-w-0">
                   <p className="text-[12.5px] font-medium text-primary">
-                    Composition de la sélection en cours…
+                    {t("aiModal.generatingTitle")}
                   </p>
                   <p className="text-[11.5px] text-secondary">
-                    L&apos;IA choisit parmi vos pistes vérifiées. Rien ne sera
-                    créé avant votre validation.
+                    {t("aiModal.generatingDesc")}
                   </p>
                 </div>
               </div>
@@ -550,7 +554,7 @@ export function AiPlaylistGeneratorModal({
                       className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-semibold text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                     >
                       <Settings className="h-3.5 w-3.5 text-sky-400" />
-                      <span>Ouvrir Paramètres → Assistant IA</span>
+                      <span>{t("aiModal.openAiSettings")}</span>
                     </button>
                   </div>
                 )}
@@ -565,7 +569,7 @@ export function AiPlaylistGeneratorModal({
                 className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[11.5px] font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:opacity-50"
               >
                 <Settings className="h-3.5 w-3.5" />
-                <span>Configurer LM Studio / BYOK</span>
+                <span>{t("aiModal.configureAi")}</span>
               </button>
 
               <div className="flex items-center gap-2">
@@ -575,7 +579,7 @@ export function AiPlaylistGeneratorModal({
                   onClick={onClose}
                   className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:opacity-50"
                 >
-                  Annuler
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -589,7 +593,9 @@ export function AiPlaylistGeneratorModal({
                     <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
                   )}
                   <span>
-                    {isGenerating ? "Génération…" : "Proposer une playlist"}
+                    {isGenerating
+                      ? t("aiModal.generating")
+                      : t("aiModal.proposeButton")}
                   </span>
                 </button>
               </div>
@@ -606,14 +612,14 @@ export function AiPlaylistGeneratorModal({
                     htmlFor="ai-proposal-name"
                     className="text-[11px] font-semibold uppercase tracking-wider text-muted"
                   >
-                    Nom de la playlist
+                    {t("aiModal.playlistNameLabel")}
                   </label>
                   <input
                     id="ai-proposal-name"
                     type="text"
                     value={editedName}
                     onChange={(e) => setEditedName(e.target.value)}
-                    placeholder="Nom de la playlist…"
+                    placeholder={t("aiModal.playlistNamePlaceholder")}
                     className="modal-field-solid w-full rounded-[12px] px-3 py-2 text-[13px] font-medium text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                   />
                 </div>
@@ -623,14 +629,14 @@ export function AiPlaylistGeneratorModal({
                     htmlFor="ai-proposal-description"
                     className="text-[11px] font-semibold uppercase tracking-wider text-muted"
                   >
-                    Description
+                    {t("playlists.descriptionLabel")}
                   </label>
                   <input
                     id="ai-proposal-description"
                     type="text"
                     value={editedDescription}
                     onChange={(e) => setEditedDescription(e.target.value)}
-                    placeholder="Description optionnelle…"
+                    placeholder={t("aiModal.descriptionPlaceholder")}
                     className="modal-field-solid w-full rounded-[12px] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                   />
                 </div>
@@ -643,7 +649,7 @@ export function AiPlaylistGeneratorModal({
                 {proposal.reasoning && (
                   <p className="text-[12px] leading-relaxed text-secondary">
                     <span className="font-semibold text-primary">
-                      Note IA :{" "}
+                      {t("aiModal.aiNotePrefix")}
                     </span>
                     {proposal.reasoning}
                   </p>
@@ -652,12 +658,11 @@ export function AiPlaylistGeneratorModal({
                   <p className="numeric-tabular text-semantic-warning flex items-center gap-1.5 text-[11.5px] font-medium">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      {proposal.rejectedIds.length}{" "}
-                      {frenchPlural.select(proposal.rejectedIds.length) ===
-                      "one"
-                        ? "identifiant inexistant proposé par le modèle a été écarté"
-                        : "identifiants inexistants proposés par le modèle ont été écartés"}{" "}
-                      par la vérification Rust.
+                      {tp(
+                        "aiModal.rejectedIds.one",
+                        "aiModal.rejectedIds.other",
+                        proposal.rejectedIds.length,
+                      )}
                     </span>
                   </p>
                 )}
@@ -671,12 +676,10 @@ export function AiPlaylistGeneratorModal({
                   <Music className="h-5 w-5 text-sky-400" strokeWidth={1.85} />
                 </div>
                 <p className="text-[14px] font-semibold text-primary">
-                  Aucune piste ne correspond strictement à cette demande
+                  {t("aiModal.zeroMatchTitle")}
                 </p>
                 <p className="mt-1 max-w-[46ch] text-[12px] leading-relaxed text-secondary">
-                  L&apos;Assistant IA a volontairement évité d&apos;ajouter des
-                  titres hors sujet. Essayez d&apos;élargir votre consigne ou
-                  d&apos;importer d&apos;autres morceaux.
+                  {t("aiModal.zeroMatchDesc")}
                 </p>
               </div>
             ) : (
@@ -684,9 +687,11 @@ export function AiPlaylistGeneratorModal({
                 {/* Selection Summary Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[12px]">
                   <span className="numeric-tabular font-medium text-primary">
-                    {formatSelectedTrackSummary(
+                    {tp(
+                      "aiModal.selectedSummary.one",
+                      "aiModal.selectedSummary.other",
                       selectedTracks.length,
-                      proposal.tracks.length,
+                      { total: proposal.tracks.length },
                     )}
                     {selectedDurationSecs > 0
                       ? ` · ${formatDuration(selectedDurationSecs)}`
@@ -703,7 +708,7 @@ export function AiPlaylistGeneratorModal({
                         }
                         className="text-semantic-info cursor-pointer whitespace-nowrap text-[11.5px] font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                       >
-                        Tout cocher
+                        {t("aiModal.selectAll")}
                       </button>
                       <span className="text-muted">·</span>
                       <button
@@ -711,7 +716,7 @@ export function AiPlaylistGeneratorModal({
                         onClick={() => setSelectedIndexIds(new Set())}
                         className="cursor-pointer whitespace-nowrap text-[11.5px] font-medium text-secondary hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                       >
-                        Tout décocher
+                        {t("aiModal.deselectAll")}
                       </button>
                     </div>
                   )}
@@ -744,7 +749,9 @@ export function AiPlaylistGeneratorModal({
                               type="button"
                               role="checkbox"
                               aria-checked={checked}
-                              aria-label={`Sélectionner ${track.title}`}
+                              aria-label={t("aiModal.selectTrackAria", {
+                                title: track.title,
+                              })}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggleTrackSelection(track.indexId);
@@ -846,7 +853,7 @@ export function AiPlaylistGeneratorModal({
                 className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:opacity-50"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Modifier la consigne</span>
+                <span>{t("aiModal.editPrompt")}</span>
               </button>
 
               <div className="flex items-center gap-2">
@@ -856,7 +863,7 @@ export function AiPlaylistGeneratorModal({
                   onClick={onClose}
                   className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-4 py-2 text-[12px] font-medium text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:opacity-50"
                 >
-                  Annuler
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -874,7 +881,9 @@ export function AiPlaylistGeneratorModal({
                     <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
                   )}
                   <span>
-                    {isCreating ? "Création…" : "Créer la playlist"}
+                    {isCreating
+                      ? t("aiModal.creating")
+                      : t("aiModal.createPlaylist")}
                   </span>
                 </button>
               </div>

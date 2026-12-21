@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import {
   addTracksToPlaylist as addTracksToPlaylistApi,
   clearPlaylistCover as clearPlaylistCoverApi,
@@ -65,7 +66,7 @@ export function toPlaylistTrackInput(track: AudioTrackItem): PlaylistTrackInput 
   return {
     filePath: track.exportedPath ?? track.sourcePath,
     title: meta?.title?.trim() || extractFileStem(track.fileName),
-    artist: meta?.artist?.trim() || "Artiste inconnu",
+    artist: meta?.artist?.trim() || t("common.unknownArtist"),
     album: meta?.album?.trim() || "",
     durationSecs: track.durationSecs,
     format: track.extension || "AUDIO",
@@ -116,7 +117,7 @@ export function usePlaylists() {
       syncSelection(next);
       setError(null);
     } catch (err) {
-      setError(formatError(err, "Impossible de charger les playlists."));
+      setError(formatError(err, t("playlistsHook.loadError")));
     } finally {
       setIsLoading(false);
     }
@@ -180,7 +181,7 @@ export function usePlaylists() {
         setSelectedPlaylistId(created.id);
         return created;
       } catch (err) {
-        setError(formatError(err, "Impossible de créer la playlist."));
+        setError(formatError(err, t("playlistsHook.createError")));
         return null;
       }
     },
@@ -225,7 +226,7 @@ export function usePlaylists() {
         }
         return updated;
       } catch (err) {
-        setError(formatError(err, "Impossible de renommer la playlist."));
+        setError(formatError(err, t("playlistsHook.renameError")));
         return null;
       }
     },
@@ -272,9 +273,7 @@ export function usePlaylists() {
         }
         return updated;
       } catch (err) {
-        setError(
-          formatError(err, "Impossible de mettre à jour la playlist."),
-        );
+        setError(formatError(err, t("playlistsHook.updateError")));
         return null;
       }
     },
@@ -287,9 +286,7 @@ export function usePlaylists() {
       sourceImagePath: string,
     ): Promise<Playlist | null> => {
       if (!isTauriEnvironment()) {
-        setError(
-          "La personnalisation de pochette nécessite l'application desktop Tauri.",
-        );
+        setError(t("playlistsHook.coverDesktopOnly"));
         return null;
       }
       setError(null);
@@ -300,12 +297,7 @@ export function usePlaylists() {
         );
         return updated;
       } catch (err) {
-        setError(
-          formatError(
-            err,
-            "Impossible d'enregistrer la photo de couverture.",
-          ),
-        );
+        setError(formatError(err, t("playlistsHook.coverSaveError")));
         return null;
       }
     },
@@ -336,12 +328,7 @@ export function usePlaylists() {
         }
         return updated;
       } catch (err) {
-        setError(
-          formatError(
-            err,
-            "Impossible de réinitialiser la photo de couverture.",
-          ),
-        );
+        setError(formatError(err, t("playlistsHook.coverResetError")));
         return null;
       }
     },
@@ -365,7 +352,7 @@ export function usePlaylists() {
         syncSelection(next);
         return true;
       } catch (err) {
-        setError(formatError(err, "Impossible de supprimer la playlist."));
+        setError(formatError(err, t("playlistsHook.deleteError")));
         return false;
       }
     },
@@ -411,7 +398,7 @@ export function usePlaylists() {
         }
         return true;
       } catch (err) {
-        setError(formatError(err, "Impossible de réorganiser les playlists."));
+        setError(formatError(err, t("playlistsHook.reorderError")));
         await refreshPlaylists();
         return false;
       }
@@ -461,7 +448,7 @@ export function usePlaylists() {
         const addedCount = Math.max(0, updated.tracks.length - beforeCount);
         return { playlist: updated, addedCount };
       } catch (err) {
-        setError(formatError(err, "Impossible d'ajouter ces pistes."));
+        setError(formatError(err, t("playlistsHook.addTracksError")));
         return null;
       }
     },
@@ -495,7 +482,7 @@ export function usePlaylists() {
         }
         return true;
       } catch (err) {
-        setError(formatError(err, "Impossible de retirer cette piste."));
+        setError(formatError(err, t("playlistsHook.removeTrackError")));
         return false;
       }
     },
@@ -550,7 +537,7 @@ export function usePlaylists() {
         }
         return true;
       } catch (err) {
-        setError(formatError(err, "Impossible de réorganiser les pistes."));
+        setError(formatError(err, t("playlistsHook.reorderTracksError")));
         await refreshPlaylists();
         return false;
       }
@@ -604,7 +591,7 @@ export function usePlaylists() {
         }
         return true;
       } catch (err) {
-        setError(formatError(err, "Impossible de transférer cette piste."));
+        setError(formatError(err, t("playlistsHook.transferError")));
         return false;
       }
     },
@@ -619,7 +606,7 @@ export function usePlaylists() {
       exportDir?: string | null;
     }): Promise<M3u8ExportResult | null> => {
       if (!isTauriEnvironment()) {
-        setError("L'export .m3u8 nécessite l'application desktop Tauri.");
+        setError(t("playlistsHook.m3u8DesktopOnly"));
         return null;
       }
       setError(null);
@@ -627,7 +614,7 @@ export function usePlaylists() {
       try {
         return await exportPlaylistM3u8Api(options);
       } catch (err) {
-        setError(formatError(err, "Échec de l'export .m3u8."));
+        setError(formatError(err, t("playlistsHook.m3u8Error")));
         return null;
       } finally {
         setIsExporting(false);
@@ -644,7 +631,7 @@ export function usePlaylists() {
       exportDir?: string | null;
     }): Promise<LibraryIndexExportResult | null> => {
       if (!isTauriEnvironment()) {
-        setError("L'export d'index nécessite l'application desktop Tauri.");
+        setError(t("playlistsHook.indexDesktopOnly"));
         return null;
       }
       setError(null);
@@ -652,7 +639,7 @@ export function usePlaylists() {
       try {
         return await exportLibraryIndexApi(options);
       } catch (err) {
-        setError(formatError(err, "Échec de l'export de l'index."));
+        setError(formatError(err, t("playlistsHook.indexError")));
         return null;
       } finally {
         setIsExporting(false);

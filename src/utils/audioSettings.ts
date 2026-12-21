@@ -79,11 +79,15 @@ export function getAudioVolumeIconLevel(
   return "high";
 }
 
-/** Formate le volume pour l'affichage discret tabulaire (`65 %` ou `Coupé`). */
-export function formatAudioVolumeLabel(settings: AudioSettings): string {
+/** Formate le volume pour l'affichage discret tabulaire (`65 %` / `Coupé` ou `65%` / `Muted`). */
+export function formatAudioVolumeLabel(
+  settings: AudioSettings,
+  mutedLabel = "Coupé",
+  percentSeparator = " ",
+): string {
   const effective = getEffectiveAudioVolume(settings);
-  if (effective <= 0) return "Coupé";
-  return `${Math.round(effective * 100)} %`;
+  if (effective <= 0) return mutedLabel;
+  return `${Math.round(effective * 100)}${percentSeparator}%`;
 }
 
 /** Lit et valide les préférences audio depuis un storage donné. */

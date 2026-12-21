@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { t, tp } from "../i18n";
+import { useI18n } from "./useI18n";
 import {
   clearEmbeddedArtworkCache,
   clearSessionCache,
@@ -108,14 +110,14 @@ function detectDuplicatesBrowserFallback(
       const normTitle = normalizeForDupFallback(cleanTitle);
       key = `at::${normArtist}::${normTitle}`;
       label = `${track.metadata.artist} — ${cleanTitle}`;
-      reason = "Même artiste & titre identifiés";
+      reason = t("library.dupReasonMeta");
     } else {
       const cleaned = cleanStemFallback(track.fileName);
       const norm = normalizeForDupFallback(cleaned);
       if (!norm) continue;
       key = `stem::${norm}`;
       label = cleaned;
-      reason = "Nom normalisé identique (variante / copie)";
+      reason = t("library.dupReasonStem");
     }
 
     const existing = buckets.get(key);
@@ -151,7 +153,7 @@ function buildBrowserTrack(file: File): AudioTrackItem | null {
     file.name;
   const parts = relPath.split("/");
   const parentFolder =
-    parts.length > 1 ? parts[parts.length - 2] : "Import navigateur";
+    parts.length > 1 ? parts[parts.length - 2] : t("library.browserImportFolder");
 
   return {
     id: `${relPath.toLowerCase()}::${file.size}`,
@@ -207,6 +209,7 @@ export function useTrackLibrary(
   normalizationMode: AudioNormalizationMode = "off",
   keyFormat: KeyFormat = "camelot",
 ) {
+  const { language } = useI18n();
   const [tracks, setTracks] = useState<AudioTrackItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [batchAction, setBatchAction] = useState<"lookup" | "export" | null>(
@@ -478,7 +481,18 @@ export function useTrackLibrary(
         ).length;
         const remaining = restored.tracks.length - exported;
         setNotice(
-          `Session reprise — ${exported} piste${exported > 1 ? "s" : ""} déjà traitée${exported > 1 ? "s" : ""} · ${remaining} restante${remaining > 1 ? "s" : ""}`,
+          t("library.sessionResumedNotice", {
+            exported: tp(
+              "library.alreadyProcessed.one",
+              "library.alreadyProcessed.other",
+              exported,
+            ),
+            remaining: tp(
+              "library.remainingCount.one",
+              "library.remainingCount.other",
+              remaining,
+            ),
+          }),
         );
       }
       setPendingSessionSummary(null);
@@ -486,9 +500,7 @@ export function useTrackLibrary(
       return Boolean(restored && restored.tracks.length > 0);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Impossible de charger la session précédente.",
+        err instanceof Error ? err.message : t("library.loadSessionError"),
       );
       setPendingSessionSummary(null);
       sessionReadyRef.current = true;
@@ -648,8 +660,12 @@ export function useTrackLibrary(
       if (addedCount === 0 && incoming.length === 0) {
         setNotice(
           skippedCount > 0
-            ? `Aucun fichier audio supporté trouvé (${skippedCount} ignoré${skippedCount > 1 ? "s" : ""})`
-            : "Aucun fichier audio trouvé dans la sélection",
+            ? tp(
+                "library.noAudioFoundWithSkipped.one",
+                "library.noAudioFoundWithSkipped.other",
+                skippedCount,
+              )
+            : t("library.noAudioFound"),
         );
         return;
       }
@@ -657,17 +673,25 @@ export function useTrackLibrary(
       const segments: string[] = [];
       if (addedCount > 0) {
         segments.push(
-          `+${addedCount} piste${addedCount > 1 ? "s" : ""} ajoutée${addedCount > 1 ? "s" : ""}`,
+          tp("library.addedTracks.one", "library.addedTracks.other", addedCount),
         );
       }
       if (duplicateCount > 0) {
         segments.push(
-          `${duplicateCount} déjà présente${duplicateCount > 1 ? "s" : ""}`,
+          tp(
+            "library.alreadyPresent.one",
+            "library.alreadyPresent.other",
+            duplicateCount,
+          ),
         );
       }
       if (skippedCount > 0) {
         segments.push(
-          `${skippedCount} non-audio ignoré${skippedCount > 1 ? "s" : ""}`,
+          tp(
+            "library.nonAudioSkipped.one",
+            "library.nonAudioSkipped.other",
+            skippedCount,
+          ),
         );
       }
       setNotice(segments.join(" · "));
@@ -686,9 +710,7 @@ export function useTrackLibrary(
         queueArtworkExtraction(result.tracks);
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Impossible de scanner les fichiers sélectionnés.",
+          err instanceof Error ? err.message : t("library.scanError"),
         );
       } finally {
         setIsScanning(false);
@@ -734,9 +756,7 @@ export function useTrackLibrary(
       }
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Erreur lors de l'ouverture du sélecteur de dossier.",
+        err instanceof Error ? err.message : t("library.folderDialogError"),
       );
     }
   }, [importNativePaths]);
@@ -755,9 +775,7 @@ export function useTrackLibrary(
       }
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Erreur lors de l'ouverture du sélecteur de fichiers.",
+        err instanceof Error ? err.message : t("library.filesDialogError"),
       );
     }
   }, [importNativePaths]);
@@ -804,9 +822,7 @@ export function useTrackLibrary(
       const target = tracksRef.current.find((t) => t.id === id);
       if (!target) return;
       if (!isTauriEnvironment()) {
-        setErrorMessage(
-          "La recherche Apple Music (US / UK / FR) nécessite l'application desktop Tauri.",
-        );
+        setErrorMessage(t("library.desktopAppleMusicError"));
         return;
       }
 
@@ -837,7 +853,10 @@ export function useTrackLibrary(
             ),
           );
           setNotice(
-            `Identifiée : « ${result.metadata.artist} — ${result.metadata.title} »`,
+            t("library.identifiedNotice", {
+              artist: result.metadata.artist,
+              title: result.metadata.title,
+            }),
           );
         } else {
           setTracks((prev) =>
@@ -859,9 +878,7 @@ export function useTrackLibrary(
         }
       } catch (err) {
         const message =
-          err instanceof Error
-            ? err.message
-            : "Erreur lors de l'appel Apple Music (US / UK / FR).";
+          err instanceof Error ? err.message : t("library.appleMusicError");
         setTracks((prev) =>
           prev.map((item) =>
             item.id === id
@@ -894,8 +911,7 @@ export function useTrackLibrary(
       return {
         action,
         errorMessage:
-          summary.networkErrorMessage ??
-          "Coupure réseau ou limite de requêtes API détectée.",
+          summary.networkErrorMessage ?? t("library.networkCutFallback"),
         remainingCount: Math.max(
           summary.remainingCount ?? 0,
           pendingOrFailedCount,
@@ -911,17 +927,15 @@ export function useTrackLibrary(
     if (isRunningBatch || tracksRef.current.length === 0) return null;
 
     if (!isTauriEnvironment()) {
-      setErrorMessage(
-        "L'identification Apple Music nécessite l'application desktop Tauri.",
-      );
+      setErrorMessage(t("library.desktopLookupError"));
       return null;
     }
 
     const targetTracks = tracksRef.current.filter(
-      (t) => t.status === "pending" || t.status === "failed",
+      (item) => item.status === "pending" || item.status === "failed",
     );
     if (targetTracks.length === 0) {
-      setNotice("Toutes les pistes en attente ont déjà été analysées.");
+      setNotice(t("library.allAlreadyAnalyzed"));
       return null;
     }
 
@@ -957,51 +971,63 @@ export function useTrackLibrary(
         const stoppedParts: string[] = [];
         if (summary.completedCount > 0) {
           stoppedParts.push(
-            `${summary.completedCount} identifiée${summary.completedCount > 1 ? "s" : ""}`,
+            tp(
+              "dock.identifiedCount.one",
+              "dock.identifiedCount.other",
+              summary.completedCount,
+            ),
           );
         }
         if (summary.needsReviewCount > 0) {
-          stoppedParts.push(`${summary.needsReviewCount} à réviser`);
+          stoppedParts.push(
+            t("dock.needsReviewCount", { count: summary.needsReviewCount }),
+          );
         }
         const pendingLeft = tracksRef.current.filter(
-          (t) => t.status === "pending",
+          (item) => item.status === "pending",
         ).length;
-        stoppedParts.push(`${pendingLeft} en attente`);
-        setNotice(`Identification arrêtée : ${stoppedParts.join(" · ")}`);
+        stoppedParts.push(t("dock.pendingCount", { count: pendingLeft }));
+        setNotice(
+          t("library.lookupStopped", { parts: stoppedParts.join(" · ") }),
+        );
         return summary;
       }
 
       if (summary.interruptedByNetwork) {
         setNetworkInterruption(buildInterruptionState("lookup", summary));
-        setNotice("Identification mise en pause — progression sauvegardée");
+        setNotice(t("library.lookupPaused"));
         return summary;
       }
 
       const parts: string[] = [];
       if (summary.completedCount > 0) {
         parts.push(
-          `${summary.completedCount} identifiée${summary.completedCount > 1 ? "s" : ""}`,
+          tp(
+            "dock.identifiedCount.one",
+            "dock.identifiedCount.other",
+            summary.completedCount,
+          ),
         );
       }
       if (summary.needsReviewCount > 0) {
-        parts.push(`${summary.needsReviewCount} à réviser`);
+        parts.push(
+          t("dock.needsReviewCount", { count: summary.needsReviewCount }),
+        );
       }
       if (summary.failedCount > 0) {
         parts.push(
-          `${summary.failedCount} erreur${summary.failedCount > 1 ? "s" : ""}`,
+          tp("dock.failedCount.one", "dock.failedCount.other", summary.failedCount),
         );
       }
       setNotice(
         parts.length > 0
-          ? `Identification terminée : ${parts.join(" · ")}`
-          : "Identification terminée",
+          ? t("library.lookupFinishedParts", { parts: parts.join(" · ") })
+          : t("library.lookupFinished"),
       );
       return summary;
     } catch (err) {
       const message =
-        err instanceof Error
-          ? err.message
-          : "Erreur pendant l'identification par lots.";
+        err instanceof Error ? err.message : t("library.batchLookupError");
       setErrorMessage(message);
       return null;
     } finally {
@@ -1028,9 +1054,7 @@ export function useTrackLibrary(
       if (isRunningBatch || currentTracks.length === 0) return null;
 
       if (!isTauriEnvironment()) {
-        setErrorMessage(
-          "L'export non destructif nécessite l'application desktop Tauri.",
-        );
+        setErrorMessage(t("library.desktopExportError"));
         return null;
       }
 
@@ -1068,7 +1092,7 @@ export function useTrackLibrary(
               : allCompletedTracks;
 
       if (targetTracks.length === 0) {
-        setNotice("Aucune piste prête à exporter.");
+        setNotice(t("library.noTracksReadyToExport"));
         return null;
       }
 
@@ -1128,28 +1152,36 @@ export function useTrackLibrary(
 
         if (summary.interruptedByNetwork) {
           setNetworkInterruption(buildInterruptionState("export", summary));
-          setNotice("Export mis en pause — progression sauvegardée");
+          setNotice(t("library.exportPaused"));
           return summary;
         }
 
         const parts = [
-          `${summary.completedCount} exportée${summary.completedCount > 1 ? "s" : ""}`,
+          tp(
+            "dock.exportedCount.one",
+            "dock.exportedCount.other",
+            summary.completedCount,
+          ),
         ];
         if (summary.needsReviewCount > 0) {
-          parts.push(`${summary.needsReviewCount} à réviser`);
+          parts.push(
+            t("dock.needsReviewCount", { count: summary.needsReviewCount }),
+          );
         }
         if (summary.failedCount > 0) {
           parts.push(
-            `${summary.failedCount} erreur${summary.failedCount > 1 ? "s" : ""}`,
+            tp(
+              "dock.failedCount.one",
+              "dock.failedCount.other",
+              summary.failedCount,
+            ),
           );
         }
-        setNotice(`Lot terminé : ${parts.join(" · ")}`);
+        setNotice(t("library.batchFinished", { parts: parts.join(" · ") }));
         return summary;
       } catch (err) {
         const message =
-          err instanceof Error
-            ? err.message
-            : "Erreur pendant le traitement par lots.";
+          err instanceof Error ? err.message : t("library.batchError");
         setErrorMessage(message);
         return null;
       } finally {
@@ -1187,20 +1219,16 @@ export function useTrackLibrary(
   const openExportFolder = useCallback(async () => {
     setErrorMessage(null);
     if (!isTauriEnvironment()) {
-      setErrorMessage(
-        "L'ouverture du dossier local nécessite l'application desktop Tauri.",
-      );
+      setErrorMessage(t("library.desktopOpenFolderError"));
       return;
     }
 
     try {
       const openedPath = await openExportDirectory(customExportDirRef.current);
-      setNotice(`Dossier d'export ouvert : ${openedPath}`);
+      setNotice(t("library.exportFolderOpened", { path: openedPath }));
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Impossible d'ouvrir le dossier TagCrate_Export.",
+        err instanceof Error ? err.message : t("library.openExportFolderError"),
       );
     }
   }, []);
@@ -1208,9 +1236,7 @@ export function useTrackLibrary(
   const revealExportedFile = useCallback(async (path: string) => {
     setErrorMessage(null);
     if (!isTauriEnvironment()) {
-      setErrorMessage(
-        "L'affichage du fichier dans le gestionnaire nécessite l'application desktop Tauri.",
-      );
+      setErrorMessage(t("library.desktopRevealError"));
       return;
     }
 
@@ -1218,9 +1244,7 @@ export function useTrackLibrary(
       await revealInFileManager(path);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Impossible d'afficher le fichier exporté.",
+        err instanceof Error ? err.message : t("library.revealFileError"),
       );
     }
   }, []);
@@ -1244,7 +1268,10 @@ export function useTrackLibrary(
         ),
       );
       setNotice(
-        `Tags validés (prêt pour export) : « ${metadata.artist} — ${metadata.title} »`,
+        t("library.validatedNotice", {
+          artist: metadata.artist,
+          title: metadata.title,
+        }),
       );
     },
     [],
@@ -1275,7 +1302,10 @@ export function useTrackLibrary(
         [trackId]: currentExportSignatureRef.current,
       }));
       setNotice(
-        `Exporté depuis la File de révision : « ${result.metadata.artist} — ${result.metadata.title} »`,
+        t("library.exportedFromReviewNotice", {
+          artist: result.metadata.artist,
+          title: result.metadata.title,
+        }),
       );
     },
     [],
@@ -1479,8 +1509,8 @@ export function useTrackLibrary(
   );
 
   const totalSizeLabel = useMemo(
-    () => formatFileSize(totalSizeBytes),
-    [totalSizeBytes],
+    () => formatFileSize(totalSizeBytes, language),
+    [totalSizeBytes, language],
   );
 
   const protectedCount = useMemo(

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AlertTriangle, Check, Copy, Download, Loader2, X } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 import type {
   DependencyProgressEvent,
   DependencyTool,
@@ -21,6 +22,7 @@ export function DependencyBanner({
   onAutoInstall,
   onDismiss,
 }: DependencyBannerProps) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
 
   if (!status || status.allAvailable) return null;
@@ -60,14 +62,14 @@ export function DependencyBanner({
         <AlertTriangle className="text-semantic-warning h-4 w-4 shrink-0" />
         <span className="font-medium text-primary">
           {missing.length > 1
-            ? `Outils optionnels manquants : ${missing.join(" et ")}`
-            : `Outil optionnel manquant : ${missing[0]}`}
+            ? t("deps.missingPlural", { tools: missing.join(t("deps.and")) })
+            : t("deps.missingSingle", { tool: missing[0] })}
         </span>
         <button
           type="button"
           disabled={isInstalling}
           onClick={onAutoInstall}
-          className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-wait disabled:opacity-70"
+          className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-wait disabled:opacity-70"
         >
           {isInstalling ? (
             <>
@@ -75,13 +77,13 @@ export function DependencyBanner({
               <span>
                 {activeProgress
                   ? `${activeProgress.tool} · ${activeProgress.percent}%`
-                  : "Installation…"}
+                  : t("common.installing")}
               </span>
             </>
           ) : (
             <>
               <Download className="h-3 w-3" />
-              <span>Installer automatiquement</span>
+              <span>{t("deps.autoInstall")}</span>
             </>
           )}
         </button>
@@ -93,8 +95,8 @@ export function DependencyBanner({
             <button
               type="button"
               onClick={() => void handleCopy()}
-              title="Copier la commande d'installation"
-              aria-label="Copier la commande d'installation"
+              title={t("deps.copyInstallCmd")}
+              aria-label={t("deps.copyInstallCmd")}
               className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-black/10 hover:text-primary dark:hover:bg-white/10"
             >
               {copied ? (
@@ -110,7 +112,7 @@ export function DependencyBanner({
       <button
         type="button"
         onClick={onDismiss}
-        aria-label="Fermer l'avis de dépendance"
+        aria-label={t("deps.dismissAria")}
         className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-black/10 hover:text-primary dark:hover:bg-white/10"
       >
         <X className="h-3.5 w-3.5" />

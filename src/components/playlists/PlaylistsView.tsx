@@ -22,6 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 import {
   isTauriEnvironment,
   openArtworkFileDialog,
@@ -90,12 +91,6 @@ interface PlaylistsViewProps {
   keyFormat: KeyFormat;
   onGoToLibrary: () => void;
   onOpenSettings: () => void;
-}
-
-const frenchPlural = new Intl.PluralRules("fr-FR");
-
-function formatTrackCount(count: number): string {
-  return `${count} ${frenchPlural.select(count) === "one" ? "piste" : "pistes"}`;
 }
 
 function resolvePlaylistTrackArtwork(
@@ -219,6 +214,9 @@ export function PlaylistsView({
   onGoToLibrary,
   onOpenSettings,
 }: PlaylistsViewProps) {
+  const { t, tp } = useI18n();
+  const formatTrackCount = (count: number) =>
+    tp("common.trackCount.one", "common.trackCount.other", count);
   const [isCreating, setIsCreating] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState("");
@@ -779,7 +777,7 @@ export function PlaylistsView({
         <div className="flex items-center justify-between gap-2 px-1.5 pb-2.5 pt-0.5">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="truncate text-[14px] font-semibold tracking-[-0.02em] text-primary">
-              Mes playlists
+              {t("playlists.myPlaylists")}
             </h3>
             <span className="numeric-tabular shrink-0 rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-secondary">
               {playlists.length}
@@ -794,7 +792,7 @@ export function PlaylistsView({
             className="liquid-glass-pill inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] font-medium text-primary"
           >
             <Plus className="h-3.5 w-3.5 text-sky-400" strokeWidth={2.1} />
-            <span>Nouvelle</span>
+            <span>{t("playlists.newShort")}</span>
           </button>
         </div>
 
@@ -814,8 +812,8 @@ export function PlaylistsView({
                   setNewPlaylistName("");
                 }
               }}
-              placeholder="Nom de la playlist…"
-              aria-label="Nom de la nouvelle playlist"
+              placeholder={t("playlists.namePlaceholder")}
+              aria-label={t("playlists.newAria")}
               className="w-full rounded-[10px] border border-[var(--content-border)] bg-[var(--content-bg)] px-2.5 py-1.5 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
             />
             <div className="flex items-center justify-end gap-1.5">
@@ -827,7 +825,7 @@ export function PlaylistsView({
                 }}
                 className="cursor-pointer whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[11.5px] font-medium text-secondary hover:bg-[var(--content-card-hover)] hover:text-primary"
               >
-                Annuler
+                {t("common.cancel")}
               </button>
               <button
                 type="submit"
@@ -835,7 +833,7 @@ export function PlaylistsView({
                 className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Check className="h-3 w-3" strokeWidth={2.2} />
-                <span>Créer</span>
+                <span>{t("common.create")}</span>
               </button>
             </div>
           </form>
@@ -848,11 +846,12 @@ export function PlaylistsView({
                 <ListMusic className="h-5 w-5 text-sky-400" strokeWidth={1.85} />
               </div>
               <p className="text-[13px] font-medium text-primary">
-                Aucune playlist
+                {t("playlists.emptyTitle")}
               </p>
               <p className="mt-1 max-w-[200px] text-[11.5px] leading-relaxed text-muted">
-                Créez une playlist pour organiser vos sets et exporter en{" "}
-                <span className="font-mono text-secondary">.m3u8</span>.
+                {t("playlists.emptySubtitleBefore")}
+                <span className="font-mono text-secondary">.m3u8</span>
+                {t("playlists.emptySubtitleAfter")}
               </p>
             </div>
           ) : (
@@ -907,14 +906,14 @@ export function PlaylistsView({
                               setEditingPlaylistId(null);
                             }
                           }}
-                          aria-label="Renommer la playlist"
+                          aria-label={t("playlists.renameAria")}
                           className="min-w-0 flex-1 rounded-[8px] border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1 text-[12.5px] font-medium text-primary focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                         />
                       </form>
                     ) : isConfirmingDelete ? (
                       <div className="flex flex-col gap-2 p-2.5">
                         <p className="text-[11.5px] font-medium text-primary">
-                          Supprimer « {playlist.name} » ?
+                          {t("playlists.confirmDelete", { name: playlist.name })}
                         </p>
                         <div className="flex items-center justify-end gap-1.5">
                           <button
@@ -922,7 +921,7 @@ export function PlaylistsView({
                             onClick={() => setConfirmDeleteId(null)}
                             className="cursor-pointer whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[11px] font-medium text-secondary hover:bg-[var(--content-card-hover)] hover:text-primary"
                           >
-                            Annuler
+                            {t("common.cancel")}
                           </button>
                           <button
                             type="button"
@@ -933,7 +932,7 @@ export function PlaylistsView({
                             className="btn-semantic-danger inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[11px] font-semibold"
                           >
                             <Trash2 className="h-3 w-3" />
-                            <span>Supprimer</span>
+                            <span>{t("common.delete")}</span>
                           </button>
                         </div>
                       </div>
@@ -944,8 +943,10 @@ export function PlaylistsView({
                           onPointerDown={(e) =>
                             handlePlaylistDragStart(e, playlist)
                           }
-                          title="Glisser pour réordonner"
-                          aria-label={`Réordonner ${playlist.name}`}
+                          title={t("playlists.dragToReorderTitle")}
+                          aria-label={t("playlists.reorderAria", {
+                            name: playlist.name,
+                          })}
                           className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded-[6px] text-muted opacity-45 transition-opacity hover:opacity-100 active:cursor-grabbing"
                         >
                           <GripVertical className="h-3.5 w-3.5" />
@@ -977,7 +978,9 @@ export function PlaylistsView({
                             </span>
                             <span className="numeric-tabular text-[11px] text-muted">
                               {formatTrackCount(playlist.tracks.length)}
-                              {isTrackDropTarget ? " · Déposer ici" : ""}
+                              {isTrackDropTarget
+                                ? t("playlists.dropHereSuffix")
+                                : ""}
                             </span>
                           </div>
                         </button>
@@ -986,8 +989,10 @@ export function PlaylistsView({
                           <button
                             type="button"
                             onClick={() => openEditModal(playlist)}
-                            title="Modifier nom, description et photo"
-                            aria-label={`Modifier ${playlist.name}`}
+                            title={t("playlists.editDetailsTitle")}
+                            aria-label={t("playlists.editPlaylistAria", {
+                              name: playlist.name,
+                            })}
                             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-white/10 hover:text-primary"
                           >
                             <Pencil className="h-3 w-3" />
@@ -998,8 +1003,10 @@ export function PlaylistsView({
                               setEditingPlaylistId(null);
                               setConfirmDeleteId(playlist.id);
                             }}
-                            title="Supprimer"
-                            aria-label={`Supprimer ${playlist.name}`}
+                            title={t("common.delete")}
+                            aria-label={t("playlists.deletePlaylistAria", {
+                              name: playlist.name,
+                            })}
                             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-rose-500/15 hover:text-rose-400"
                           >
                             <Trash2 className="h-3 w-3" />
@@ -1016,8 +1023,7 @@ export function PlaylistsView({
 
         {playlists.length > 0 && (
           <p className="mt-2 border-t border-[var(--content-divider)] px-2 pt-2 text-[11px] leading-snug text-muted">
-            Astuce : glissez une piste ici pour la déplacer vers une autre
-            playlist.
+            {t("playlists.dragTip")}
           </p>
         )}
       </section>
@@ -1030,12 +1036,12 @@ export function PlaylistsView({
               <ListMusic className="h-7 w-7 text-sky-400" strokeWidth={1.8} />
             </div>
             <h3 className="text-[18px] font-semibold tracking-[-0.02em] text-primary">
-              Créez votre première playlist
+              {t("playlists.firstTitle")}
             </h3>
             <p className="mt-1.5 max-w-[44ch] text-[13px] leading-relaxed text-secondary">
-              Organisez vos pistes par glisser-déposer et exportez des fichiers{" "}
-              <span className="font-mono text-primary">.m3u8</span> propres pour
-              iTunes, Musique (macOS) ou Sony PSP.
+              {t("playlists.firstSubtitleBefore")}
+              <span className="font-mono text-primary">.m3u8</span>
+              {t("playlists.firstSubtitleAfter")}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -1044,7 +1050,7 @@ export function PlaylistsView({
                 className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-5 py-2.5 text-[13px] font-semibold transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
               >
                 <Plus className="h-4 w-4" strokeWidth={2.2} />
-                <span>Nouvelle playlist</span>
+                <span>{t("playlists.newButton")}</span>
               </button>
               <button
                 type="button"
@@ -1052,7 +1058,7 @@ export function PlaylistsView({
                 className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2.5 text-[13px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
               >
                 <Sparkles className="h-4 w-4 text-sky-400" strokeWidth={2} />
-                <span>Générer avec l&apos;IA</span>
+                <span>{t("playlists.generateAi")}</span>
               </button>
             </div>
           </div>
@@ -1071,8 +1077,8 @@ export function PlaylistsView({
                       openEditModal(selectedPlaylist);
                     }
                   }}
-                  title="Changer la photo de couverture"
-                  aria-label="Changer la photo de couverture de la playlist"
+                  title={t("playlists.changeCoverTitle")}
+                  aria-label={t("playlists.changeCoverAria")}
                   className="group/cover relative flex h-16 w-16 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-[12px] border border-[var(--content-border)] bg-[var(--content-card-bg)] shadow-sm transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-wait"
                 >
                   {coverArtwork ? (
@@ -1101,12 +1107,12 @@ export function PlaylistsView({
                     <button
                       type="button"
                       onClick={() => openEditModal(selectedPlaylist)}
-                      title="Modifier le nom, la description ou la photo"
-                      aria-label="Modifier la playlist sélectionnée"
+                      title={t("playlists.editSelectedTitle")}
+                      aria-label={t("playlists.editSelectedAria")}
                       className="liquid-glass-pill inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium text-secondary transition-all hover:text-primary active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                     >
                       <Pencil className="h-3 w-3" />
-                      <span>Modifier</span>
+                      <span>{t("common.modify")}</span>
                     </button>
                   </div>
                   {selectedPlaylist.description && (
@@ -1130,14 +1136,14 @@ export function PlaylistsView({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filtrer dans la playlist…"
+                    placeholder={t("playlists.filterPlaceholder")}
                     className="w-full bg-transparent text-[12px] text-primary placeholder:text-muted focus:outline-none"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery("")}
-                      aria-label="Effacer le filtre"
+                      aria-label={t("playlists.clearFilterAria")}
                       className="cursor-pointer text-muted hover:text-primary"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -1151,7 +1157,7 @@ export function PlaylistsView({
                   className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-sky-400" strokeWidth={2} />
-                  <span>Générer avec l&apos;IA</span>
+                  <span>{t("playlists.generateAi")}</span>
                 </button>
 
                 <div ref={exportMenuRef} className="relative">
@@ -1164,7 +1170,7 @@ export function PlaylistsView({
                     className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-semibold disabled:cursor-wait disabled:opacity-60"
                   >
                     <Download className="h-3.5 w-3.5" strokeWidth={2} />
-                    <span>Exporter .m3u8</span>
+                    <span>{t("playlists.exportM3u8")}</span>
                     <ChevronDown
                       className={`h-3.5 w-3.5 transition-transform duration-150 ${
                         exportMenuOpen ? "rotate-180" : ""
@@ -1175,7 +1181,7 @@ export function PlaylistsView({
                   {exportMenuOpen && (
                     <div
                       role="menu"
-                      aria-label="Options d'export .m3u8"
+                      aria-label={t("playlists.exportMenuAria")}
                       className="modal-surface-solid animate-hig-popover origin-top-right absolute right-0 top-full z-40 mt-1.5 w-[268px] rounded-[16px] p-1.5"
                     >
                       <button
@@ -1191,10 +1197,10 @@ export function PlaylistsView({
                         className="flex w-full cursor-pointer flex-col items-start rounded-[10px] px-3 py-2 text-left transition-colors hover:bg-[var(--content-card-hover)]"
                       >
                         <span className="whitespace-nowrap text-[12px] font-semibold text-primary">
-                          iTunes / Musique (.m3u8)
+                          {t("playlists.exportItunes")}
                         </span>
                         <span className="text-[11px] text-muted">
-                          Chemins absolus UTF-8
+                          {t("playlists.exportItunesSub")}
                         </span>
                       </button>
 
@@ -1211,10 +1217,10 @@ export function PlaylistsView({
                         className="flex w-full cursor-pointer flex-col items-start rounded-[10px] px-3 py-2 text-left transition-colors hover:bg-[var(--content-card-hover)]"
                       >
                         <span className="whitespace-nowrap text-[12px] font-semibold text-primary">
-                          Sony PSP / Relatif (.m3u8)
+                          {t("playlists.exportPsp")}
                         </span>
                         <span className="text-[11px] text-muted">
-                          Chemins relatifs FAT32 (../MUSIC/)
+                          {t("playlists.exportPspSub")}
                         </span>
                       </button>
 
@@ -1235,7 +1241,7 @@ export function PlaylistsView({
                       >
                         <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                         <span className="whitespace-nowrap">
-                          Choisir un dossier… (iTunes)
+                          {t("playlists.exportChooseItunes")}
                         </span>
                       </button>
 
@@ -1254,7 +1260,7 @@ export function PlaylistsView({
                       >
                         <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                         <span className="whitespace-nowrap">
-                          Choisir un dossier… (PSP)
+                          {t("playlists.exportChoosePsp")}
                         </span>
                       </button>
 
@@ -1275,7 +1281,9 @@ export function PlaylistsView({
                           >
                             <Download className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                             <span className="whitespace-nowrap">
-                              Tout exporter ({playlists.length} playlists)
+                              {t("playlists.exportAll", {
+                                count: playlists.length,
+                              })}
                             </span>
                           </button>
                         </>
@@ -1295,12 +1303,16 @@ export function PlaylistsView({
               }`}
             >
               <span className="text-center">#</span>
-              <span>Titre &amp; artiste</span>
-              <span>Album</span>
-              {proDjMode && <span className="text-right">BPM</span>}
-              {proDjMode && <span className="text-center">Key</span>}
-              <span className="text-right">Durée</span>
-              <span className="text-right">Actions</span>
+              <span>{t("playlists.col.titleArtist")}</span>
+              <span>{t("playlists.col.album")}</span>
+              {proDjMode && (
+                <span className="text-right">{t("playlists.col.bpm")}</span>
+              )}
+              {proDjMode && (
+                <span className="text-center">{t("playlists.col.key")}</span>
+              )}
+              <span className="text-right">{t("playlists.col.duration")}</span>
+              <span className="text-right">{t("playlists.col.actions")}</span>
             </div>
 
             {/* Track Rows */}
@@ -1311,11 +1323,10 @@ export function PlaylistsView({
                     <Music className="h-5 w-5 text-sky-400" strokeWidth={1.85} />
                   </div>
                   <p className="text-[14px] font-medium text-primary">
-                    Cette playlist est vide
+                    {t("playlists.emptyPlaylistTitle")}
                   </p>
                   <p className="mt-1 max-w-[40ch] text-[12px] text-muted">
-                    Ajoutez des morceaux depuis la Bibliothèque audio à l&apos;aide
-                    du bouton « Ajouter à une playlist ».
+                    {t("playlists.emptyPlaylistSubtitle")}
                   </p>
                   <button
                     type="button"
@@ -1323,12 +1334,12 @@ export function PlaylistsView({
                     className="liquid-glass-pill mt-4 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12px] font-medium text-primary"
                   >
                     <ArrowLeft className="h-3.5 w-3.5 text-sky-400" />
-                    <span>Aller à la Bibliothèque</span>
+                    <span>{t("common.goToLibrary")}</span>
                   </button>
                 </div>
               ) : filteredTracks.length === 0 ? (
                 <div className="flex h-40 items-center justify-center text-[13px] text-muted">
-                  Aucune piste ne correspond à « {searchQuery} ».
+                  {t("playlists.noFilterMatch", { query: searchQuery })}
                 </div>
               ) : (
                 <ul className="space-y-0.5">
@@ -1367,10 +1378,12 @@ export function PlaylistsView({
                             onPointerDown={(e) => handleTrackDragStart(e, track)}
                             title={
                               canReorderTracks
-                                ? "Glisser pour réordonner ou déplacer vers une playlist"
-                                : "Glisser vers une playlist à gauche"
+                                ? t("playlists.dragTrackReorderTitle")
+                                : t("playlists.dragTrackLeftTitle")
                             }
-                            aria-label={`Déplacer ${track.title}`}
+                            aria-label={t("playlists.moveTrackAria", {
+                              title: track.title,
+                            })}
                             className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded-[4px] text-muted opacity-40 transition-opacity hover:opacity-100 active:cursor-grabbing"
                           >
                             <GripVertical className="h-3.5 w-3.5" />
@@ -1453,8 +1466,10 @@ export function PlaylistsView({
                                   : { trackId: track.id, anchorEl },
                               );
                             }}
-                            title="Déplacer ou copier vers une autre playlist"
-                            aria-label={`Transférer ${track.title} vers une autre playlist`}
+                            title={t("playlists.transferTitle")}
+                            aria-label={t("playlists.transferAria", {
+                              title: track.title,
+                            })}
                             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
                           >
                             <ArrowRightLeft className="h-3.5 w-3.5" />
@@ -1465,8 +1480,10 @@ export function PlaylistsView({
                             onClick={() =>
                               void onRemoveTrack(selectedPlaylist.id, track.id)
                             }
-                            title="Retirer de la playlist"
-                            aria-label={`Retirer ${track.title} de la playlist`}
+                            title={t("playlists.removeTrackTitle")}
+                            aria-label={t("playlists.removeTrackAria", {
+                              title: track.title,
+                            })}
                             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-muted opacity-60 transition-all hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100"
                           >
                             <X className="h-3.5 w-3.5" />
@@ -1490,7 +1507,7 @@ export function PlaylistsView({
           <div
             ref={transferPopoverRef}
             role="dialog"
-            aria-label="Déplacer ou copier vers une playlist"
+            aria-label={t("playlists.transferPopoverAria")}
             style={{
               top: transferPopoverTop,
               left: transferPopoverLeft,
@@ -1501,7 +1518,7 @@ export function PlaylistsView({
             }`}
           >
             <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted">
-              Déplacer / copier vers
+              {t("playlists.transferPopoverHeader")}
             </div>
 
             {otherPlaylists.length > 0 ? (
@@ -1523,7 +1540,7 @@ export function PlaylistsView({
                         setTransferMenu(null);
                       }}
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-[12px] font-medium text-primary"
-                      title={`Déplacer vers ${target.name}`}
+                      title={t("playlists.moveToTitle", { name: target.name })}
                     >
                       <ListMusic className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                       <span className="truncate">{target.name}</span>
@@ -1539,8 +1556,10 @@ export function PlaylistsView({
                         );
                         setTransferMenu(null);
                       }}
-                      title={`Copier vers ${target.name}`}
-                      aria-label={`Copier vers ${target.name}`}
+                      title={t("playlists.copyToTitle", { name: target.name })}
+                      aria-label={t("playlists.copyToAria", {
+                        name: target.name,
+                      })}
                       className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-white/10 hover:text-primary"
                     >
                       <Copy className="h-3 w-3" />
@@ -1550,7 +1569,7 @@ export function PlaylistsView({
               </ul>
             ) : (
               <p className="px-2.5 py-2 text-[11.5px] text-muted">
-                Créez une autre playlist ci-dessous pour déplacer cette piste.
+                {t("playlists.transferEmpty")}
               </p>
             )}
 
@@ -1574,7 +1593,7 @@ export function PlaylistsView({
                 type="text"
                 value={transferNewName}
                 onChange={(e) => setTransferNewName(e.target.value)}
-                placeholder="Nouvelle playlist…"
+                placeholder={t("playlistPopover.newPlaceholder")}
                 className="min-w-0 flex-1 rounded-[10px] border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2.5 py-1.5 text-[12px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
               />
               <button
@@ -1583,7 +1602,7 @@ export function PlaylistsView({
                 className="liquid-glass-primary inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Plus className="h-3 w-3" />
-                <span>Déplacer</span>
+                <span>{t("playlists.move")}</span>
               </button>
             </form>
           </div>,
@@ -1618,13 +1637,13 @@ export function PlaylistsView({
                   id="edit-playlist-modal-title"
                   className="text-[16.5px] font-semibold tracking-[-0.02em] text-primary"
                 >
-                  Modifier la playlist
+                  {t("playlists.editModalTitle")}
                 </h2>
                 <button
                   type="button"
                   disabled={isSavingDetails || isUpdatingCover}
                   onClick={() => setEditModalPlaylistId(null)}
-                  aria-label="Fermer"
+                  aria-label={t("common.close")}
                   className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                 >
                   <X className="h-4 w-4" />
@@ -1650,7 +1669,7 @@ export function PlaylistsView({
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <span className="text-[12px] font-semibold text-primary">
-                    Photo de couverture
+                    {t("playlists.coverLabel")}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
@@ -1664,8 +1683,8 @@ export function PlaylistsView({
                       <ImagePlus className="h-3.5 w-3.5 text-sky-400" />
                       <span>
                         {isUpdatingCover
-                          ? "Enregistrement…"
-                          : "Choisir une photo…"}
+                          ? t("common.saving")
+                          : t("playlists.pickCover")}
                       </span>
                     </button>
                     {editModalPlaylist.coverPath && (
@@ -1678,7 +1697,7 @@ export function PlaylistsView({
                         className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[var(--content-border)] px-2.5 py-1 text-[11px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:opacity-50"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        <span>Revenir à la pochette automatique</span>
+                        <span>{t("playlists.resetCover")}</span>
                       </button>
                     )}
                   </div>
@@ -1691,7 +1710,7 @@ export function PlaylistsView({
                   htmlFor="edit-playlist-name-input"
                   className="text-[11px] font-semibold uppercase tracking-wider text-muted"
                 >
-                  Nom
+                  {t("playlists.nameLabel")}
                 </label>
                 <input
                   ref={editModalNameInputRef}
@@ -1699,7 +1718,7 @@ export function PlaylistsView({
                   type="text"
                   value={editModalName}
                   onChange={(e) => setEditModalName(e.target.value)}
-                  placeholder="Nom de la playlist…"
+                  placeholder={t("playlists.namePlaceholder")}
                   className="modal-field-solid w-full rounded-[12px] px-3 py-2 text-[13px] font-medium text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                 />
               </div>
@@ -1710,14 +1729,14 @@ export function PlaylistsView({
                   htmlFor="edit-playlist-description-input"
                   className="text-[11px] font-semibold uppercase tracking-wider text-muted"
                 >
-                  Description
+                  {t("playlists.descriptionLabel")}
                 </label>
                 <textarea
                   id="edit-playlist-description-input"
                   rows={2}
                   value={editModalDescription}
                   onChange={(e) => setEditModalDescription(e.target.value)}
-                  placeholder="Décrivez l'ambiance ou l'occasion (optionnel)…"
+                  placeholder={t("playlists.descriptionPlaceholder")}
                   className="modal-field-solid w-full resize-none rounded-[12px] px-3 py-2 text-[12.5px] leading-relaxed text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                 />
               </div>
@@ -1726,10 +1745,9 @@ export function PlaylistsView({
               <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-75" />
                 <span>
-                  La photo de couverture et la description sont propres à
-                  TagCrate (le format{" "}
-                  <code className="text-secondary">.m3u8</code> standard
-                  n&apos;embarque pas d&apos;image).
+                  {t("playlists.m3u8NoteBefore")}
+                  <code className="text-secondary">.m3u8</code>
+                  {t("playlists.m3u8NoteAfter")}
                 </span>
               </p>
 
@@ -1740,7 +1758,7 @@ export function PlaylistsView({
                   onClick={() => setEditModalPlaylistId(null)}
                   className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-4 py-2 text-[12px] font-medium text-secondary hover:text-primary active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:opacity-50"
                 >
-                  Annuler
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="submit"
@@ -1752,7 +1770,9 @@ export function PlaylistsView({
                   className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12px] font-semibold transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
-                  <span>{isSavingDetails ? "Enregistrement…" : "Enregistrer"}</span>
+                  <span>
+                    {isSavingDetails ? t("common.saving") : t("common.save")}
+                  </span>
                 </button>
               </div>
             </form>

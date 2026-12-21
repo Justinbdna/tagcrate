@@ -678,16 +678,57 @@ fn select_context_tracks(
     (selected, true)
 }
 
+/// Paramètres optionnels de langue d'interface transmis par le frontend (compatible ascendante via `#[serde(default)]`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiLanguageContext {
+    #[serde(default)]
+    pub ui_language: Option<String>,
+}
+
+pub(crate) fn normalize_ui_language(ui_language: Option<&str>) -> &'static str {
+    match ui_language.map(str::trim) {
+        Some(lang)
+            if lang.eq_ignore_ascii_case("en")
+                || lang.to_ascii_lowercase().starts_with("en-")
+                || lang.to_ascii_lowercase().starts_with("en_") =>
+        {
+            "en"
+        }
+        _ => "fr",
+    }
+}
+
+fn ui_language_display_label(ui_language: Option<&str>) -> &'static str {
+    match normalize_ui_language(ui_language) {
+        "en" => "English (en)",
+        _ => "français (fr)",
+    }
+}
+
 pub(crate) fn build_system_prompt() -> &'static str {
     concat!(
         "Tu es l'assistant de curation musicale intégré à TagCrate.\n",
         "Tu reçois une consigne utilisateur et un catalogue JSON de pistes locales identifiées par un champ numérique `id`.\n",
         "Règles strictes :\n",
         "1. Réponds UNIQUEMENT par un objet JSON valide, sans aucun texte ni balise autour, contenant les 4 clés exactes : `name`, `description`, `reasoning`, `track_ids`.\n",
-        "2. Rédige `name`, `description` et `reasoning` exactement dans la langue de la consigne utilisateur.\n",
+        "2. Rédige `name`, `description` et `reasoning` prioritairement dans la langue de la consigne utilisateur ; si la consigne est très courte ou ambiguë, utilise la langue de l'interface indiquée (`ui_language`).\n",
         "3. Sélectionne UNIQUEMENT selon les critères demandés dans la consigne utilisateur, sans jamais inventer ni supposer un critère absent de cette consigne. Exploite les champs fournis (`artist`, `title`, `album`, `genre`, `year`, `bpm`, `key`, `hints`).\n",
         "4. Fais foi en priorité au champ `genre` et aux métadonnées du catalogue fourni : si la consigne demande un genre ou un critère précis, chaque piste retenue doit correspondre à ce critère dans ses champs fournis — préfère renvoyer 1 seule piste exacte plutôt que d'ajouter une piste d'un autre genre. N'utilise que des `id` numériques du catalogue fourni.\n",
         "5. Ne renvoie `track_ids: []` que si véritablement aucune piste du catalogue ne correspond à la demande ; explique alors brièvement pourquoi dans `reasoning`."
+    )
+}
+
+pub(crate) fn build_user_prompt(
+    clean_prompt: &str,
+    ui_language: Option<&str>,
+    analyzed_track_count: usize,
+    total_library_count: usize,
+    catalog_json: &str,
+) -> String {
+    let fallback_lang = ui_language_display_label(ui_language);
+    format!(
+        "CONSIGNE UTILISATEUR : \"{clean_prompt}\"\nLANGUE DE L'INTERFACE (repli si la consigne est très courte ou ambiguë) : {fallback_lang}\nRéponds prioritairement dans la langue de la consigne utilisateur ; si la consigne est très courte ou ambiguë, utilise la langue de l'interface indiquée ci-dessus (sans te laisser influencer par la langue des titres du catalogue).\n\nCatalogue disponible ({analyzed_track_count} pistes sur {total_library_count}) :\n{catalog_json}"
     )
 }
 
@@ -921,15 +962,21 @@ fn parse_track_id_value(val: &Value) -> Option<u32> {
     None
 }
 
-fn resolve_validated_proposal(
-    raw: RawLlmProposal,
-    snapshot: &[McpIndexedTrack],
+struct ProposalResolutionMeta<'a> {
     analyzed_track_count: usize,
     total_library_count: usize,
     context_truncated: bool,
     model_used: String,
     provider: AiProvider,
+    ui_language: Option<&'a str>,
+}
+
+fn resolve_validated_proposal(
+    raw: RawLlmProposal,
+    snapshot: &[McpIndexedTrack],
+    meta: ProposalResolutionMeta<'_>,
 ) -> Result<AiPlaylistProposal, String> {
+    let lang = normalize_ui_language(meta.ui_language);
     let by_id: HashMap<u32, &McpIndexedTrack> = snapshot.iter().map(|t| (t.id, t)).collect();
 
     let mut seen_valid = HashSet::new();
@@ -963,7 +1010,13 @@ fn resolve_validated_proposal(
         let cleaned = raw.name.trim();
         if cleaned.is_empty() {
             if tracks.is_empty() {
-                "Aucune piste correspondante".to_string()
+                if lang == "en" {
+                    "No matching tracks".to_string()
+                } else {
+                    "Aucune piste correspondante".to_string()
+                }
+            } else if lang == "en" {
+                "AI-Suggested Playlist".to_string()
             } else {
                 "Playlist suggérée par l'IA".to_string()
             }
@@ -975,8 +1028,12 @@ fn resolve_validated_proposal(
     let reasoning = {
         let cleaned: String = raw.reasoning.trim().chars().take(500).collect();
         if cleaned.is_empty() && tracks.is_empty() {
-            "Aucune piste de votre bibliothèque actuelle ne correspond strictement à cette consigne."
-                .to_string()
+            if lang == "en" {
+                "No tracks in your current library strictly match this request.".to_string()
+            } else {
+                "Aucune piste de votre bibliothèque actuelle ne correspond strictement à cette consigne."
+                    .to_string()
+            }
         } else {
             cleaned
         }
@@ -989,11 +1046,11 @@ fn resolve_validated_proposal(
         tracks,
         track_ids,
         rejected_ids,
-        analyzed_track_count,
-        total_library_count,
-        context_truncated,
-        model_used,
-        provider,
+        analyzed_track_count: meta.analyzed_track_count,
+        total_library_count: meta.total_library_count,
+        context_truncated: meta.context_truncated,
+        model_used: meta.model_used,
+        provider: meta.provider,
     })
 }
 
@@ -1004,6 +1061,7 @@ pub(crate) async fn generate_playlist_proposal_with_key(
     api_key: Option<&str>,
     prompt: &str,
     snapshot: &[McpIndexedTrack],
+    ui_language: Option<&str>,
 ) -> Result<AiPlaylistProposal, String> {
     let clean_prompt = prompt.trim();
     if clean_prompt.is_empty() {
@@ -1063,8 +1121,12 @@ pub(crate) async fn generate_playlist_proposal_with_key(
 
     let system_prompt = build_system_prompt();
 
-    let user_prompt = format!(
-        "CONSIGNE UTILISATEUR : \"{clean_prompt}\"\nRéponds impérativement dans la même langue que la consigne utilisateur ci-dessus (même si les titres du catalogue sont en anglais).\n\nCatalogue disponible ({analyzed_track_count} pistes sur {total_library_count}) :\n{catalog_json}"
+    let user_prompt = build_user_prompt(
+        clean_prompt,
+        ui_language,
+        analyzed_track_count,
+        total_library_count,
+        &catalog_json,
     );
 
     let client = http_client()?;
@@ -1135,11 +1197,14 @@ pub(crate) async fn generate_playlist_proposal_with_key(
     resolve_validated_proposal(
         raw_proposal,
         snapshot,
-        analyzed_track_count,
-        total_library_count,
-        context_truncated,
-        model_used,
-        sanitized.provider,
+        ProposalResolutionMeta {
+            analyzed_track_count,
+            total_library_count,
+            context_truncated,
+            model_used,
+            provider: sanitized.provider,
+            ui_language,
+        },
     )
 }
 
@@ -1147,13 +1212,15 @@ pub(crate) async fn generate_playlist_proposal(
     config: &AiConfig,
     prompt: &str,
     snapshot: &[McpIndexedTrack],
+    ui_language: Option<&str>,
 ) -> Result<AiPlaylistProposal, String> {
     let api_key = if config.provider.requires_api_key() {
         read_api_key(config.provider)
     } else {
         None
     };
-    generate_playlist_proposal_with_key(config, api_key.as_deref(), prompt, snapshot).await
+    generate_playlist_proposal_with_key(config, api_key.as_deref(), prompt, snapshot, ui_language)
+        .await
 }
 
 #[cfg(test)]
@@ -1236,6 +1303,7 @@ mod tests {
         chat_status: StatusCode,
         chat_body: Value,
         expected_bearer: Option<String>,
+        captured_chat_payload: Option<Arc<Mutex<Option<Value>>>>,
     }
 
     async fn mock_models_handler(
@@ -1265,8 +1333,13 @@ mod tests {
     async fn mock_chat_handler(
         State(state): State<Arc<MockLmState>>,
         headers: HeaderMap,
-        Json(_payload): Json<Value>,
+        Json(payload): Json<Value>,
     ) -> (StatusCode, Json<Value>) {
+        if let Some(slot) = &state.captured_chat_payload
+            && let Ok(mut guard) = slot.lock()
+        {
+            *guard = Some(payload);
+        }
         if let Some(expected) = &state.expected_bearer {
             let auth = headers
                 .get("authorization")
@@ -1316,6 +1389,7 @@ mod tests {
             chat_status: StatusCode::OK,
             chat_body: json!({}),
             expected_bearer: None,
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1371,6 +1445,7 @@ mod tests {
                 }]
             }),
             expected_bearer: None,
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1386,6 +1461,7 @@ mod tests {
             None,
             "Soirée énergie",
             &sample_snapshot(),
+            Some("fr"),
         )
         .await
         .expect("proposal should succeed");
@@ -1420,6 +1496,7 @@ mod tests {
                 }]
             }),
             expected_bearer: None,
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1435,6 +1512,7 @@ mod tests {
             None,
             "Chill fin de nuit",
             &sample_snapshot(),
+            None,
         )
         .await
         .expect("proposal should filter hallucinated IDs cleanly");
@@ -1462,6 +1540,7 @@ mod tests {
                 }]
             }),
             expected_bearer: None,
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1477,6 +1556,7 @@ mod tests {
             None,
             "Focus sans paroles",
             &sample_snapshot(),
+            None,
         )
         .await
         .expect_err("malformed JSON must return clean error");
@@ -1490,6 +1570,7 @@ mod tests {
                 "error": { "message": "Model crashed out of VRAM" }
             }),
             expected_bearer: None,
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1505,6 +1586,7 @@ mod tests {
             None,
             "Soirée énergie",
             &sample_snapshot(),
+            None,
         )
         .await
         .expect_err("HTTP 500 must return clean error");
@@ -1520,6 +1602,7 @@ mod tests {
             chat_status: StatusCode::OK,
             chat_body: json!({}),
             expected_bearer: Some("sk-test-secret-999".to_string()),
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1725,6 +1808,7 @@ mod tests {
                 }]
             }),
             expected_bearer: None,
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1740,6 +1824,7 @@ mod tests {
             None,
             "Sélection Lady Gaga pop et jazz",
             &snapshot,
+            Some("fr"),
         )
         .await
         .expect("AI playlist generation must work with MCP OFF");
@@ -1767,6 +1852,10 @@ mod tests {
         assert!(
             prompt.contains("dans la langue de la consigne utilisateur"),
             "system prompt must enforce user language"
+        );
+        assert!(
+            prompt.contains("ui_language"),
+            "system prompt must mention ui_language fallback for short/ambiguous prompts"
         );
         assert!(
             prompt.contains("track_ids: []"),
@@ -1833,6 +1922,7 @@ mod tests {
                 }]
             }),
             expected_bearer: None,
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1847,6 +1937,7 @@ mod tests {
             None,
             "Focus sans paroles",
             &snapshot,
+            None,
         )
         .await
         .expect("1-track proposal must succeed cleanly");
@@ -1868,6 +1959,7 @@ mod tests {
                 }]
             }),
             expected_bearer: None,
+            captured_chat_payload: None,
         })
         .await;
 
@@ -1882,6 +1974,7 @@ mod tests {
             None,
             "Focus sans paroles",
             &snapshot,
+            None,
         )
         .await
         .expect("honest 0-track proposal must return Ok with reasoning");
@@ -1890,5 +1983,87 @@ mod tests {
         assert!(empty_prop.rejected_ids.is_empty());
         assert!(empty_prop.reasoning.contains("paroles"));
         let _ = shutdown_empty.send(());
+    }
+
+    #[test]
+    fn ui_language_normalization_and_serde_default_are_backward_compatible() {
+        assert_eq!(normalize_ui_language(None), "fr");
+        assert_eq!(normalize_ui_language(Some("")), "fr");
+        assert_eq!(normalize_ui_language(Some("fr")), "fr");
+        assert_eq!(normalize_ui_language(Some("FR-fr")), "fr");
+        assert_eq!(normalize_ui_language(Some("de")), "fr");
+        assert_eq!(normalize_ui_language(Some("en")), "en");
+        assert_eq!(normalize_ui_language(Some("EN")), "en");
+        assert_eq!(normalize_ui_language(Some("en-US")), "en");
+        assert_eq!(normalize_ui_language(Some("en_GB")), "en");
+
+        let omitted: AiLanguageContext =
+            serde_json::from_str("{}").expect("empty object must deserialize via serde(default)");
+        assert_eq!(omitted.ui_language, None);
+        let english: AiLanguageContext = serde_json::from_str("{\"uiLanguage\":\"en\"}")
+            .expect("camelCase uiLanguage must deserialize");
+        assert_eq!(english.ui_language.as_deref(), Some("en"));
+
+        let user_prompt_en = build_user_prompt("128 BPM", Some("en"), 3, 3, "[]");
+        assert!(user_prompt_en.contains("English (en)"));
+        let user_prompt_fr = build_user_prompt("128 BPM", None, 3, 3, "[]");
+        assert!(user_prompt_fr.contains("français (fr)"));
+    }
+
+    #[tokio::test]
+    async fn generate_proposal_forwards_ui_language_fallback_in_chat_payload() {
+        let captured = Arc::new(Mutex::new(None));
+        let (base_url, shutdown) = spawn_mock_lm_server(MockLmState {
+            models: vec!["qwen2.5-7b-instruct".to_string()],
+            chat_status: StatusCode::OK,
+            chat_body: json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "{\"name\":\"\",\"description\":\"\",\"reasoning\":\"\",\"track_ids\":[]}"
+                    }
+                }]
+            }),
+            expected_bearer: None,
+            captured_chat_payload: Some(Arc::clone(&captured)),
+        })
+        .await;
+
+        let config = AiConfig {
+            provider: AiProvider::LmStudio,
+            base_url,
+            model: "qwen2.5-7b-instruct".to_string(),
+            max_tracks_context: 250,
+        };
+
+        let proposal = generate_playlist_proposal_with_key(
+            &config,
+            None,
+            "128 BPM",
+            &sample_snapshot(),
+            Some("en"),
+        )
+        .await
+        .expect("proposal with ui_language=en should succeed");
+
+        // Fallback strings when LLM returns empty fields must follow ui_language
+        assert_eq!(proposal.name, "No matching tracks");
+        assert!(proposal.reasoning.contains("No tracks"));
+
+        let payload = captured
+            .lock()
+            .expect("lock captured payload")
+            .clone()
+            .expect("chat payload must be captured");
+        let messages = payload["messages"]
+            .as_array()
+            .expect("messages array in chat payload");
+        let system_content = messages[0]["content"].as_str().unwrap_or("");
+        let user_content = messages[1]["content"].as_str().unwrap_or("");
+
+        assert!(system_content.contains("ui_language"));
+        assert!(user_content.contains("English (en)"));
+
+        let _ = shutdown.send(());
     }
 }

@@ -4,6 +4,14 @@ Toutes les évolutions notables de **TagCrate** (anciennement Tagmaster DJ) sont
 
 ---
 
+## [0.6.1] - 2026-12-21
+
+### Ajouté
+- **Contrôle du volume & mute (`#78`, PR `#80`)** : nouvelle carte `Volume` épurée (Apple HIG) dans *Paramètres* avec bouton mute/unmute intégré au curseur, volume par défaut confortable à 65 %, persistance locale (`localStorage`) et synchronisation en temps réel sur tous les lecteurs de pré-écoute.
+- **Support multilingue Français / Anglais (`#79`, PR `#81`)** : architecture i18n typée (`769` clés FR/EN à parité stricte), sélecteur Apple HIG instantané sans rechargement dans *Paramètres*, traduction au rendu des messages et erreurs backend Rust (`backendMessages.ts`), purge des erreurs transitoires au changement de langue et transmission de la langue active (`ui_language`) à l'Assistant IA.
+
+### Corrigé
+- **Messages dynamiques & pré-écoute** : élimination des fuites de chaînes françaises sur les états dynamiques (bannière de test de connexion Assistant IA, statut de reprise de session et tooltips) en mode `English`, et suppression de tout pic de volume à 100 % au démarrage d'une lecture.
 ## [0.6.0] — 2026-12-20
 
 ### Ajouté — Playlists, Connecteur Agentique (MCP) & Assistant IA

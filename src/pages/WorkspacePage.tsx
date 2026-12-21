@@ -1381,7 +1381,7 @@ export function WorkspacePage() {
             onCopyMcpConfig={handleCopyMcpConfig}
             libraryTrackCount={library.tracks.length}
             onExportLibraryIndex={handleExportLibraryIndex}
-            appVersion={health?.version ?? "0.6.0"}
+            appVersion={health?.version ?? "0.6.1"}
           />
         )}
       </main>

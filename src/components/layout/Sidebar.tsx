@@ -99,7 +99,7 @@ export function Sidebar({
               TagCrate
             </h1>
             <p className="truncate text-[11px] font-medium text-muted">
-              Local-First · v{health?.version ?? "0.6.0"}
+              Local-First · v{health?.version ?? "0.6.1"}
             </p>
           </div>
         </div>

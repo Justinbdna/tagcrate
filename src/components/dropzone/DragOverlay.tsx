@@ -1,10 +1,12 @@
 import { FolderDown } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 
 interface DragOverlayProps {
   visible: boolean;
 }
 
 export function DragOverlay({ visible }: DragOverlayProps) {
+  const { t } = useI18n();
   if (!visible) return null;
 
   return (
@@ -17,11 +19,10 @@ export function DragOverlay({ visible }: DragOverlayProps) {
           <FolderDown className="h-8 w-8 text-white" strokeWidth={1.9} />
         </div>
         <h3 className="text-[19px] font-semibold tracking-tight text-primary">
-          Relâchez pour importer
+          {t("dragOverlay.title")}
         </h3>
         <p className="mt-1.5 text-[13px] text-secondary">
-          Les dossiers et fichiers audio (.mp3, .m4a, .aac, .flac, .wav) seront
-          scannés automatiquement.
+          {t("dragOverlay.subtitle")}
         </p>
       </div>
     </div>

@@ -1,4 +1,6 @@
 import { ArrowLeft, FolderTree, Layers, Moon, Sun } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
+import type { TranslationKey } from "../../i18n";
 import type {
   AppView,
   ExportMode,
@@ -17,26 +19,29 @@ interface TopBarProps {
   onBackToLibrary?: () => void;
 }
 
-const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
+const VIEW_TITLE_KEYS: Record<
+  AppView,
+  { titleKey: TranslationKey; subtitleKey: TranslationKey }
+> = {
   library: {
-    title: "Bibliothèque audio",
-    subtitle: "Glissez vos dossiers ou morceaux pour préparer le tagging",
+    titleKey: "topbar.library.title",
+    subtitleKey: "topbar.library.subtitle",
   },
   playlists: {
-    title: "Playlists",
-    subtitle: "Organisez vos sets et exportez en .m3u8 pour iTunes, Musique ou PSP",
+    titleKey: "topbar.playlists.title",
+    subtitleKey: "topbar.playlists.subtitle",
   },
   review: {
-    title: "File de révision",
-    subtitle: "Édition manuelle des titres ambigus et versions alternatives",
+    titleKey: "topbar.review.title",
+    subtitleKey: "topbar.review.subtitle",
   },
   duplicates: {
-    title: "Comparateur multiples",
-    subtitle: "Écoutez et arbitrez vos doublons et multiples",
+    titleKey: "topbar.duplicates.title",
+    subtitleKey: "topbar.duplicates.subtitle",
   },
   settings: {
-    title: "Paramètres",
-    subtitle: "Apparence Liquid Glass, profil d'export et clés API locales",
+    titleKey: "topbar.settings.title",
+    subtitleKey: "topbar.settings.subtitle",
   },
 };
 
@@ -50,7 +55,8 @@ export function TopBar({
   onChangeGlassTint,
   onBackToLibrary,
 }: TopBarProps) {
-  const meta = VIEW_TITLES[activeView];
+  const { t } = useI18n();
+  const meta = VIEW_TITLE_KEYS[activeView];
 
   return (
     <header className="liquid-glass flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-[22px] px-4 py-3 sm:gap-3 sm:px-5 sm:py-3.5">
@@ -64,15 +70,17 @@ export function TopBar({
               className="liquid-glass-pill flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-medium text-primary"
             >
               <ArrowLeft className="h-3.5 w-3.5 text-sky-400" />
-              <span>Retour à la Bibliothèque</span>
+              <span>{t("common.backToLibrary")}</span>
             </button>
           )}
 
         <div className="min-w-0">
           <h2 className="truncate text-[17px] font-semibold tracking-[-0.02em] text-primary">
-            {meta.title}
+            {t(meta.titleKey)}
           </h2>
-          <p className="truncate text-[12px] text-secondary">{meta.subtitle}</p>
+          <p className="truncate text-[12px] text-secondary">
+            {t(meta.subtitleKey)}
+          </p>
         </div>
       </div>
 
@@ -82,7 +90,7 @@ export function TopBar({
         <div
           className="liquid-glass-pill relative grid grid-cols-2 items-center rounded-full p-1"
           role="group"
-          aria-label="Mode d'arborescence d'export"
+          aria-label={t("topbar.exportModeAria")}
         >
           <span
             aria-hidden="true"
@@ -95,7 +103,7 @@ export function TopBar({
           <button
             type="button"
             onClick={() => onChangeExportMode("dynamic")}
-            title="Export / Artiste / Album / Artiste - Titre"
+            title={t("topbar.exportDynamicTitle")}
             className={`relative z-10 flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-200 ${
               exportMode === "dynamic"
                 ? "text-primary"
@@ -103,13 +111,13 @@ export function TopBar({
             }`}
           >
             <FolderTree className="h-3.5 w-3.5" strokeWidth={1.9} />
-            <span>Dynamique</span>
+            <span>{t("common.exportDynamic")}</span>
           </button>
 
           <button
             type="button"
             onClick={() => onChangeExportMode("flat")}
-            title="Export / Artiste - Titre (tout dans un seul dossier)"
+            title={t("topbar.exportFlatTitle")}
             className={`relative z-10 flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-200 ${
               exportMode === "flat"
                 ? "text-primary"
@@ -117,7 +125,7 @@ export function TopBar({
             }`}
           >
             <Layers className="h-3.5 w-3.5" strokeWidth={1.9} />
-            <span>Plat</span>
+            <span>{t("common.exportFlat")}</span>
           </button>
         </div>
 
@@ -125,7 +133,7 @@ export function TopBar({
         <div
           className="liquid-glass-pill relative grid grid-cols-2 items-center rounded-full p-1"
           role="group"
-          aria-label="Densité du verre Liquid Glass"
+          aria-label={t("topbar.glassDensityAria")}
         >
           <span
             aria-hidden="true"
@@ -138,26 +146,26 @@ export function TopBar({
           <button
             type="button"
             onClick={() => onChangeGlassTint("clear")}
-            title="Effet verre translucide (Acrylic)"
+            title={t("topbar.glassClearTitle")}
             className={`relative z-10 cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
               glassTint === "clear"
                 ? "text-primary"
                 : "text-secondary hover:text-primary"
             }`}
           >
-            Translucide
+            {t("topbar.glassClear")}
           </button>
           <button
             type="button"
             onClick={() => onChangeGlassTint("tinted")}
-            title="Effet verre teinté plus lisible (Mica)"
+            title={t("topbar.glassTintedTitle")}
             className={`relative z-10 cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
               glassTint === "tinted"
                 ? "text-primary"
                 : "text-secondary hover:text-primary"
             }`}
           >
-            Teinté
+            {t("topbar.glassTinted")}
           </button>
         </div>
 
@@ -167,10 +175,10 @@ export function TopBar({
           onClick={onToggleTheme}
           title={
             theme === "dark"
-              ? "Passer en mode clair"
-              : "Passer en mode sombre"
+              ? t("topbar.themeSwitchToLight")
+              : t("topbar.themeSwitchToDark")
           }
-          aria-label="Basculer le thème clair/sombre"
+          aria-label={t("topbar.themeToggleAria")}
           className="liquid-glass-pill flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-secondary hover:text-primary"
         >
           {theme === "dark" ? (

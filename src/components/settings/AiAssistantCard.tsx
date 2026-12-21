@@ -11,6 +11,9 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { useI18n, useOnLanguageChange } from "../../hooks/useI18n";
+import { localizeBackendMessage } from "../../i18n";
+import type { TranslationKey } from "../../i18n";
 import {
   aiDeleteApiKey,
   aiGetConfig,
@@ -32,57 +35,51 @@ interface AiAssistantCardProps {
 
 const PROVIDER_OPTIONS: ReadonlyArray<{
   id: AiProvider;
-  label: string;
+  labelKey?: TranslationKey;
+  staticLabel?: string;
   defaultUrl: string;
   defaultModel: string;
-  modelPlaceholder: string;
-  hint: string;
-  tooltip: string;
+  modelPlaceholderKey: TranslationKey;
+  hintKey: TranslationKey;
+  tooltipKey: TranslationKey;
 }> = [
   {
     id: "lm_studio",
-    label: "LM Studio (Local)",
+    labelKey: "aiCard.provider.lmStudio",
     defaultUrl: "http://127.0.0.1:1234/v1",
     defaultModel: "",
-    modelPlaceholder: "Auto-détecté ou ID du modèle chargé…",
-    hint: "100 % local et privé, sans clé API (serveur local LM Studio sur 127.0.0.1:1234).",
-    tooltip:
-      "Modèles exécutés localement sur votre machine (gratuit, 100 % privé, sans clé API).",
+    modelPlaceholderKey: "aiCard.provider.lmStudioModelPlaceholder",
+    hintKey: "aiCard.provider.lmStudioHint",
+    tooltipKey: "aiCard.provider.lmStudioTooltip",
   },
   {
     id: "openai",
-    label: "OpenAI",
+    staticLabel: "OpenAI",
     defaultUrl: "https://api.openai.com/v1",
     defaultModel: "gpt-4o-mini",
-    modelPlaceholder: "ex. gpt-4o-mini",
-    hint: "Utilise votre propre clé API OpenAI stockée dans le coffre-fort natif.",
-    tooltip:
-      "Accès direct aux modèles officiels OpenAI (GPT-4o mini, etc.) via votre clé API.",
+    modelPlaceholderKey: "aiCard.provider.openaiModelPlaceholder",
+    hintKey: "aiCard.provider.openaiHint",
+    tooltipKey: "aiCard.provider.openaiTooltip",
   },
   {
     id: "openrouter",
-    label: "OpenRouter",
+    staticLabel: "OpenRouter",
     defaultUrl: "https://openrouter.ai/api/v1",
     defaultModel: "openai/gpt-4o-mini",
-    modelPlaceholder: "ex. openai/gpt-4o-mini",
-    hint: "Accès multi-modèles via votre clé OpenRouter stockée dans le coffre-fort natif.",
-    tooltip:
-      "Passerelle multi-modèles : 1 seule clé API pour utiliser Claude, Gemini, Llama, DeepSeek, GPT…",
+    modelPlaceholderKey: "aiCard.provider.openrouterModelPlaceholder",
+    hintKey: "aiCard.provider.openrouterHint",
+    tooltipKey: "aiCard.provider.openrouterTooltip",
   },
   {
     id: "custom_openai",
-    label: "Compatible OpenAI",
+    labelKey: "aiCard.provider.customOpenai",
     defaultUrl: "http://127.0.0.1:1234/v1",
     defaultModel: "",
-    modelPlaceholder: "Identifiant du modèle…",
-    hint: "Tout endpoint compatible OpenAI (/v1/models et /v1/chat/completions).",
-    tooltip:
-      "Tout autre serveur compatible avec l'API OpenAI (Ollama, Groq, Mistral API, serveur perso).",
+    modelPlaceholderKey: "aiCard.provider.customModelPlaceholder",
+    hintKey: "aiCard.provider.customHint",
+    tooltipKey: "aiCard.provider.customTooltip",
   },
 ];
-
-const CONTEXT_MAX_TOOLTIP =
-  "Nombre maximal de pistes envoyées à l'IA en une fois. Plus c'est élevé, plus l'IA voit votre bibliothèque, mais plus c'est lent (100–250 conseillé en local).";
 
 const CONTEXT_LIMIT_OPTIONS = [100, 250, 500] as const;
 
@@ -93,12 +90,6 @@ const DEFAULT_CONFIG: AiConfig = {
   maxTracksContext: 250,
 };
 
-const frenchPlural = new Intl.PluralRules("fr-FR");
-
-function formatModelCount(count: number): string {
-  return `${count} ${frenchPlural.select(count) === "one" ? "modèle" : "modèles"}`;
-}
-
 function getProviderMeta(provider: AiProvider) {
   return (
     PROVIDER_OPTIONS.find((opt) => opt.id === provider) ?? PROVIDER_OPTIONS[0]
@@ -106,6 +97,7 @@ function getProviderMeta(provider: AiProvider) {
 }
 
 export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
+  const { t, tp, language } = useI18n();
   const [config, setConfig] = useState<AiConfig>(DEFAULT_CONFIG);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
@@ -124,8 +116,14 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
   } | null>(null);
 
   const isDesktop = isTauriEnvironment();
+  useOnLanguageChange(() => setFeedback(null));
   const providerMeta = getProviderMeta(config.provider);
+  const providerLabel = providerMeta.labelKey
+    ? t(providerMeta.labelKey)
+    : (providerMeta.staticLabel ?? "");
   const needsApiKey = config.provider !== "lm_studio";
+  const formatModelCount = (count: number) =>
+    tp("aiCard.modelCount.one", "aiCard.modelCount.other", count);
 
   useEffect(() => {
     if (!isDesktop) return;
@@ -168,7 +166,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
       if (!options?.silent) {
         setFeedback({
           kind: "error",
-          text: "La configuration de l'Assistant IA nécessite l'application desktop Tauri.",
+          text: t("aiCard.desktopOnly"),
         });
       }
       return null;
@@ -181,7 +179,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
       if (!options?.silent) {
         setFeedback({
           kind: "success",
-          text: "Configuration de l'Assistant IA enregistrée.",
+          text: t("aiCard.configSaved"),
         });
       }
       return saved;
@@ -193,7 +191,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             ? err.message
             : typeof err === "string"
               ? err
-              : "Impossible d'enregistrer la configuration IA.",
+              : t("aiCard.configSaveError"),
       });
       return null;
     } finally {
@@ -248,7 +246,10 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
       setShowApiKey(false);
       setFeedback({
         kind: "success",
-        text: `Clé ${providerMeta.label} enregistrée dans ${storageBackend}.`,
+        text: t("aiCard.keySaved", {
+          provider: providerLabel,
+          backend: storageBackend,
+        }),
       });
     } catch (err) {
       setFeedback({
@@ -258,7 +259,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             ? err.message
             : typeof err === "string"
               ? err
-              : "Impossible d'enregistrer la clé API.",
+              : t("aiCard.keySaveError"),
       });
     } finally {
       setIsSavingKey(false);
@@ -276,7 +277,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
       setTestResult(null);
       setFeedback({
         kind: "success",
-        text: `Clé ${providerMeta.label} supprimée du coffre-fort système.`,
+        text: t("aiCard.keyDeleted", { provider: providerLabel }),
       });
     } catch (err) {
       setFeedback({
@@ -286,7 +287,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             ? err.message
             : typeof err === "string"
               ? err
-              : "Impossible de supprimer la clé API.",
+              : t("aiCard.keyDeleteError"),
       });
     } finally {
       setIsSavingKey(false);
@@ -321,7 +322,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             ? err.message
             : typeof err === "string"
               ? err
-              : "Échec du test de connexion IA.",
+              : t("aiCard.testFailed"),
       });
     } finally {
       setIsTesting(false);
@@ -330,13 +331,15 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
 
   const statusBadgeText = testResult
     ? testResult.ok
-      ? `Connecté · ${formatModelCount(testResult.models.length)}`
-      : "Non joignable"
+      ? t("aiCard.statusConnected", {
+          models: formatModelCount(testResult.models.length),
+        })
+      : t("aiCard.statusUnreachable")
     : config.provider === "lm_studio"
-      ? "Local (LM Studio)"
+      ? t("aiCard.statusLocal")
       : hasApiKey
-        ? "Clé enregistrée"
-        : "Clé requise";
+        ? t("aiCard.statusKeySaved")
+        : t("aiCard.statusKeyRequired");
 
   const statusBadgeClass = testResult
     ? testResult.ok
@@ -358,11 +361,10 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
               className="text-semantic-info h-4 w-4 shrink-0"
               strokeWidth={2}
             />
-            <h3>Assistant IA (Local &amp; API)</h3>
+            <h3>{t("aiCard.title")}</h3>
           </div>
           <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
-            Utilise votre IA directement dans TagCrate pour trier vos titres et
-            créer des playlists.
+            {t("aiCard.subtitle")}
           </p>
         </div>
 
@@ -390,15 +392,18 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
       {/* Provider Selector */}
       <div className="mt-3 flex flex-col gap-1.5">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-          Fournisseur
+          {t("aiCard.providerLabel")}
         </span>
         <div
           role="group"
-          aria-label="Fournisseur Assistant IA"
+          aria-label={t("aiCard.providerAria")}
           className="grid grid-cols-2 gap-1 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1 sm:grid-cols-4"
         >
           {PROVIDER_OPTIONS.map((option, idx) => {
             const isSelected = config.provider === option.id;
+            const optionLabel = option.labelKey
+              ? t(option.labelKey)
+              : (option.staticLabel ?? "");
             const tooltipId = `ai-provider-tooltip-${option.id}`;
             const tooltipAlignClass =
               idx === 0
@@ -419,21 +424,21 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
                       : "text-secondary hover:text-primary"
                   }`}
                 >
-                  {option.label}
+                  {optionLabel}
                 </button>
                 <span
                   id={tooltipId}
                   role="tooltip"
                   className={`modal-surface-solid pointer-events-none absolute bottom-full z-40 mb-2 w-60 rounded-[12px] px-3 py-2 text-left text-[11px] font-normal leading-snug text-primary opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 ${tooltipAlignClass}`}
                 >
-                  {option.tooltip}
+                  {t(option.tooltipKey)}
                 </span>
               </div>
             );
           })}
         </div>
         <p className="text-[11.5px] leading-relaxed text-secondary">
-          {providerMeta.hint}
+          {t(providerMeta.hintKey)}
         </p>
       </div>
 
@@ -444,7 +449,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             htmlFor="ai-base-url-input"
             className="text-[11px] font-semibold uppercase tracking-wider text-muted"
           >
-            URL du serveur
+            {t("aiCard.serverUrlLabel")}
           </label>
           <input
             id="ai-base-url-input"
@@ -468,11 +473,13 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
               htmlFor="ai-model-input"
               className="text-[11px] font-semibold uppercase tracking-wider text-muted"
             >
-              Modèle
+              {t("aiCard.modelLabel")}
             </label>
             {detectedModels.length > 0 && (
               <span className="numeric-tabular text-[10.5px] font-medium text-secondary">
-                {formatModelCount(detectedModels.length)} disponibles
+                {t("aiCard.modelsAvailable", {
+                  models: formatModelCount(detectedModels.length),
+                })}
               </span>
             )}
           </div>
@@ -492,8 +499,8 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
               >
                 <option value="">
                   {config.provider === "lm_studio"
-                    ? "Auto-détection (premier modèle chargé)"
-                    : "Sélectionner un modèle…"}
+                    ? t("aiCard.autoDetectModel")
+                    : t("aiCard.selectModel")}
                 </option>
                 {detectedModels.map((modelId) => (
                   <option key={modelId} value={modelId}>
@@ -511,7 +518,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
                 setConfig((prev) => ({ ...prev, model: e.target.value }))
               }
               onBlur={() => void persistConfig(config, { silent: true })}
-              placeholder={providerMeta.modelPlaceholder}
+              placeholder={t(providerMeta.modelPlaceholderKey)}
               autoComplete="off"
               spellCheck={false}
               className="w-full rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 font-mono text-[12px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
@@ -529,7 +536,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
               className="flex items-center gap-1.5 text-[12px] font-semibold text-primary"
             >
               <KeyRound className="text-semantic-info h-3.5 w-3.5 shrink-0" />
-              <span>Clé API {providerMeta.label}</span>
+              <span>{t("aiCard.apiKeyLabel", { provider: providerLabel })}</span>
             </label>
             <span
               className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
@@ -538,7 +545,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
                   : "border-[var(--content-border)] bg-[var(--content-bg)] text-muted"
               }`}
             >
-              {hasApiKey ? "Clé enregistrée" : "Aucune clé"}
+              {hasApiKey ? t("aiCard.statusKeySaved") : t("aiCard.noKey")}
             </span>
           </div>
 
@@ -551,8 +558,8 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
                 onChange={(e) => setApiKeyDraft(e.target.value)}
                 placeholder={
                   hasApiKey
-                    ? "Saisir une nouvelle clé pour remplacer celle du coffre-fort…"
-                    : "Coller votre clé API (stockée dans keyring)…"
+                    ? t("aiCard.apiKeyReplacePlaceholder")
+                    : t("aiCard.apiKeyNewPlaceholder")
                 }
                 autoComplete="off"
                 spellCheck={false}
@@ -562,7 +569,9 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
                 type="button"
                 onClick={() => setShowApiKey((prev) => !prev)}
                 aria-label={
-                  showApiKey ? "Masquer la clé API" : "Afficher la clé API"
+                  showApiKey
+                    ? t("aiCard.hideKeyAria")
+                    : t("aiCard.showKeyAria")
                 }
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer text-muted transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
               >
@@ -585,7 +594,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
               ) : (
                 <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
               )}
-              <span>{hasApiKey ? "Remplacer" : "Enregistrer"}</span>
+              <span>{hasApiKey ? t("common.replace") : t("common.save")}</span>
             </button>
 
             {hasApiKey && (
@@ -596,18 +605,19 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
                 className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-[12px] font-medium text-secondary transition-colors hover:text-rose-400 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Supprimer</span>
+                <span>{t("common.delete")}</span>
               </button>
             )}
           </div>
 
           <p className="text-[11px] leading-relaxed text-muted">
-            Stockée exclusivement dans{" "}
+            {t("aiCard.storageNoteBefore")}
             <strong className="font-medium text-secondary">
               {storageBackend}
-            </strong>{" "}
-            (jamais écrite dans <code className="text-secondary">ai_config.json</code>{" "}
-            ni dans le navigateur).
+            </strong>
+            {t("aiCard.storageNoteMid")}
+            <code className="text-secondary">ai_config.json</code>
+            {t("aiCard.storageNoteAfter")}
           </p>
         </div>
       )}
@@ -627,7 +637,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
               <PlugZap className="h-3.5 w-3.5" strokeWidth={2} />
             )}
             <span>
-              {isTesting ? "Test en cours…" : "Tester la connexion"}
+              {isTesting ? t("aiCard.testing") : t("aiCard.testConnection")}
             </span>
           </button>
 
@@ -642,7 +652,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             ) : (
               <Check className="h-3.5 w-3.5 text-sky-400" strokeWidth={2.1} />
             )}
-            <span>Enregistrer</span>
+            <span>{t("common.save")}</span>
           </button>
         </div>
 
@@ -652,12 +662,12 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             aria-describedby="ai-context-max-tooltip"
             className="inline-flex cursor-help items-center gap-1 rounded-[6px] text-[11px] font-medium text-muted transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
           >
-            <span>Contexte max</span>
+            <span>{t("aiCard.contextMaxLabel")}</span>
             <HelpCircle className="h-3.5 w-3.5 shrink-0 opacity-75" />
           </span>
           <div
             role="group"
-            aria-label="Nombre maximal de pistes envoyées à l'IA"
+            aria-label={t("aiCard.contextMaxAria")}
             aria-describedby="ai-context-max-tooltip"
             className="flex items-center gap-0.5 rounded-[10px] border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
           >
@@ -688,7 +698,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             role="tooltip"
             className="modal-surface-solid pointer-events-none absolute bottom-full right-0 z-40 mb-2 w-72 rounded-[12px] px-3 py-2 text-left text-[11px] font-normal leading-snug text-primary opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
           >
-            {CONTEXT_MAX_TOOLTIP}
+            {t("aiCard.contextMaxTooltip")}
           </span>
         </div>
       </div>
@@ -706,7 +716,16 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           )}
           <div className="min-w-0 flex-1">
-            <p className="numeric-tabular">{testResult.message}</p>
+            <p className="numeric-tabular">
+              {testResult.ok && testResult.models.length > 0
+                ? tp(
+                    "aiCard.connectedBanner.one",
+                    "aiCard.connectedBanner.other",
+                    testResult.models.length,
+                    { ms: testResult.latencyMs },
+                  )
+                : localizeBackendMessage(testResult.message, language)}
+            </p>
           </div>
         </div>
       )}
@@ -728,9 +747,7 @@ export function AiAssistantCard({ storageBackend }: AiAssistantCardProps) {
       )}
 
       <p className="mt-3 text-[11px] leading-relaxed text-muted">
-        TagCrate guide le modèle sur votre index bibliothèque vérifié (IDs
-        stricts) et demande toujours votre validation avant de créer une
-        playlist.
+        {t("aiCard.footerNote")}
       </p>
     </div>
   );

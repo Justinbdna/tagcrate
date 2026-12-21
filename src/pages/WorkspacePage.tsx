@@ -20,6 +20,8 @@ import {
   type ToastPayload,
 } from "../components/ui/ToastNotification";
 import { useAppHealth } from "../hooks/useAppHealth";
+import { useI18n, useOnLanguageChange } from "../hooks/useI18n";
+import { localizeBackendMessage } from "../i18n";
 import { usePlaylists, toPlaylistTrackInput } from "../hooks/usePlaylists";
 import { useTheme } from "../hooks/useTheme";
 import { useTrackLibrary } from "../hooks/useTrackLibrary";
@@ -78,6 +80,7 @@ const VALID_EXPORT_FORMATS: ReadonlySet<ExportFormatMode> = new Set([
 ]);
 
 export function WorkspacePage() {
+  const { language, t, tp } = useI18n();
   const [activeView, setActiveView] = useState<AppView>("library");
   const [exportMode, setExportMode] = useState<ExportMode>("dynamic");
   const [customExportDir, setCustomExportDirState] = useState<string | null>(
@@ -144,6 +147,7 @@ export function WorkspacePage() {
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
   const [isTogglingMcp, setIsTogglingMcp] = useState(false);
   const [mcpError, setMcpError] = useState<string | null>(null);
+  useOnLanguageChange(() => setMcpError(null));
 
   const setToolInstalling = useCallback(
     (tool: DependencyTool, value: boolean) => {
@@ -249,10 +253,10 @@ export function WorkspacePage() {
         await refreshDependencyUpdates();
         if (!options?.silentToast) {
           const label = tool === "ffmpeg" ? "FFmpeg" : "yt-dlp";
-          const versionText = updated.version ? ` v${updated.version}` : "";
+          const version = updated.version ? ` v${updated.version}` : "";
           setToast({
             id: Date.now(),
-            message: `${label}${versionText} installé localement`,
+            message: t("workspace.depInstalled", { label, version }),
           });
         }
         return true;
@@ -262,14 +266,14 @@ export function WorkspacePage() {
             ? err.message
             : typeof err === "string"
               ? err
-              : `Échec de l'installation de ${tool}.`;
+              : t("workspace.depInstallFailed", { tool });
         setDepsError(msg);
         return false;
       } finally {
         setToolInstalling(tool, false);
       }
     },
-    [refreshRuntimeDependencies, refreshDependencyUpdates, setToolInstalling],
+    [refreshRuntimeDependencies, refreshDependencyUpdates, setToolInstalling, t],
   );
 
   const handleRemoveManagedDependency = useCallback(
@@ -287,8 +291,8 @@ export function WorkspacePage() {
           id: Date.now(),
           message:
             nextStatus.source === "system"
-              ? `${label} intégré supprimé — retour sur la version système`
-              : `${label} intégré supprimé`,
+              ? t("workspace.depRemovedFallback", { label })
+              : t("workspace.depRemoved", { label }),
         });
       } catch (err) {
         const msg =
@@ -296,11 +300,11 @@ export function WorkspacePage() {
             ? err.message
             : typeof err === "string"
               ? err
-              : `Impossible de supprimer ${tool}.`;
+              : t("workspace.depRemoveFailed", { tool });
         setDepsError(msg);
       }
     },
-    [refreshRuntimeDependencies, refreshDependencyUpdates],
+    [refreshRuntimeDependencies, refreshDependencyUpdates, t],
   );
 
   const handleInstallMissingDependencies = useCallback(async () => {
@@ -330,11 +334,14 @@ export function WorkspacePage() {
         id: Date.now(),
         message:
           toInstall.length > 1
-            ? "FFmpeg et yt-dlp installés — TagCrate est prêt"
-            : `${toInstall[0] === "ffmpeg" ? "FFmpeg" : "yt-dlp"} installé localement`,
+            ? t("workspace.depsAllInstalled")
+            : t("workspace.depInstalled", {
+                label: toInstall[0] === "ffmpeg" ? "FFmpeg" : "yt-dlp",
+                version: "",
+              }),
       });
     }
-  }, [depsStatus, handleInstallDependency, refreshRuntimeDependencies]);
+  }, [depsStatus, handleInstallDependency, refreshRuntimeDependencies, t]);
 
   const handleDismissWelcomeDepsLater = useCallback(() => {
     setWelcomeDepsDismissed(true);
@@ -437,14 +444,14 @@ export function WorkspacePage() {
       if (!active) return;
       const msg =
         evt.reason === "created"
-          ? "Nouvelle playlist créée via MCP"
+          ? t("workspace.mcpPlaylistCreated")
           : evt.reason === "reordered"
-            ? "Ordre d'une playlist mis à jour via MCP"
-            : "Playlist mise à jour via MCP";
+            ? t("workspace.mcpPlaylistReordered")
+            : t("workspace.mcpPlaylistUpdated");
       setToast({
         id: Date.now(),
         message: msg,
-        actionLabel: "Voir",
+        actionLabel: t("common.view"),
         onAction: () => {
           playlistsState.setSelectedPlaylistId(evt.playlistId);
           setActiveView("playlists");
@@ -462,7 +469,7 @@ export function WorkspacePage() {
       if (unlistenMcp) unlistenMcp();
       if (unlistenPlaylists) unlistenPlaylists();
     };
-  }, [playlistsState.setSelectedPlaylistId]);
+  }, [playlistsState.setSelectedPlaylistId, t]);
 
   // Synchronisation automatique et non bloquante de la bibliothèque vers l'index MCP
   useEffect(() => {
@@ -488,12 +495,12 @@ export function WorkspacePage() {
           const next = await startMcpServer();
           setMcpStatus(next);
           showToast(
-            `Serveur MCP démarré sur 127.0.0.1:${next.port ?? 47832}`,
+            t("workspace.mcpStarted", { port: next.port ?? 47832 }),
           );
         } else {
           const next = await stopMcpServer();
           setMcpStatus(next);
-          showToast("Serveur MCP arrêté");
+          showToast(t("workspace.mcpStopped"));
         }
       } catch (err) {
         const msg =
@@ -501,13 +508,13 @@ export function WorkspacePage() {
             ? err.message
             : typeof err === "string"
               ? err
-              : "Impossible de modifier l'état du serveur MCP.";
+              : t("workspace.mcpToggleError");
         setMcpError(msg);
       } finally {
         setIsTogglingMcp(false);
       }
     },
-    [isTogglingMcp, library.tracks, showToast],
+    [isTogglingMcp, library.tracks, showToast, t],
   );
 
   const handleDisconnectMcpClient = useCallback(
@@ -517,18 +524,18 @@ export function WorkspacePage() {
       try {
         const next = await disconnectMcpClient(sessionId);
         setMcpStatus(next);
-        showToast("Client MCP déconnecté");
+        showToast(t("workspace.mcpClientDisconnected"));
       } catch (err) {
         const msg =
           err instanceof Error
             ? err.message
             : typeof err === "string"
               ? err
-              : "Impossible de déconnecter le client MCP.";
+              : t("workspace.mcpClientDisconnectError");
         setMcpError(msg);
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const handleCopyMcpConfig = useCallback(
@@ -536,16 +543,16 @@ export function WorkspacePage() {
       if (navigator.clipboard?.writeText) {
         void navigator.clipboard
           .writeText(snippet)
-          .then(() => showToast("Configuration MCP copiée dans le presse-papiers"))
-          .catch(() => setMcpError("Impossible de copier dans le presse-papiers."));
+          .then(() => showToast(t("workspace.mcpCopied")))
+          .catch(() => setMcpError(t("workspace.mcpCopyError")));
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const buildExportToastAction = useCallback(
     (completedCount: number, lastExportedPath?: string) => ({
-      actionLabel: "Voir",
+      actionLabel: t("common.view"),
       onAction: () => {
         if (completedCount === 1 && lastExportedPath) {
           void library.revealExportedFile(lastExportedPath);
@@ -554,7 +561,7 @@ export function WorkspacePage() {
         }
       },
     }),
-    [library.openExportFolder, library.revealExportedFile],
+    [library.openExportFolder, library.revealExportedFile, t],
   );
 
   const handlePickExportDir = useCallback(async () => {
@@ -563,17 +570,17 @@ export function WorkspacePage() {
       const picked = await openExportDirectoryDialog();
       if (picked) {
         setCustomExportDir(picked);
-        showToast("Dossier d'export mis à jour");
+        showToast(t("workspace.exportDirUpdated"));
       }
     } catch {
       // Ignore canceled dialog
     }
-  }, [setCustomExportDir, showToast]);
+  }, [setCustomExportDir, showToast, t]);
 
   const handleResetExportDir = useCallback(() => {
     setCustomExportDir(null);
-    showToast("Dossier d'export réinitialisé par défaut");
-  }, [setCustomExportDir, showToast]);
+    showToast(t("workspace.exportDirReset"));
+  }, [setCustomExportDir, showToast, t]);
 
   const handleLookupTrack = useCallback(
     (id: string) => {
@@ -624,7 +631,11 @@ export function WorkspacePage() {
       const summary = await library.startBatchPipeline(exportMode, options);
       if (summary && !summary.interruptedByNetwork && summary.completedCount > 0) {
         showToast(
-          `Export terminé — ${summary.completedCount} piste${summary.completedCount > 1 ? "s" : ""} exportée${summary.completedCount > 1 ? "s" : ""}`,
+          tp(
+            "workspace.exportDone.one",
+            "workspace.exportDone.other",
+            summary.completedCount,
+          ),
           buildExportToastAction(
             summary.completedCount,
             summary.lastExportedPath,
@@ -637,20 +648,21 @@ export function WorkspacePage() {
       exportMode,
       library.startBatchPipeline,
       showToast,
+      tp,
     ],
   );
 
   const handleResumeSession = useCallback(async () => {
     const resumed = await library.resumePreviousSession();
     if (resumed) {
-      showToast("Session précédente restaurée");
+      showToast(t("workspace.sessionRestored"));
     }
-  }, [library.resumePreviousSession, showToast]);
+  }, [library.resumePreviousSession, showToast, t]);
 
   const handleStartNewSession = useCallback(async () => {
     await library.startNewSession();
-    showToast("Nouvelle session démarrée");
-  }, [library.startNewSession, showToast]);
+    showToast(t("workspace.newSessionStarted"));
+  }, [library.startNewSession, showToast, t]);
 
   const handleRetryInterruptedBatch = useCallback(async () => {
     const summary = await library.retryInterruptedBatch();
@@ -661,20 +673,28 @@ export function WorkspacePage() {
       summary.completedCount > 0
     ) {
       showToast(
-        `Export terminé — ${summary.completedCount} piste${summary.completedCount > 1 ? "s" : ""} exportée${summary.completedCount > 1 ? "s" : ""}`,
+        tp(
+          "workspace.exportDone.one",
+          "workspace.exportDone.other",
+          summary.completedCount,
+        ),
         buildExportToastAction(
           summary.completedCount,
           summary.lastExportedPath,
         ),
       );
     }
-  }, [buildExportToastAction, library.retryInterruptedBatch, showToast]);
+  }, [buildExportToastAction, library.retryInterruptedBatch, showToast, tp]);
 
   const handleExportReadyFromInterruption = useCallback(async () => {
     const summary = await library.exportReadyTracksFromInterruption();
     if (summary && summary.completedCount > 0) {
       showToast(
-        `Export partiel terminé — ${summary.completedCount} piste${summary.completedCount > 1 ? "s" : ""} exportée${summary.completedCount > 1 ? "s" : ""}`,
+        tp(
+          "workspace.partialExportDone.one",
+          "workspace.partialExportDone.other",
+          summary.completedCount,
+        ),
         buildExportToastAction(
           summary.completedCount,
           summary.lastExportedPath,
@@ -685,28 +705,29 @@ export function WorkspacePage() {
     buildExportToastAction,
     library.exportReadyTracksFromInterruption,
     showToast,
+    tp,
   ]);
 
   const handleTrackValidatedFromReview = useCallback(
     (trackId: string, metadata: TrackMetadata, localArtworkPath?: string) => {
-      const wasInReviewQueue = reviewTracks.some((t) => t.id === trackId);
-      const remainingList = reviewTracks.filter((t) => t.id !== trackId);
+      const wasInReviewQueue = reviewTracks.some((item) => item.id === trackId);
+      const remainingList = reviewTracks.filter((item) => item.id !== trackId);
       library.validateTrackFromReview(trackId, metadata, localArtworkPath);
 
       if (!wasInReviewQueue) {
         setSelectedReviewTrackId(null);
         setActiveView("library");
-        showToast("Tags mis à jour — piste prête à exporter");
+        showToast(t("workspace.tagsUpdatedReady"));
       } else if (remainingList.length > 0) {
         setSelectedReviewTrackId(remainingList[0].id);
-        showToast("Tags validés — piste prête à exporter");
+        showToast(t("workspace.tagsValidatedReady"));
       } else {
         setSelectedReviewTrackId(null);
         setActiveView("library");
         showToast(
           library.isRunningBatch
-            ? "Tags validés — analyse du lot en cours…"
-            : "File de révision terminée — pistes prêtes à exporter",
+            ? t("workspace.tagsValidatedBatch")
+            : t("workspace.reviewDoneReady"),
         );
       }
     },
@@ -715,13 +736,14 @@ export function WorkspacePage() {
       library.validateTrackFromReview,
       reviewTracks,
       showToast,
+      t,
     ],
   );
 
   const handleTrackResolvedFromReview = useCallback(
     (trackId: string, result: ManualExportResult, localArtworkPath?: string) => {
-      const wasInReviewQueue = reviewTracks.some((t) => t.id === trackId);
-      const remainingList = reviewTracks.filter((t) => t.id !== trackId);
+      const wasInReviewQueue = reviewTracks.some((item) => item.id === trackId);
+      const remainingList = reviewTracks.filter((item) => item.id !== trackId);
       library.resolveTrackFromReview(trackId, result, localArtworkPath);
 
       const revealAction = buildExportToastAction(1, result.exportedPath);
@@ -730,17 +752,17 @@ export function WorkspacePage() {
         setActiveView("library");
         showToast(
           library.isRunningBatch
-            ? "Export terminé — analyse du lot en cours…"
-            : "File de révision terminée — toutes les pistes sont exportées",
+            ? t("workspace.exportDoneBatch")
+            : t("workspace.reviewDoneAllExported"),
           revealAction,
         );
       } else if (!wasInReviewQueue) {
         setSelectedReviewTrackId(null);
         setActiveView("library");
-        showToast("Export terminé — 1 piste exportée", revealAction);
+        showToast(t("workspace.exportDoneSingle"), revealAction);
       } else {
         setSelectedReviewTrackId(remainingList[0].id);
-        showToast("Export terminé — 1 piste exportée", revealAction);
+        showToast(t("workspace.exportDoneSingle"), revealAction);
       }
     },
     [
@@ -749,31 +771,32 @@ export function WorkspacePage() {
       library.resolveTrackFromReview,
       reviewTracks,
       showToast,
+      t,
     ],
   );
 
   const handleKeepDuplicateTrack = useCallback(
     (_keepId: string, dropId: string, keptLabel: string) => {
       library.removeTracks([dropId]);
-      showToast(`${keptLabel} conservée — doublon retiré de la file`);
+      showToast(t("workspace.dupKeptSingle", { label: keptLabel }));
     },
-    [library.removeTracks, showToast],
+    [library.removeTracks, showToast, t],
   );
 
   const handleKeepBothDuplicates = useCallback(
     (idA: string, idB: string) => {
       library.dismissDuplicatePair(idA, idB);
-      showToast("Les deux versions ont été conservées dans la file");
+      showToast(t("workspace.dupKeptBoth"));
     },
-    [library.dismissDuplicatePair, showToast],
+    [library.dismissDuplicatePair, showToast, t],
   );
 
   const handleDeleteBothDuplicates = useCallback(
     (idA: string, idB: string) => {
       library.removeTracks([idA, idB]);
-      showToast("Les deux pistes ont été retirées de la file");
+      showToast(t("workspace.dupDeletedBoth"));
     },
-    [library.removeTracks, showToast],
+    [library.removeTracks, showToast, t],
   );
 
   const handleKeepSelectedDuplicates = useCallback(
@@ -784,34 +807,38 @@ export function WorkspacePage() {
       if (keepIds.length >= 2) {
         library.dismissDuplicateGroup(keepIds);
       }
-      const keptLabel = `${keepIds.length} piste${keepIds.length > 1 ? "s" : ""} conservée${keepIds.length > 1 ? "s" : ""}`;
+      const keptLabel = tp(
+        "workspace.dupKeptSelection.one",
+        "workspace.dupKeptSelection.other",
+        keepIds.length,
+      );
       const droppedLabel =
         dropIds.length > 0
-          ? ` — ${dropIds.length} retirée${dropIds.length > 1 ? "s" : ""} de la file`
+          ? tp(
+              "workspace.dupDroppedSuffix.one",
+              "workspace.dupDroppedSuffix.other",
+              dropIds.length,
+            )
           : "";
       showToast(`${keptLabel}${droppedLabel}`);
     },
-    [library.dismissDuplicateGroup, library.removeTracks, showToast],
+    [library.dismissDuplicateGroup, library.removeTracks, showToast, tp],
   );
 
   const handleKeepAllDuplicates = useCallback(
     (trackIds: string[]) => {
       library.dismissDuplicateGroup(trackIds);
-      showToast(
-        `Les ${trackIds.length} versions ont été conservées dans la file`,
-      );
+      showToast(t("workspace.dupKeptAll", { count: trackIds.length }));
     },
-    [library.dismissDuplicateGroup, showToast],
+    [library.dismissDuplicateGroup, showToast, t],
   );
 
   const handleDeleteAllDuplicates = useCallback(
     (trackIds: string[]) => {
       library.removeTracks(trackIds);
-      showToast(
-        `Les ${trackIds.length} pistes ont été retirées de la file`,
-      );
+      showToast(t("workspace.dupDeletedAll", { count: trackIds.length }));
     },
-    [library.removeTracks, showToast],
+    [library.removeTracks, showToast, t],
   );
 
   const handleAddTracksToPlaylist = useCallback(
@@ -820,12 +847,17 @@ export function WorkspacePage() {
       const res = await playlistsState.addTracksToPlaylist(playlistId, inputs);
       if (!res) return;
       if (res.addedCount === 0) {
-        showToast(`Déjà présent dans « ${res.playlist.name} »`);
+        showToast(t("workspace.alreadyInPlaylist", { name: res.playlist.name }));
       } else {
         showToast(
-          `${res.addedCount} piste${res.addedCount > 1 ? "s" : ""} ajoutée${res.addedCount > 1 ? "s" : ""} à « ${res.playlist.name} »`,
+          tp(
+            "workspace.addedToPlaylist.one",
+            "workspace.addedToPlaylist.other",
+            res.addedCount,
+            { name: res.playlist.name },
+          ),
           {
-            actionLabel: "Voir",
+            actionLabel: t("common.view"),
             onAction: () => {
               playlistsState.setSelectedPlaylistId(res.playlist.id);
               setActiveView("playlists");
@@ -834,7 +866,13 @@ export function WorkspacePage() {
         );
       }
     },
-    [playlistsState.addTracksToPlaylist, playlistsState.setSelectedPlaylistId, showToast],
+    [
+      playlistsState.addTracksToPlaylist,
+      playlistsState.setSelectedPlaylistId,
+      showToast,
+      t,
+      tp,
+    ],
   );
 
   const handleCreatePlaylistAndAddTracks = useCallback(
@@ -846,10 +884,13 @@ export function WorkspacePage() {
       const count = res?.addedCount ?? 0;
       showToast(
         count > 0
-          ? `Playlist « ${created.name} » créée (${count} piste${count > 1 ? "s" : ""})`
-          : `Playlist « ${created.name} » créée`,
+          ? t("workspace.playlistCreatedWithTracks", {
+              name: created.name,
+              tracks: tp("common.trackCount.one", "common.trackCount.other", count),
+            })
+          : t("workspace.playlistCreated", { name: created.name }),
         {
-          actionLabel: "Voir",
+          actionLabel: t("common.view"),
           onAction: () => {
             playlistsState.setSelectedPlaylistId(created.id);
             setActiveView("playlists");
@@ -862,6 +903,8 @@ export function WorkspacePage() {
       playlistsState.createPlaylist,
       playlistsState.setSelectedPlaylistId,
       showToast,
+      t,
+      tp,
     ],
   );
 
@@ -882,11 +925,13 @@ export function WorkspacePage() {
       );
       if (ok) {
         showToast(
-          `Piste ${copy ? "copiée" : "déplacée"} vers « ${created.name} »`,
+          copy
+            ? t("workspace.trackCopiedToPlaylist", { name: created.name })
+            : t("workspace.trackMovedToPlaylist", { name: created.name }),
         );
       }
     },
-    [playlistsState.createPlaylist, playlistsState.transferTrack, showToast],
+    [playlistsState.createPlaylist, playlistsState.transferTrack, showToast, t],
   );
 
   const handleExportPlaylistM3u8 = useCallback(
@@ -912,12 +957,19 @@ export function WorkspacePage() {
       });
       if (!res) return;
       const modeLabel =
-        res.mode === "psp_relative" ? "PSP / relatif" : "iTunes / Musique";
+        res.mode === "psp_relative"
+          ? t("workspace.m3u8ModePsp")
+          : t("workspace.m3u8ModeItunes");
       showToast(
-        `${res.exportedFiles.length} fichier${res.exportedFiles.length > 1 ? "s" : ""} .m3u8 exporté${res.exportedFiles.length > 1 ? "s" : ""} (${modeLabel})`,
+        tp(
+          "workspace.m3u8Exported.one",
+          "workspace.m3u8Exported.other",
+          res.exportedFiles.length,
+          { mode: modeLabel },
+        ),
         res.exportedFiles[0]
           ? {
-              actionLabel: "Voir",
+              actionLabel: t("common.view"),
               onAction: () => {
                 void revealInFileManager(res.exportedFiles[0]!);
               },
@@ -925,7 +977,7 @@ export function WorkspacePage() {
           : undefined,
       );
     },
-    [customExportDir, playlistsState.exportM3u8, showToast],
+    [customExportDir, playlistsState.exportM3u8, showToast, t, tp],
   );
 
   const handleExportLibraryIndex = useCallback(
@@ -937,16 +989,23 @@ export function WorkspacePage() {
       });
       if (!res) return;
       showToast(
-        `Index ${format.toUpperCase()} exporté (${res.entryCount} piste${res.entryCount > 1 ? "s" : ""})`,
+        t("workspace.indexExported", {
+          format: format.toUpperCase(),
+          tracks: tp(
+            "common.trackCount.one",
+            "common.trackCount.other",
+            res.entryCount,
+          ),
+        }),
         {
-          actionLabel: "Voir",
+          actionLabel: t("common.view"),
           onAction: () => {
             void revealInFileManager(res.filePath);
           },
         },
       );
     },
-    [customExportDir, library.tracks, playlistsState.exportIndex, showToast],
+    [customExportDir, library.tracks, playlistsState.exportIndex, showToast, t, tp],
   );
 
   const hasMissingEssentialDep =
@@ -1039,12 +1098,12 @@ export function WorkspacePage() {
           <div className="modal-surface text-semantic-danger flex shrink-0 items-center justify-between gap-3 rounded-[16px] border-rose-500/35 px-4 py-2.5 text-[12.5px] font-medium">
             <span className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{library.errorMessage}</span>
+              <span>{localizeBackendMessage(library.errorMessage, language)}</span>
             </span>
             <button
               type="button"
               onClick={library.clearError}
-              aria-label="Fermer l'alerte"
+              aria-label={t("workspace.closeAlertAria")}
               className="cursor-pointer rounded-full p-1 hover:bg-black/10 dark:hover:bg-white/10"
             >
               <X className="h-3.5 w-3.5" />
@@ -1061,7 +1120,7 @@ export function WorkspacePage() {
             <button
               type="button"
               onClick={playlistsState.clearError}
-              aria-label="Fermer l'alerte playlist"
+              aria-label={t("workspace.closePlaylistAlertAria")}
               className="cursor-pointer rounded-full p-1 hover:bg-black/10 dark:hover:bg-white/10"
             >
               <X className="h-3.5 w-3.5" />
@@ -1136,12 +1195,18 @@ export function WorkspacePage() {
             onSelectPlaylist={playlistsState.setSelectedPlaylistId}
             onCreatePlaylist={async (name) => {
               const created = await playlistsState.createPlaylist(name);
-              if (created) showToast(`Playlist « ${created.name} » créée`);
+              if (created)
+                showToast(
+                  t("workspace.playlistCreated", { name: created.name }),
+                );
               return created;
             }}
             onRenamePlaylist={async (id, name) => {
               const updated = await playlistsState.renamePlaylist(id, name);
-              if (updated) showToast(`Playlist renommée en « ${updated.name} »`);
+              if (updated)
+                showToast(
+                  t("workspace.playlistRenamed", { name: updated.name }),
+                );
               return updated;
             }}
             onUpdatePlaylistDetails={async (id, name, description) => {
@@ -1150,7 +1215,10 @@ export function WorkspacePage() {
                 name,
                 description,
               );
-              if (updated) showToast(`Playlist « ${updated.name} » mise à jour`);
+              if (updated)
+                showToast(
+                  t("workspace.playlistUpdated", { name: updated.name }),
+                );
               return updated;
             }}
             onSetPlaylistCover={async (id, sourceImagePath) => {
@@ -1158,17 +1226,17 @@ export function WorkspacePage() {
                 id,
                 sourceImagePath,
               );
-              if (updated) showToast("Photo de couverture enregistrée");
+              if (updated) showToast(t("workspace.playlistCoverSaved"));
               return updated;
             }}
             onClearPlaylistCover={async (id) => {
               const updated = await playlistsState.clearPlaylistCover(id);
-              if (updated) showToast("Pochette automatique restaurée");
+              if (updated) showToast(t("workspace.playlistCoverReset"));
               return updated;
             }}
             onDeletePlaylist={async (id) => {
               const ok = await playlistsState.deletePlaylist(id);
-              if (ok) showToast("Playlist supprimée");
+              if (ok) showToast(t("workspace.playlistDeleted"));
               return ok;
             }}
             onReorderPlaylists={playlistsState.reorderPlaylists}
@@ -1184,9 +1252,11 @@ export function WorkspacePage() {
               if (ok) {
                 const targetName =
                   playlistsState.playlists.find((p) => p.id === dst)?.name ??
-                  "la playlist";
+                  t("workspace.playlistFallbackName");
                 showToast(
-                  `Piste ${copy ? "copiée" : "déplacée"} vers « ${targetName} »`,
+                  copy
+                    ? t("workspace.trackCopiedToPlaylist", { name: targetName })
+                    : t("workspace.trackMovedToPlaylist", { name: targetName }),
                 );
               }
               return ok;
@@ -1206,7 +1276,14 @@ export function WorkspacePage() {
               playlistsState.setSelectedPlaylistId(created.id);
               const count = added?.addedCount ?? tracks.length;
               showToast(
-                `Playlist IA « ${created.name} » créée (${count} piste${count > 1 ? "s" : ""})`,
+                t("workspace.aiPlaylistCreated", {
+                  name: created.name,
+                  tracks: tp(
+                    "common.trackCount.one",
+                    "common.trackCount.other",
+                    count,
+                  ),
+                }),
               );
               return true;
             }}

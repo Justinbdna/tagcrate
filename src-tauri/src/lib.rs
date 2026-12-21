@@ -1577,6 +1577,7 @@ async fn ai_generate_playlist_proposal(
     mcp_state: tauri::State<'_, mcp::McpRuntimeState>,
     prompt: String,
     config: Option<ai::AiConfig>,
+    ui_language: Option<String>,
 ) -> Result<ai::AiPlaylistProposal, String> {
     let effective = match config {
         Some(cfg) => cfg,
@@ -1586,7 +1587,7 @@ async fn ai_generate_playlist_proposal(
         }
     };
     let snapshot = mcp_state.snapshot_tracks();
-    ai::generate_playlist_proposal(&effective, &prompt, &snapshot).await
+    ai::generate_playlist_proposal(&effective, &prompt, &snapshot, ui_language.as_deref()).await
 }
 
 #[tauri::command]

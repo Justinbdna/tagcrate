@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FolderOpen,
   FolderTree,
+  Globe,
   HelpCircle,
   Info,
   KeyRound,
@@ -32,9 +33,11 @@ import {
   Wrench,
 } from "lucide-react";
 import { useAudioSettings } from "../../hooks/useAudioSettings";
+import { useI18n } from "../../hooks/useI18n";
+import { localizeBackendMessage } from "../../i18n";
+import type { TranslationKey } from "../../i18n";
 import {
   formatAudioVolumeLabel,
-  getAudioVolumeIconLevel,
   getEffectiveAudioVolume,
 } from "../../utils/audioSettings";
 import {
@@ -143,71 +146,71 @@ function isRemoteVersionStrictlyNewer(
 
 const AUDIO_FORMAT_OPTIONS: ReadonlyArray<{
   id: ExportFormatMode;
-  label: string;
-  title: string;
+  labelKey: TranslationKey;
+  titleKey: TranslationKey;
   pspSupported: boolean;
 }> = [
   {
     id: "passthrough",
-    label: "Original",
-    title: "Conserve le format source sans ré-encodage inutile",
+    labelKey: "settings.hardware.format.passthrough.label",
+    titleKey: "settings.hardware.format.passthrough.title",
     pspSupported: false,
   },
   {
     id: "force_mp3",
-    label: "MP3 320k",
-    title: "MP3 CBR 320 kbps · 44,1 kHz stéréo (qualité maximale)",
+    labelKey: "settings.hardware.format.force_mp3.label",
+    titleKey: "settings.hardware.format.force_mp3.title",
     pspSupported: true,
   },
   {
     id: "mp3_192",
-    label: "MP3 192k",
-    title: "MP3 CBR 192 kbps · 44,1 kHz stéréo (compromis taille / qualité)",
+    labelKey: "settings.hardware.format.mp3_192.label",
+    titleKey: "settings.hardware.format.mp3_192.title",
     pspSupported: true,
   },
   {
     id: "mp3_128",
-    label: "MP3 128k",
-    title: "MP3 CBR 128 kbps · 44,1 kHz stéréo (poids léger pour baladeurs)",
+    labelKey: "settings.hardware.format.mp3_128.label",
+    titleKey: "settings.hardware.format.mp3_128.title",
     pspSupported: true,
   },
   {
     id: "aac_256",
-    label: "AAC 256k (M4A)",
-    title: "AAC-LC 256 kbps en conteneur M4A · 44,1 kHz (Apple / iPod)",
+    labelKey: "settings.hardware.format.aac_256.label",
+    titleKey: "settings.hardware.format.aac_256.title",
     pspSupported: false,
   },
 ];
 
 const HARDWARE_PROFILE_INFO: Record<
   HardwareProfile,
-  { title: string; bullets: string[] }
+  { titleKey: TranslationKey; bulletKeys: TranslationKey[] }
 > = {
   standard: {
-    title: "Standard (Mac / Windows / iPhone / DJ)",
-    bullets: [
-      "Respecte exactement le format audio choisi",
-      "Pochette HD jusqu'à 1000 × 1000 px",
-      "Paroles synchronisées SYLT + USLT + .lrc",
-      "Tags UTF-8 complets (ID3v2.4)",
+    titleKey: "settings.hardware.standard.title",
+    bulletKeys: [
+      "settings.hardware.standard.b1",
+      "settings.hardware.standard.b2",
+      "settings.hardware.standard.b3",
+      "settings.hardware.standard.b4",
     ],
   },
   ipod: {
-    title: "iPod Classic / Nano / Touch",
-    bullets: [
-      "MP3 / M4A (AAC) natifs · FLAC / WAV convertis en MP3 320k",
-      "Pochette JPEG baseline carrée max 500 × 500 px",
-      "Sanitizer FAT32 (sans emojis ni caractères risqués)",
-      "Tags ID3v2.3 stricts (UTF-16 BOM) compatibles iTunes / iPod",
+    titleKey: "settings.hardware.ipod.title",
+    bulletKeys: [
+      "settings.hardware.ipod.b1",
+      "settings.hardware.ipod.b2",
+      "settings.hardware.ipod.b3",
+      "settings.hardware.ipod.b4",
     ],
   },
   psp: {
-    title: "PlayStation Portable (PSP)",
-    bullets: [
-      "Encodage MP3 CBR (320 / 192 / 128 kbps) · 44,1 kHz stéréo",
-      "Pochette JPEG baseline carrée max 500 × 500 px",
-      "Sanitizer ASCII strict (Memory Stick Pro Duo)",
-      "ID3v2.3 strict (UTF-16 BOM) épuré pour XMB (sans .lrc)",
+    titleKey: "settings.hardware.psp.title",
+    bulletKeys: [
+      "settings.hardware.psp.b1",
+      "settings.hardware.psp.b2",
+      "settings.hardware.psp.b3",
+      "settings.hardware.psp.b4",
     ],
   },
 };
@@ -216,25 +219,23 @@ const PROFILE_ORDER: HardwareProfile[] = ["standard", "ipod", "psp"];
 
 const NORMALIZATION_OPTIONS: ReadonlyArray<{
   id: AudioNormalizationMode;
-  label: string;
-  title: string;
+  labelKey: TranslationKey;
+  titleKey: TranslationKey;
 }> = [
   {
     id: "off",
-    label: "Désactivée",
-    title: "Aucune analyse ni modification du volume à l'export (vitesse maximale)",
+    labelKey: "settings.hardware.norm.off.label",
+    titleKey: "settings.hardware.norm.off.title",
   },
   {
     id: "replay_gain",
-    label: "ReplayGain (Tags)",
-    title:
-      "Mesure EBU R128 non destructive et écriture des tags REPLAYGAIN_TRACK_GAIN / PEAK sans ré-encodage",
+    labelKey: "settings.hardware.norm.replay_gain.label",
+    titleKey: "settings.hardware.norm.replay_gain.title",
   },
   {
     id: "loudnorm",
-    label: "Normaliser (LUFS)",
-    title:
-      "Normalisation 2 passes FFmpeg loudnorm (MP3 320k / iPod / PSP) ; bascule en tags ReplayGain en mode Original",
+    labelKey: "settings.hardware.norm.loudnorm.label",
+    titleKey: "settings.hardware.norm.loudnorm.title",
   },
 ];
 
@@ -279,11 +280,13 @@ export function SettingsView({
   onExportLibraryIndex,
   appVersion,
 }: SettingsViewProps) {
+  const { language, locale, setLanguage, t, tp } = useI18n();
   const [geniusKey, setGeniusKey] = useState("");
   const [hasGeniusKey, setHasGeniusKey] = useState(false);
   const [discogsToken, setDiscogsToken] = useState("");
   const [hasDiscogsToken, setHasDiscogsToken] = useState(false);
-  const [storageBackend, setStorageBackend] = useState("Coffre-fort système");
+  const [storageBackendRaw, setStorageBackendRaw] = useState<string | null>(null);
+  const storageBackend = storageBackendRaw || t("settings.apiKeys.systemVault");
   const [showGeniusKey, setShowGeniusKey] = useState(false);
   const [showDiscogsToken, setShowDiscogsToken] = useState(false);
   const [showGeniusGuide, setShowGeniusGuide] = useState(false);
@@ -325,14 +328,14 @@ export function SettingsView({
     muted: audioMuted,
   });
   const audioVolumePercent = Math.round(effectiveAudioVolume * 100);
-  const audioVolumeIconLevel = getAudioVolumeIconLevel({
-    volume: audioVolume,
-    muted: audioMuted,
-  });
-  const audioVolumeLabel = formatAudioVolumeLabel({
-    volume: audioVolume,
-    muted: audioMuted,
-  });
+  const audioVolumeLabel = formatAudioVolumeLabel(
+    {
+      volume: audioVolume,
+      muted: audioMuted,
+    },
+    t("audio.muted"),
+    language === "fr" ? " " : "",
+  );
 
   useEffect(() => {
     return () => {
@@ -363,7 +366,7 @@ export function SettingsView({
         setDiscogsToken(settings.discogsToken);
         setHasDiscogsToken(settings.hasDiscogsToken);
         if (settings.storageBackend || settings.envFilePath) {
-          setStorageBackend(settings.storageBackend || settings.envFilePath);
+          setStorageBackendRaw(settings.storageBackend || settings.envFilePath);
         }
       })
       .catch(() => {
@@ -399,7 +402,7 @@ export function SettingsView({
     if (!isTauriEnvironment()) {
       setSaveFeedback({
         kind: "error",
-        text: "Le stockage sécurisé des clés nécessite l'application desktop Tauri.",
+        text: t("settings.apiKeys.desktopOnly"),
       });
       return;
     }
@@ -411,13 +414,13 @@ export function SettingsView({
       setGeniusKey(updated.geniusApiKey);
       setHasGeniusKey(updated.hasGeniusApiKey);
       if (updated.storageBackend || updated.envFilePath) {
-        setStorageBackend(updated.storageBackend || updated.envFilePath);
+        setStorageBackendRaw(updated.storageBackend || updated.envFilePath);
       }
       setSaveFeedback({
         kind: "success",
         text: updated.hasGeniusApiKey
-          ? "Clé Genius enregistrée de façon sécurisée dans le coffre-fort système."
-          : "Clé Genius supprimée du coffre-fort système.",
+          ? t("settings.apiKeys.geniusSaved")
+          : t("settings.apiKeys.geniusDeleted"),
       });
     } catch (err) {
       setSaveFeedback({
@@ -425,7 +428,7 @@ export function SettingsView({
         text:
           err instanceof Error
             ? err.message
-            : "Impossible d'enregistrer la clé Genius dans le coffre-fort.",
+            : t("settings.apiKeys.geniusError"),
       });
     } finally {
       setIsSavingKeys(false);
@@ -436,7 +439,7 @@ export function SettingsView({
     if (!isTauriEnvironment()) {
       setSaveFeedback({
         kind: "error",
-        text: "Le stockage sécurisé des clés nécessite l'application desktop Tauri.",
+        text: t("settings.apiKeys.desktopOnly"),
       });
       return;
     }
@@ -448,13 +451,13 @@ export function SettingsView({
       setDiscogsToken(updated.discogsToken);
       setHasDiscogsToken(updated.hasDiscogsToken);
       if (updated.storageBackend || updated.envFilePath) {
-        setStorageBackend(updated.storageBackend || updated.envFilePath);
+        setStorageBackendRaw(updated.storageBackend || updated.envFilePath);
       }
       setSaveFeedback({
         kind: "success",
         text: updated.hasDiscogsToken
-          ? "Token Discogs enregistré de façon sécurisée dans le coffre-fort système."
-          : "Token Discogs supprimé du coffre-fort système.",
+          ? t("settings.apiKeys.discogsSaved")
+          : t("settings.apiKeys.discogsDeleted"),
       });
     } catch (err) {
       setSaveFeedback({
@@ -462,7 +465,7 @@ export function SettingsView({
         text:
           err instanceof Error
             ? err.message
-            : "Impossible d'enregistrer le token Discogs dans le coffre-fort.",
+            : t("settings.apiKeys.discogsError"),
       });
     } finally {
       setIsSavingDiscogs(false);
@@ -487,14 +490,14 @@ export function SettingsView({
       <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
           <Sparkles className="h-4 w-4 text-sky-400" />
-          <h3>Apparence Liquid Glass</h3>
+          <h3>{t("settings.appearance.title")}</h3>
         </div>
 
         <div className="mt-3.5 grid gap-3.5 md:grid-cols-2">
           {/* Theme sliding toggle */}
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Thème
+              {t("settings.appearance.theme")}
             </span>
             <div className="relative grid grid-cols-2 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1">
               <span
@@ -515,7 +518,7 @@ export function SettingsView({
                 }`}
               >
                 <Moon className="h-4 w-4 text-sky-400" />
-                <span>Sombre</span>
+                <span>{t("settings.appearance.dark")}</span>
               </button>
               <button
                 type="button"
@@ -527,7 +530,7 @@ export function SettingsView({
                 }`}
               >
                 <Sun className="h-4 w-4 text-amber-400" />
-                <span>Clair</span>
+                <span>{t("settings.appearance.light")}</span>
               </button>
             </div>
           </div>
@@ -535,7 +538,7 @@ export function SettingsView({
           {/* Glass density sliding toggle */}
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Densité du verre
+              {t("settings.appearance.glassDensity")}
             </span>
             <div className="relative grid grid-cols-2 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1">
               <span
@@ -557,7 +560,7 @@ export function SettingsView({
                     : "text-secondary hover:text-primary"
                 }`}
               >
-                <span>Translucide</span>
+                <span>{t("topbar.glassClear")}</span>
               </button>
               <button
                 type="button"
@@ -568,7 +571,7 @@ export function SettingsView({
                     : "text-secondary hover:text-primary"
                 }`}
               >
-                <span>Teinté</span>
+                <span>{t("topbar.glassTinted")}</span>
               </button>
             </div>
           </div>
@@ -577,7 +580,7 @@ export function SettingsView({
         {/* Mode Pro / DJ switch */}
         <div className="mt-3.5 flex flex-col gap-1.5 border-t border-[var(--content-divider)] pt-3.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-            Mode Pro / DJ
+            {t("settings.appearance.proDjTitle")}
           </span>
           <button
             type="button"
@@ -588,10 +591,12 @@ export function SettingsView({
           >
             <div className="min-w-0">
               <p className="text-[12.5px] font-medium text-primary">
-                {proDjMode ? "Activé" : "Désactivé (interface simple)"}
+                {proDjMode
+                  ? t("settings.appearance.proDjOn")
+                  : t("settings.appearance.proDjOff")}
               </p>
               <p className="truncate text-[11px] text-secondary">
-                Normalisation LUFS/ReplayGain, BPM et tonalité (Key)
+                {t("settings.appearance.proDjDesc")}
               </p>
             </div>
             <span
@@ -616,134 +621,118 @@ export function SettingsView({
       <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
-            {audioVolumeIconLevel === "mute" ? (
-              <VolumeX className="h-4 w-4 text-muted" />
-            ) : audioVolumeIconLevel === "low" ? (
-              <Volume1 className="h-4 w-4 text-sky-400" />
-            ) : (
-              <Volume2 className="h-4 w-4 text-sky-400" />
-            )}
-            <h3>Volume</h3>
+            <Volume2 className="h-4 w-4 text-sky-400" />
+            <h3>{t("settings.volume.title")}</h3>
           </div>
           <span
             className={`numeric-tabular min-w-[3.5rem] text-right text-[12px] font-semibold ${
-              audioMuted || audioVolumePercent === 0
-                ? "text-muted"
-                : "text-secondary"
+              isAudioEffectivelyMuted ? "text-muted" : "text-secondary"
             }`}
           >
             {audioVolumeLabel}
           </span>
         </div>
 
-        <div className="mt-3.5 flex flex-col gap-3">
-          {/* Interrupteur Activer / Couper le son (macOS System Settings switch) */}
+        <div className="mt-3.5 flex items-center gap-3">
           <button
             type="button"
-            role="switch"
-            aria-checked={!isAudioEffectivelyMuted}
-            aria-label={
-              isAudioEffectivelyMuted ? "Réactiver le son" : "Couper le son"
-            }
             onClick={toggleAudioMuted}
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--glass-border-strong)]"
+            aria-label={
+              isAudioEffectivelyMuted
+                ? t("audio.unmuteAria")
+                : t("audio.muteAria")
+            }
+            title={
+              isAudioEffectivelyMuted
+                ? t("audio.unmuteAria")
+                : t("audio.muteAria")
+            }
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-[transform,background-color,color] duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:scale-95"
           >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span
-                aria-hidden="true"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)]"
-              >
-                {audioVolumeIconLevel === "mute" ? (
-                  <VolumeX className="h-4 w-4 text-muted" />
-                ) : audioVolumeIconLevel === "low" ? (
-                  <Volume1 className="h-4 w-4 text-sky-400" />
-                ) : (
-                  <Volume2 className="h-4 w-4 text-sky-400" />
-                )}
-              </span>
-              <p className="min-w-0 truncate text-[12.5px] font-medium text-primary">
-                {isAudioEffectivelyMuted ? "Son coupé" : "Son activé"}
-              </p>
-            </div>
-            <span
-              aria-hidden="true"
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                !isAudioEffectivelyMuted
-                  ? "bg-[var(--accent-primary)]"
-                  : "border border-[var(--content-border)] bg-[var(--glass-pill-bg)]"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  !isAudioEffectivelyMuted ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </span>
+            {isAudioEffectivelyMuted ? (
+              <VolumeX className="h-4 w-4 text-muted" />
+            ) : (
+              <Volume1 className="h-4 w-4 text-sky-400" />
+            )}
           </button>
 
-          {/* Curseur de volume fluide et tactile (0 % à 100 %) */}
-          <div className="flex flex-col gap-2 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="prelisten-volume-slider"
-                className="text-[11px] font-semibold uppercase tracking-wider text-muted"
-              >
-                Volume
-              </label>
-              <span className="text-[11px] text-secondary">
-                Défaut confortable : 65 %
-              </span>
-            </div>
+          <input
+            id="prelisten-volume-slider"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={audioVolumePercent}
+            onChange={(e) => setAudioVolume(Number(e.target.value) / 100)}
+            aria-label={t("settings.volume.title")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={audioVolumePercent}
+            aria-valuetext={audioVolumeLabel}
+            style={
+              { "--slider-fill": `${audioVolumePercent}%` } as CSSProperties
+            }
+            className={`apple-volume-slider min-w-0 flex-1 cursor-pointer ${
+              audioMuted ? "opacity-55" : ""
+            }`}
+          />
 
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={toggleAudioMuted}
-                aria-label={audioMuted ? "Réactiver le son" : "Couper le son"}
-                title={audioMuted ? "Réactiver le son" : "Couper le son"}
-                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-transform duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary active:scale-95"
-              >
-                {audioVolumeIconLevel === "mute" ? (
-                  <VolumeX className="h-4 w-4 text-muted" />
-                ) : audioVolumeIconLevel === "low" ? (
-                  <Volume1 className="h-4 w-4 text-sky-400" />
-                ) : (
-                  <Volume2 className="h-4 w-4 text-sky-400" />
-                )}
-              </button>
+          <button
+            type="button"
+            onClick={() => setAudioVolume(1)}
+            aria-label={t("settings.volume.maxAria")}
+            title={t("settings.volume.maxTitle")}
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-[transform,background-color,color] duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 active:scale-95"
+          >
+            <Volume2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
 
-              <input
-                id="prelisten-volume-slider"
-                type="range"
-                min={0}
-                max={100}
-                step={1}
-                value={audioVolumePercent}
-                onChange={(e) => setAudioVolume(Number(e.target.value) / 100)}
-                aria-label="Volume"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={audioVolumePercent}
-                aria-valuetext={audioVolumeLabel}
-                style={
-                  { "--slider-fill": `${audioVolumePercent}%` } as CSSProperties
-                }
-                className={`apple-volume-slider min-w-0 flex-1 cursor-pointer ${
-                  audioMuted ? "opacity-55" : ""
-                }`}
-              />
+      {/* Language Section (Apple HIG / macOS System Settings) */}
+      <div className="rounded-[20px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
+        <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
+          <Globe className="h-4 w-4 text-sky-400" />
+          <h3>{t("settings.language.title")}</h3>
+        </div>
 
-              <button
-                type="button"
-                onClick={() => setAudioVolume(1)}
-                aria-label="Régler le volume à 100 %"
-                title="Volume maximum (100 %)"
-                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-transform duration-150 hover:bg-[var(--content-card-hover)] hover:text-primary active:scale-95"
-              >
-                <Volume2 className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+        <div
+          role="group"
+          aria-label={t("settings.language.ariaLabel")}
+          className="relative mt-3 grid grid-cols-2 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1"
+        >
+          <span
+            aria-hidden="true"
+            className="liquid-glass-active pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-[10px] transition-transform duration-200 ease-out"
+            style={{
+              transform:
+                language === "en" ? "translateX(100%)" : "translateX(0%)",
+            }}
+          />
+          <button
+            type="button"
+            aria-pressed={language === "fr"}
+            onClick={() => setLanguage("fr")}
+            className={`relative z-10 flex cursor-pointer items-center justify-center whitespace-nowrap rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 active:scale-[0.98] ${
+              language === "fr"
+                ? "text-primary"
+                : "text-secondary hover:text-primary"
+            }`}
+          >
+            <span>Français</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={language === "en"}
+            onClick={() => setLanguage("en")}
+            className={`relative z-10 flex cursor-pointer items-center justify-center whitespace-nowrap rounded-[10px] px-3.5 py-2 text-[12.5px] font-medium transition-colors duration-200 active:scale-[0.98] ${
+              language === "en"
+                ? "text-primary"
+                : "text-secondary hover:text-primary"
+            }`}
+          >
+            <span>English</span>
+          </button>
         </div>
       </div>
 
@@ -752,13 +741,13 @@ export function SettingsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
             <ShieldCheck className="text-semantic-success h-4 w-4" />
-            <h3>Type d&apos;export</h3>
+            <h3>{t("settings.export.title")}</h3>
           </div>
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={onOpenExportFolder}
-              title={`Ouvrir le dossier d'export : ${exportDirPath}`}
+              title={t("settings.export.openDirTitle", { path: exportDirPath })}
               className="text-semantic-info max-w-[260px] cursor-pointer truncate rounded-md border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-0.5 font-mono text-[11px] transition-colors hover:border-sky-400/50 hover:bg-[var(--content-card-hover)] sm:max-w-[340px]"
             >
               {exportDirPath}
@@ -766,21 +755,21 @@ export function SettingsView({
             <button
               type="button"
               onClick={onPickExportDir}
-              title="Choisir un dossier de destination (disque externe, clé USB, PSP…)"
+              title={t("settings.export.pickDirTitle")}
               className="liquid-glass-pill flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-primary"
             >
               <FolderOpen className="h-3 w-3 text-sky-400" />
-              <span>Changer…</span>
+              <span>{t("settings.export.changeDir")}</span>
             </button>
             {isCustomExportDir && (
               <button
                 type="button"
                 onClick={onResetExportDir}
-                title="Réinitialiser vers Documents/TagCrate_Export"
-                className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] px-2.5 py-1 text-[11px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
+                title={t("settings.export.resetDirTitle")}
+                className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] px-2.5 py-1 text-[11px] font-medium text-secondary transition-colors hover:bg-[var(--content-card-hover)] hover:text-primary"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>Par défaut</span>
+                <span>{t("settings.export.defaultDir")}</span>
               </button>
             )}
           </div>
@@ -798,10 +787,10 @@ export function SettingsView({
           >
             <div className="flex items-center gap-2 text-[12.5px] font-semibold text-primary">
               <FolderTree className="h-3.5 w-3.5 text-sky-400" />
-              <span>Dynamique</span>
+              <span>{t("common.exportDynamic")}</span>
             </div>
             <p className="mt-1 font-mono text-[11px] text-secondary">
-              Artiste / Album / Artiste - Titre.mp3
+              {t("settings.export.dynamicExample")}
             </p>
           </button>
 
@@ -816,10 +805,10 @@ export function SettingsView({
           >
             <div className="flex items-center gap-2 text-[12.5px] font-semibold text-primary">
               <Layers className="h-3.5 w-3.5 text-indigo-400" />
-              <span>Plat</span>
+              <span>{t("common.exportFlat")}</span>
             </div>
             <p className="mt-1 font-mono text-[11px] text-secondary">
-              Artiste - Titre.mp3
+              {t("settings.export.flatExample")}
             </p>
           </button>
         </div>
@@ -830,16 +819,21 @@ export function SettingsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
             <Cpu className="h-4 w-4 text-sky-400" />
-            <h3>Profil matériel &amp; Audio</h3>
+            <h3>{t("settings.hardware.title")}</h3>
           </div>
           {activeFfmpegStatus && (
             <span
-              title={activeFfmpegStatus.version ?? "FFmpeg absent du PATH"}
+              title={
+                activeFfmpegStatus.version ??
+                t("settings.hardware.ffmpegMissingTooltip")
+              }
               className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
                 activeFfmpegStatus.available ? "badge-success" : "badge-warning"
               }`}
             >
-              {activeFfmpegStatus.available ? "FFmpeg prêt" : "FFmpeg absent"}
+              {activeFfmpegStatus.available
+                ? t("settings.hardware.ffmpegReady")
+                : t("settings.hardware.ffmpegMissing")}
             </span>
           )}
         </div>
@@ -864,13 +858,13 @@ export function SettingsView({
                     className="modal-surface pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 w-64 -translate-x-1/2 rounded-[16px] p-3.5 text-left"
                   >
                     <p className="text-[12px] font-semibold text-primary">
-                      {info.title}
+                      {t(info.titleKey)}
                     </p>
                     <ul className="mt-1.5 space-y-1 text-[11px] leading-snug text-secondary">
-                      {info.bullets.map((bullet) => (
-                        <li key={bullet} className="flex items-start gap-1.5">
+                      {info.bulletKeys.map((bulletKey) => (
+                        <li key={bulletKey} className="flex items-start gap-1.5">
                           <span className="text-semantic-info mt-0.5">•</span>
-                          <span>{bullet}</span>
+                          <span>{t(bulletKey)}</span>
                         </li>
                       ))}
                     </ul>
@@ -903,11 +897,11 @@ export function SettingsView({
         <div className="mt-3 flex flex-col gap-2 border-t border-[var(--content-divider)] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Format audio
+              {t("settings.hardware.audioFormat")}
             </span>
             <div
               role="group"
-              aria-label="Format audio d'export"
+              aria-label={t("settings.hardware.audioFormatAria")}
               className="flex flex-wrap items-center gap-1 rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] p-1"
             >
               {AUDIO_FORMAT_OPTIONS.map((option) => {
@@ -919,13 +913,15 @@ export function SettingsView({
                     type="button"
                     disabled={isDisabledForProfile}
                     onClick={() => onSelectFormatMode(option.id)}
-                    title={isDisabledForProfile ? undefined : option.title}
+                    title={
+                      isDisabledForProfile ? undefined : t(option.titleKey)
+                    }
                     aria-describedby={
                       isDisabledForProfile
                         ? `format-disabled-tooltip-${option.id}`
                         : undefined
                     }
-                    className={`rounded-[10px] px-3 py-1.5 text-[11.5px] font-medium transition-all ${
+                    className={`whitespace-nowrap rounded-[10px] px-3 py-1.5 text-[11.5px] font-medium transition-all ${
                       isDisabledForProfile
                         ? "pointer-events-none cursor-not-allowed opacity-40"
                         : "cursor-pointer"
@@ -935,7 +931,7 @@ export function SettingsView({
                         : "text-secondary hover:text-primary"
                     }`}
                   >
-                    {option.label}
+                    {t(option.labelKey)}
                   </button>
                 );
 
@@ -952,7 +948,7 @@ export function SettingsView({
                         role="tooltip"
                         className="modal-surface pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 w-max max-w-[220px] -translate-x-1/2 rounded-[10px] px-2.5 py-1.5 text-center text-[11px] font-medium leading-snug text-primary opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
                       >
-                        Format non compatible avec la PSP
+                        {t("settings.hardware.pspIncompatible")}
                       </span>
                     </span>
                   );
@@ -976,16 +972,16 @@ export function SettingsView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    Normalisation audio
+                    {t("settings.hardware.normalization")}
                   </span>
                   <span className="text-[11px] text-secondary">
-                    -14 LUFS Standard · -16 LUFS iPod/PSP
+                    {t("settings.hardware.normalizationHint")}
                   </span>
                 </div>
 
                 <div
                   role="group"
-                  aria-label="Mode de normalisation audio à l'export"
+                  aria-label={t("settings.hardware.normalizationAria")}
                   className="flex flex-wrap items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
                 >
                   {NORMALIZATION_OPTIONS.map((option) => {
@@ -995,14 +991,14 @@ export function SettingsView({
                         key={option.id}
                         type="button"
                         onClick={() => onSelectNormalizationMode(option.id)}
-                        title={option.title}
-                        className={`cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-all ${
+                        title={t(option.titleKey)}
+                        className={`cursor-pointer whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-all ${
                           isSelected
                             ? "liquid-glass-active text-primary"
                             : "text-secondary hover:text-primary"
                         }`}
                       >
-                        {option.label}
+                        {t(option.labelKey)}
                       </button>
                     );
                   })}
@@ -1013,8 +1009,7 @@ export function SettingsView({
                 !activeFfmpegStatus.available &&
                 normalizationMode !== "off" && (
                   <p className="text-semantic-warning text-[11px] font-medium">
-                    FFmpeg requis pour mesurer la sonie EBU R128 et appliquer la
-                    normalisation.
+                    {t("settings.hardware.ffmpegRequiredNorm")}
                   </p>
                 )}
             </div>
@@ -1023,10 +1018,10 @@ export function SettingsView({
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                  Notation tonalité (Key)
+                  {t("settings.hardware.keyNotation")}
                 </span>
                 <span className="text-[11px] text-secondary">
-                  Tag TKEY / INITIALKEY à l&apos;export
+                  {t("settings.hardware.keyNotationHint")}
                 </span>
               </div>
               <div className="relative grid grid-cols-2 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5">
@@ -1043,26 +1038,26 @@ export function SettingsView({
                 <button
                   type="button"
                   onClick={() => onSelectKeyFormat("camelot")}
-                  title="Notation roue Camelot (ex. 8A, 8B) pour mix harmonique DJ"
-                  className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+                  title={t("settings.hardware.keyCamelotTitle")}
+                  className={`relative z-10 cursor-pointer whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
                     keyFormat === "camelot"
                       ? "text-primary"
                       : "text-secondary hover:text-primary"
                   }`}
                 >
-                  Camelot (8A)
+                  {t("settings.hardware.keyCamelot")}
                 </button>
                 <button
                   type="button"
                   onClick={() => onSelectKeyFormat("classic")}
-                  title="Notation musicale standard (ex. Am, C, F#m)"
-                  className={`relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
+                  title={t("settings.hardware.keyClassicTitle")}
+                  className={`relative z-10 cursor-pointer whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium transition-colors duration-200 ${
                     keyFormat === "classic"
                       ? "text-primary"
                       : "text-secondary hover:text-primary"
                   }`}
                 >
-                  Classique (Am)
+                  {t("settings.hardware.keyClassic")}
                 </button>
               </div>
             </div>
@@ -1075,25 +1070,25 @@ export function SettingsView({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
             <Wrench className="text-semantic-info h-4 w-4" />
-            <h3>Composants essentiels</h3>
+            <h3>{t("settings.deps.title")}</h3>
           </div>
           <button
             type="button"
             disabled={isCheckingDepsUpdates || !isTauriEnvironment()}
             onClick={onCheckDepsUpdates}
-            title="Vérifier les mises à jour disponibles"
-            aria-label="Vérifier les mises à jour disponibles"
+            title={t("settings.deps.checkUpdatesTitle")}
+            aria-label={t("settings.deps.checkUpdatesTitle")}
             className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-secondary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3 w-3 ${isCheckingDepsUpdates ? "animate-spin" : ""}`}
             />
-            <span>Vérifier</span>
+            <span>{t("settings.deps.check")}</span>
           </button>
         </div>
 
         <div className="mt-3 divide-y divide-[var(--content-divider)]">
-          {ESSENTIAL_TOOLS_META.map(({ tool, label, subtitle }) => {
+          {ESSENTIAL_TOOLS_META.map(({ tool, label, subtitleKey }) => {
             const status: BinaryDependencyStatus | undefined =
               tool === "ffmpeg" ? depsStatus?.ffmpeg : depsStatus?.ytdlp;
             const updateInfo =
@@ -1107,10 +1102,10 @@ export function SettingsView({
             const versionSuffix = status?.version ? ` · v${status.version}` : "";
             const badgeText =
               source === "managed"
-                ? `Intégré${versionSuffix}`
+                ? `${t("deps.sourceManaged")}${versionSuffix}`
                 : source === "system"
-                  ? `Système${versionSuffix}`
-                  : "Absent";
+                  ? `${t("deps.sourceSystem")}${versionSuffix}`
+                  : t("deps.sourceMissing");
             const badgeClass =
               source === "managed"
                 ? "badge-success"
@@ -1147,7 +1142,7 @@ export function SettingsView({
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
-                      {subtitle}
+                      {t(subtitleKey)}
                     </p>
                   </div>
 
@@ -1156,11 +1151,13 @@ export function SettingsView({
                       <button
                         type="button"
                         disabled
-                        className="liquid-glass-pill inline-flex cursor-wait items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium text-primary opacity-70"
+                        className="liquid-glass-pill inline-flex cursor-wait items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium text-primary opacity-70"
                       >
                         <Loader2 className="h-3 w-3 animate-spin" />
                         <span>
-                          {progress ? `${progress.percent}%` : "En cours…"}
+                          {progress
+                            ? `${progress.percent}%`
+                            : t("settings.deps.inProgress")}
                         </span>
                       </button>
                     ) : source === "missing" ? (
@@ -1168,10 +1165,10 @@ export function SettingsView({
                         type="button"
                         disabled={!isTauriEnvironment()}
                         onClick={() => onInstallDependency(tool)}
-                        className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+                        className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                       >
                         <Download className="h-3 w-3" />
-                        <span>Installer</span>
+                        <span>{t("common.install")}</span>
                       </button>
                     ) : hasUpdate ? (
                       <button
@@ -1180,14 +1177,16 @@ export function SettingsView({
                         onClick={() => onInstallDependency(tool)}
                         title={
                           updateInfo?.latestVersion
-                            ? `Mettre à jour vers v${updateInfo.latestVersion}`
-                            : "Mettre à jour"
+                            ? t("settings.deps.updateTo", {
+                                version: updateInfo.latestVersion,
+                              })
+                            : t("settings.deps.update")
                         }
-                        className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+                        className="liquid-glass-primary inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                       >
                         <RefreshCw className="h-3 w-3" />
                         <span>
-                          Mettre à jour
+                          {t("settings.deps.update")}
                           {updateInfo?.latestVersion
                             ? ` · v${updateInfo.latestVersion}`
                             : ""}
@@ -1197,13 +1196,15 @@ export function SettingsView({
                       <span
                         title={
                           updateInfo?.latestVersion
-                            ? `Dernière version vérifiée : v${updateInfo.latestVersion}`
-                            : "Aucune mise à jour détectée"
+                            ? t("settings.deps.latestChecked", {
+                                version: updateInfo.latestVersion,
+                              })
+                            : t("settings.deps.noUpdate")
                         }
-                        className="badge-success inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold"
+                        className="badge-success inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold"
                       >
                         <Check className="h-3 w-3" />
-                        <span>À jour</span>
+                        <span>{t("settings.deps.upToDate")}</span>
                       </span>
                     )}
 
@@ -1212,8 +1213,10 @@ export function SettingsView({
                         type="button"
                         disabled={!isTauriEnvironment()}
                         onClick={() => onRemoveManagedDependency(tool)}
-                        title="Supprimer le binaire intégré et revenir sur la version système"
-                        aria-label={`Supprimer ${label} intégré`}
+                        title={t("settings.deps.removeManagedTitle")}
+                        aria-label={t("settings.deps.removeManagedAria", {
+                          label,
+                        })}
                         className="liquid-glass-pill inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1233,7 +1236,7 @@ export function SettingsView({
                       />
                     </div>
                     <span className="shrink-0 text-[10.5px] text-muted">
-                      {progress.message}
+                      {localizeBackendMessage(progress.message, language)}
                     </span>
                   </div>
                 )}
@@ -1244,7 +1247,7 @@ export function SettingsView({
 
         {depsError && (
           <div className="badge-danger mt-2.5 rounded-[12px] border px-3 py-2 text-[11.5px]">
-            {depsError}
+            {localizeBackendMessage(depsError, language)}
           </div>
         )}
       </div>
@@ -1257,7 +1260,7 @@ export function SettingsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-primary">
             <KeyRound className="text-semantic-warning h-4 w-4" />
-            <h3>Paroles &amp; Clés API</h3>
+            <h3>{t("settings.apiKeys.title")}</h3>
           </div>
           <span
             className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold ${
@@ -1266,7 +1269,9 @@ export function SettingsView({
                 : "border-[var(--content-border)] bg-[var(--content-bg)] text-muted"
             }`}
           >
-            {hasGeniusKey ? "Clé enregistrée de façon sécurisée" : "Optionnel"}
+            {hasGeniusKey
+              ? t("settings.apiKeys.savedBadge")
+              : t("common.optional")}
           </span>
         </div>
 
@@ -1291,7 +1296,7 @@ export function SettingsView({
                   setSaveFeedback(null);
                   setGeniusKey(e.target.value);
                 }}
-                placeholder="Client Access Token Genius (Optionnel)"
+                placeholder={t("settings.apiKeys.geniusPlaceholder")}
                 className="w-full rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] py-2 pl-3.5 pr-10 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none disabled:opacity-60"
               />
               <button
@@ -1299,10 +1304,10 @@ export function SettingsView({
                 onClick={() => setShowGeniusKey((prev) => !prev)}
                 aria-label={
                   showGeniusKey
-                    ? "Masquer la clé GENIUS_API_KEY"
-                    : "Afficher la clé GENIUS_API_KEY"
+                    ? t("settings.apiKeys.hideGeniusAria")
+                    : t("settings.apiKeys.showGeniusAria")
                 }
-                title={showGeniusKey ? "Masquer" : "Afficher"}
+                title={showGeniusKey ? t("common.hide") : t("common.show")}
                 className="absolute right-2.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:text-primary"
               >
                 {showGeniusKey ? (
@@ -1316,14 +1321,14 @@ export function SettingsView({
             <button
               type="submit"
               disabled={isLoadingKeys || isSavingKeys}
-              className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+              className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
             >
               {isSavingKeys ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Check className="h-3.5 w-3.5" />
               )}
-              <span>{hasGeniusKey ? "Modifier" : "Enregistrer"}</span>
+              <span>{hasGeniusKey ? t("common.modify") : t("common.save")}</span>
             </button>
 
             {(hasGeniusKey || geniusKey.trim().length > 0) && (
@@ -1331,10 +1336,10 @@ export function SettingsView({
                 type="button"
                 disabled={isLoadingKeys || isSavingKeys}
                 onClick={() => void persistGeniusKey("")}
-                className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-medium text-secondary hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
+                className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-medium text-secondary hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Supprimer</span>
+                <span>{t("common.delete")}</span>
               </button>
             )}
           </div>
@@ -1347,7 +1352,7 @@ export function SettingsView({
               className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium hover:underline"
             >
               <HelpCircle className="h-3.5 w-3.5" />
-              <span>Comment obtenir une clé Genius ?</span>
+              <span>{t("settings.apiKeys.geniusGuideToggle")}</span>
               <ChevronDown
                 className={`h-3.5 w-3.5 transition-transform ${
                   showGeniusGuide ? "rotate-180" : ""
@@ -1358,31 +1363,33 @@ export function SettingsView({
             {showGeniusGuide && (
               <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                 <p>
-                  Les paroles synchronisées (<code className="text-primary">SYLT</code> +{" "}
-                  <code className="text-primary">.lrc</code>) fonctionnent sans
-                  clé. Genius sert de complément (ignoré sur les{" "}
-                  <code className="text-primary">Instrumental</code>) et est
-                  enregistré de façon sécurisée dans :{" "}
+                  {t("settings.apiKeys.geniusGuideIntroBefore")}
+                  <code className="text-primary">SYLT</code> +{" "}
+                  <code className="text-primary">.lrc</code>
+                  {t("settings.apiKeys.geniusGuideIntroMid")}
+                  <code className="text-primary">Instrumental</code>
+                  {t("settings.apiKeys.geniusGuideIntroAfter")}
                   <strong className="text-primary">{storageBackend}</strong>.
                 </p>
                 <ol className="list-inside list-decimal space-y-1">
                   <li>
-                    Ouvrir{" "}
-                    <code className="text-primary">genius.com/api-clients</code>{" "}
-                    et se connecter.
+                    {t("settings.apiKeys.geniusGuideStep1Before")}
+                    <code className="text-primary">genius.com/api-clients</code>
+                    {t("settings.apiKeys.geniusGuideStep1After")}
                   </li>
                   <li>
-                    Cliquer sur{" "}
-                    <strong className="text-primary">New API Client</strong> (nom
-                    libre et URL{" "}
-                    <code className="text-primary">http://localhost</code>).
+                    {t("settings.apiKeys.geniusGuideStep2Before")}
+                    <strong className="text-primary">New API Client</strong>
+                    {t("settings.apiKeys.geniusGuideStep2Mid")}
+                    <code className="text-primary">http://localhost</code>
+                    {t("settings.apiKeys.geniusGuideStep2After")}
                   </li>
                   <li>
-                    Cliquer sur{" "}
+                    {t("settings.apiKeys.geniusGuideStep3Before")}
                     <strong className="text-primary">
                       Generate Access Token
-                    </strong>{" "}
-                    puis coller le token ci-dessus.
+                    </strong>
+                    {t("settings.apiKeys.geniusGuideStep3After")}
                   </li>
                 </ol>
               </div>
@@ -1406,8 +1413,8 @@ export function SettingsView({
                 }`}
               >
                 {hasDiscogsToken
-                  ? "Clé enregistrée de façon sécurisée"
-                  : "Optionnel"}
+                  ? t("settings.apiKeys.savedBadge")
+                  : t("common.optional")}
               </span>
             </div>
 
@@ -1424,7 +1431,7 @@ export function SettingsView({
                     setSaveFeedback(null);
                     setDiscogsToken(e.target.value);
                   }}
-                  placeholder="Personal Access Token Discogs (Optionnel)"
+                  placeholder={t("settings.apiKeys.discogsPlaceholder")}
                   className="w-full rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] py-2 pl-3.5 pr-10 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none disabled:opacity-60"
                 />
                 <button
@@ -1432,10 +1439,10 @@ export function SettingsView({
                   onClick={() => setShowDiscogsToken((prev) => !prev)}
                   aria-label={
                     showDiscogsToken
-                      ? "Masquer DISCOGS_TOKEN"
-                      : "Afficher DISCOGS_TOKEN"
+                      ? t("settings.apiKeys.hideDiscogsAria")
+                      : t("settings.apiKeys.showDiscogsAria")
                   }
-                  title={showDiscogsToken ? "Masquer" : "Afficher"}
+                  title={showDiscogsToken ? t("common.hide") : t("common.show")}
                   className="absolute right-2.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:text-primary"
                 >
                   {showDiscogsToken ? (
@@ -1450,14 +1457,16 @@ export function SettingsView({
                 type="button"
                 disabled={isLoadingKeys || isSavingDiscogs}
                 onClick={() => void persistDiscogsToken(discogsToken.trim())}
-                className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+                className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {isSavingDiscogs ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Check className="h-3.5 w-3.5" />
                 )}
-                <span>{hasDiscogsToken ? "Modifier" : "Enregistrer"}</span>
+                <span>
+                  {hasDiscogsToken ? t("common.modify") : t("common.save")}
+                </span>
               </button>
 
               {(hasDiscogsToken || discogsToken.trim().length > 0) && (
@@ -1465,10 +1474,10 @@ export function SettingsView({
                   type="button"
                   disabled={isLoadingKeys || isSavingDiscogs}
                   onClick={() => void persistDiscogsToken("")}
-                  className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-medium text-secondary hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-[12px] font-medium text-secondary hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>Supprimer</span>
+                  <span>{t("common.delete")}</span>
                 </button>
               )}
             </div>
@@ -1481,7 +1490,7 @@ export function SettingsView({
                 className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium hover:underline"
               >
                 <HelpCircle className="h-3.5 w-3.5" />
-                <span>Comment obtenir un token Discogs ?</span>
+                <span>{t("settings.apiKeys.discogsGuideToggle")}</span>
                 <ChevronDown
                   className={`h-3.5 w-3.5 transition-transform ${
                     showDiscogsGuide ? "rotate-180" : ""
@@ -1492,28 +1501,29 @@ export function SettingsView({
               {showDiscogsGuide && (
                 <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                   <p>
-                    Utile pour identifier vinyles, maxis club et pressages
-                    physiques (stocké de façon sécurisée dans :{" "}
-                    <strong className="text-primary">{storageBackend}</strong>).
+                    {t("settings.apiKeys.discogsGuideIntroBefore")}
+                    <strong className="text-primary">{storageBackend}</strong>
+                    {t("settings.apiKeys.discogsGuideIntroAfter")}
                   </p>
                   <ol className="list-inside list-decimal space-y-1">
                     <li>
-                      Ouvrir{" "}
+                      {t("settings.apiKeys.geniusGuideStep1Before")}
                       <code className="text-primary">
                         discogs.com/settings/developers
-                      </code>{" "}
-                      et se connecter.
+                      </code>
+                      {t("settings.apiKeys.geniusGuideStep1After")}
                     </li>
                     <li>
-                      Cliquer sur{" "}
+                      {t("settings.apiKeys.discogsGuideStep2Before")}
                       <strong className="text-primary">
                         Generate new token
                       </strong>
                       .
                     </li>
                     <li>
-                      Copier le <em>Personal Access Token</em> généré et le
-                      coller ci-dessus.
+                      {t("settings.apiKeys.discogsGuideStep3Before")}
+                      <em>Personal Access Token</em>
+                      {t("settings.apiKeys.discogsGuideStep3After")}
                     </li>
                   </ol>
                 </div>
@@ -1572,7 +1582,7 @@ export function SettingsView({
             ? antigravitySnippet
             : standardSnippet;
         const formatConnectedTime = (epochMs: number) =>
-          new Date(epochMs).toLocaleTimeString("fr-FR", {
+          new Date(epochMs).toLocaleTimeString(locale, {
             hour: "2-digit",
             minute: "2-digit",
           });
@@ -1583,12 +1593,10 @@ export function SettingsView({
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.02em] text-primary">
                   <Terminal className="text-semantic-accent h-4 w-4 shrink-0" />
-                  <h3>Connecteur Agentique (MCP)</h3>
+                  <h3>{t("settings.mcp.title")}</h3>
                 </div>
                 <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
-                  Mode agentique : permet à un agent IA externe (Antigravity,
-                  Claude Desktop, Claude Code, Cursor, Hermes…) de piloter
-                  TagCrate et de faire le tri à votre place.
+                  {t("settings.mcp.subtitle")}
                 </p>
               </div>
 
@@ -1606,7 +1614,9 @@ export function SettingsView({
                   }`}
                 />
                 <span>
-                  {mcpActive ? `Actif · 127.0.0.1:${mcpPort}` : "Arrêté"}
+                  {mcpActive
+                    ? t("settings.mcp.active", { port: mcpPort })
+                    : t("settings.mcp.stopped")}
                 </span>
               </span>
             </div>
@@ -1624,15 +1634,14 @@ export function SettingsView({
                   <p className="text-[12.5px] font-medium text-primary">
                     {isTogglingMcp
                       ? mcpActive
-                        ? "Arrêt du serveur MCP…"
-                        : "Démarrage du serveur MCP…"
+                        ? t("settings.mcp.stopping")
+                        : t("settings.mcp.starting")
                       : mcpActive
-                        ? "Serveur MCP local activé"
-                        : "Activer le serveur MCP local (127.0.0.1)"}
+                        ? t("settings.mcp.enabledLabel")
+                        : t("settings.mcp.enableLabel")}
                   </p>
                   <p className="truncate text-[11px] text-secondary">
-                    Streamable HTTP local pour Antigravity, Claude, Cursor,
-                    Hermes ou tout client MCP compatible
+                    {t("settings.mcp.switchDesc")}
                   </p>
                 </div>
                 <span
@@ -1657,7 +1666,7 @@ export function SettingsView({
                 {/* Connected Agents Live Block */}
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    Agent connecté
+                    {t("settings.mcp.connectedAgent")}
                   </span>
                   {mcpClients.length > 0 ? (
                     <ul className="space-y-1.5">
@@ -1680,9 +1689,14 @@ export function SettingsView({
                                 ) : null}
                               </p>
                               <p className="numeric-tabular truncate text-[11px] text-secondary">
-                                Connecté à {formatConnectedTime(client.connectedAt)}
-                                {" · "}dernière activité{" "}
-                                {formatConnectedTime(client.lastSeenAt)}
+                                {t("settings.mcp.connectedAt", {
+                                  connected: formatConnectedTime(
+                                    client.connectedAt,
+                                  ),
+                                  lastSeen: formatConnectedTime(
+                                    client.lastSeenAt,
+                                  ),
+                                })}
                               </p>
                             </div>
                           </div>
@@ -1695,14 +1709,14 @@ export function SettingsView({
                             className="btn-semantic-danger inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-semibold"
                           >
                             <Unplug className="h-3 w-3" />
-                            <span>Déconnecter</span>
+                            <span>{t("settings.mcp.disconnect")}</span>
                           </button>
                         </li>
                       ))}
                     </ul>
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[12px] text-secondary">
-                      <span>En attente d&apos;une connexion locale</span>
+                      <span>{t("settings.mcp.waitingLocal")}</span>
                       <code className="numeric-tabular text-[11px] text-muted">
                         {mcpStatus?.url ?? `http://127.0.0.1:${mcpPort}/mcp`}
                       </code>
@@ -1714,11 +1728,11 @@ export function SettingsView({
                 <div className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Format du snippet JSON
+                      {t("settings.mcp.snippetFormat")}
                     </span>
                     <div
                       role="group"
-                      aria-label="Format de configuration MCP"
+                      aria-label={t("settings.mcp.snippetFormatAria")}
                       className="relative grid grid-cols-2 rounded-[10px] border border-[var(--content-border)] bg-[var(--content-bg)] p-0.5"
                     >
                       <span
@@ -1779,8 +1793,8 @@ export function SettingsView({
                       )}
                       <span>
                         {copiedMcpConfig
-                          ? "Config copiée"
-                          : "Copier la config MCP"}
+                          ? t("settings.mcp.configCopied")
+                          : t("settings.mcp.copyConfig")}
                       </span>
                     </button>
 
@@ -1792,8 +1806,8 @@ export function SettingsView({
                     >
                       <span>
                         {showMcpJsonPreview
-                          ? "Masquer l'aperçu JSON"
-                          : "Afficher l'aperçu JSON"}
+                          ? t("settings.mcp.hidePreview")
+                          : t("settings.mcp.showPreview")}
                       </span>
                       <ChevronDown
                         className={`h-3.5 w-3.5 transition-transform ${
@@ -1812,11 +1826,13 @@ export function SettingsView({
 
                 {/* Discreet Security & Permissions Reminder */}
                 <p className="numeric-tabular text-[11px] leading-relaxed text-muted">
-                  Permissions actives : lecture de l&apos;index bibliothèque (
-                  {mcpStatus?.indexedTrackCount ?? 0} piste
-                  {(mcpStatus?.indexedTrackCount ?? 0) > 1 ? "s" : ""}) +
-                  création/édition de playlists par IDs stricts · aucune
-                  suppression destructive.
+                  {t("settings.mcp.permissions", {
+                    tracks: tp(
+                      "common.trackCount.one",
+                      "common.trackCount.other",
+                      mcpStatus?.indexedTrackCount ?? 0,
+                    ),
+                  })}
                 </p>
               </div>
             )}
@@ -1830,7 +1846,7 @@ export function SettingsView({
                 className="text-semantic-info inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
               >
                 <HelpCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>Comment connecter un agent MCP ?</span>
+                <span>{t("settings.mcp.guideToggle")}</span>
                 <ChevronDown
                   className={`h-3.5 w-3.5 transition-transform ${
                     showMcpGuide ? "rotate-180" : ""
@@ -1841,35 +1857,33 @@ export function SettingsView({
               {showMcpGuide && (
                 <div className="animate-hig-collapse mt-2 space-y-1.5 rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-secondary">
                   <p>
-                    <strong className="text-primary">Antigravity</strong> :
-                    choisissez le format{" "}
+                    <strong className="text-primary">Antigravity</strong>
+                    {t("settings.mcp.guideAntigravityBefore")}
                     <code className="text-primary">Antigravity</code> (
-                    <code className="text-primary">serverUrl</code>) puis collez
-                    le JSON dans{" "}
+                    <code className="text-primary">serverUrl</code>)
+                    {t("settings.mcp.guideAntigravityMid")}
                     <code className="text-primary">mcp_config.json</code>.
                   </p>
                   <p>
                     <strong className="text-primary">
                       Standard MCP (Claude Desktop, Claude Code, Cursor, Hermes…)
-                    </strong>{" "}
-                    : choisissez le format{" "}
-                    <code className="text-primary">Standard MCP (url)</code>{" "}
-                    puis collez le
-                    JSON dans le fichier de configuration MCP de votre client (
+                    </strong>
+                    {t("settings.mcp.guideAntigravityBefore")}
+                    <code className="text-primary">Standard MCP (url)</code>
+                    {t("settings.mcp.guideStandardMid")}
                     <code className="text-primary">mcp.json</code> /{" "}
                     <code className="text-primary">claude_desktop_config.json</code>
                     ).
                   </p>
                   <p>
                     <strong className="text-primary">
-                      Sans serveur MCP
-                    </strong>{" "}
-                    : pour générer des playlists directement dans TagCrate sans
-                    activer ce connecteur, utilisez simplement la carte{" "}
+                      {t("settings.mcp.guideNoMcpTitle")}
+                    </strong>
+                    {t("settings.mcp.guideNoMcpBefore")}
                     <strong className="text-primary">
-                      Assistant IA (Local &amp; API)
-                    </strong>{" "}
-                    juste au-dessus.
+                      {t("aiCard.title")}
+                    </strong>
+                    {t("settings.mcp.guideNoMcpAfter")}
                   </p>
                 </div>
               )}
@@ -1879,16 +1893,19 @@ export function SettingsView({
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-3">
               <div className="min-w-0">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                  Index bibliothèque (MCP)
+                  {t("settings.mcp.libraryIndexTitle")}
                 </span>
                 <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">
-                  Export manuel de votre catalogue en fichier brut (tableur,
-                  sauvegarde ou IA web sans connecteur MCP).
+                  {t("settings.mcp.libraryIndexDesc")}
                 </p>
                 <p className="numeric-tabular mt-0.5 text-[11px] text-muted">
                   {libraryTrackCount > 0
-                    ? `${libraryTrackCount} piste${libraryTrackCount > 1 ? "s" : ""} prête${libraryTrackCount > 1 ? "s" : ""} à exporter`
-                    : "Importez des pistes pour exporter l'index"}
+                    ? tp(
+                        "settings.mcp.readyToExport.one",
+                        "settings.mcp.readyToExport.other",
+                        libraryTrackCount,
+                      )
+                    : t("settings.mcp.importToExportIndex")}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1899,7 +1916,7 @@ export function SettingsView({
                   className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                  <span>Exporter l&apos;index JSON</span>
+                  <span>{t("settings.mcp.exportJson")}</span>
                 </button>
                 <button
                   type="button"
@@ -1908,7 +1925,7 @@ export function SettingsView({
                   className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                  <span>Exporter l&apos;index CSV</span>
+                  <span>{t("settings.mcp.exportCsv")}</span>
                 </button>
               </div>
             </div>
@@ -1952,7 +1969,7 @@ export function SettingsView({
           rel="noreferrer"
           className="text-semantic-info inline-flex items-center gap-1.5 text-[11.5px] font-medium hover:underline"
         >
-          <span>Releases GitHub</span>
+          <span>{t("settings.about.githubReleases")}</span>
           <ExternalLink className="h-3 w-3" />
         </a>
       </div>

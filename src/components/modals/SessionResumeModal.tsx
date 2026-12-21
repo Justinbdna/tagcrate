@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
 import type { SessionCacheSummary } from "../../types/track";
 
 interface SessionResumeModalProps {
@@ -16,34 +17,33 @@ interface SessionResumeModalProps {
   onStartFresh: () => void;
 }
 
-function formatSavedTime(timestampMs: number): string {
-  if (!timestampMs || !Number.isFinite(timestampMs)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
-  if (diffSec < 60) return "à l'instant";
-  if (diffSec < 3600) {
-    const mins = Math.floor(diffSec / 60);
-    return `il y a ${mins} min`;
-  }
-  if (diffSec < 86400) {
-    const hrs = Math.floor(diffSec / 3600);
-    return `il y a ${hrs} h`;
-  }
-  return new Date(timestampMs).toLocaleDateString("fr-FR", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 export function SessionResumeModal({
   summary,
   onResume,
   onStartFresh,
 }: SessionResumeModalProps) {
+  const { locale, t, tp } = useI18n();
   if (!summary || !summary.hasSession || !summary.isUnfinished) {
     return null;
   }
+
+  const formatSavedTime = (timestampMs: number): string => {
+    if (!timestampMs || !Number.isFinite(timestampMs)) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
+    if (diffSec < 60) return t("sessionModal.justNow");
+    if (diffSec < 3600) {
+      return t("sessionModal.minsAgo", { count: Math.floor(diffSec / 60) });
+    }
+    if (diffSec < 86400) {
+      return t("sessionModal.hoursAgo", { count: Math.floor(diffSec / 3600) });
+    }
+    return new Date(timestampMs).toLocaleDateString(locale, {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
 
   const savedLabel = formatSavedTime(summary.updatedAtMs);
 
@@ -66,11 +66,17 @@ export function SessionResumeModal({
                 id="session-resume-title"
                 className="text-[17px] font-semibold tracking-tight text-primary"
               >
-                Session précédente non terminée
+                {t("sessionModal.title")}
               </h2>
               <p className="mt-0.5 text-[12.5px] text-secondary">
-                {summary.totalTracks} piste{summary.totalTracks > 1 ? "s" : ""}
-                {savedLabel ? ` · sauvegardée ${savedLabel}` : ""}
+                {tp(
+                  "common.trackCount.one",
+                  "common.trackCount.other",
+                  summary.totalTracks,
+                )}
+                {savedLabel
+                  ? t("sessionModal.savedSuffix", { time: savedLabel })
+                  : ""}
               </p>
             </div>
           </div>
@@ -80,7 +86,7 @@ export function SessionResumeModal({
             <div className="modal-subcard rounded-[14px] px-3.5 py-3">
               <div className="text-semantic-success flex items-center gap-1.5 text-[11.5px] font-semibold">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Exportées</span>
+                <span>{t("sessionModal.exported")}</span>
               </div>
               <p className="mt-1 text-[20px] font-semibold tabular-nums text-primary">
                 {summary.exportedCount}
@@ -90,7 +96,7 @@ export function SessionResumeModal({
             <div className="modal-subcard rounded-[14px] px-3.5 py-3">
               <div className="text-semantic-info flex items-center gap-1.5 text-[11.5px] font-semibold">
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Identifiées</span>
+                <span>{t("sessionModal.identified")}</span>
               </div>
               <p className="mt-1 text-[20px] font-semibold tabular-nums text-primary">
                 {summary.identifiedCount}
@@ -100,7 +106,7 @@ export function SessionResumeModal({
             <div className="modal-subcard rounded-[14px] px-3.5 py-3">
               <div className="text-semantic-warning flex items-center gap-1.5 text-[11.5px] font-semibold">
                 <Clock3 className="h-3.5 w-3.5" />
-                <span>Restantes</span>
+                <span>{t("sessionModal.remaining")}</span>
               </div>
               <p className="mt-1 text-[20px] font-semibold tabular-nums text-primary">
                 {summary.remainingCount}
@@ -113,10 +119,12 @@ export function SessionResumeModal({
             <span>
               {summary.needsReviewCount > 0 ? (
                 <span className="text-semantic-warning font-medium">
-                  {summary.needsReviewCount} à réviser
+                  {t("sessionModal.needsReview", {
+                    count: summary.needsReviewCount,
+                  })}
                 </span>
               ) : (
-                <span>Prêt à reprendre là où vous vous êtes arrêté</span>
+                <span>{t("sessionModal.readyToResume")}</span>
               )}
             </span>
             <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-primary">
@@ -125,7 +133,12 @@ export function SessionResumeModal({
               ) : (
                 <Layers className="text-semantic-info h-3.5 w-3.5" />
               )}
-              Export {summary.exportMode === "dynamic" ? "Dynamique" : "Plat"}
+              {t("common.exportModeLabel", {
+                mode:
+                  summary.exportMode === "dynamic"
+                    ? t("common.exportDynamic")
+                    : t("common.exportFlat"),
+              })}
             </span>
           </div>
 
@@ -134,17 +147,17 @@ export function SessionResumeModal({
             <button
               type="button"
               onClick={onStartFresh}
-              className="liquid-glass-pill cursor-pointer rounded-full px-4 py-2 text-[12.5px] font-medium text-primary"
+              className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-4 py-2 text-[12.5px] font-medium text-primary"
             >
-              Nouvelle session
+              {t("sessionModal.newSession")}
             </button>
             <button
               type="button"
               onClick={onResume}
-              className="liquid-glass-primary flex cursor-pointer items-center gap-2 rounded-full px-5 py-2 text-[12.5px] font-semibold"
+              className="liquid-glass-primary flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-5 py-2 text-[12.5px] font-semibold"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              <span>Reprendre la session précédente</span>
+              <span>{t("sessionModal.resume")}</span>
             </button>
           </div>
         </div>

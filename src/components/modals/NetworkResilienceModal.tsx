@@ -7,6 +7,8 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { useI18n } from "../../hooks/useI18n";
+import type { TranslationKey } from "../../i18n";
 import type { NetworkInterruptionState } from "../../types/track";
 
 interface NetworkResilienceModalProps {
@@ -17,10 +19,10 @@ interface NetworkResilienceModalProps {
   onDismiss: () => void;
 }
 
-function summarizeNetworkError(raw: string): string {
+function summarizeNetworkErrorKey(raw: string): TranslationKey {
   const lower = raw.toLowerCase();
   if (lower.includes("429") || lower.includes("too many") || lower.includes("rate")) {
-    return "Limite de requêtes API atteinte (HTTP 429).";
+    return "networkModal.rateLimit";
   }
   if (
     lower.includes("http 500") ||
@@ -28,12 +30,12 @@ function summarizeNetworkError(raw: string): string {
     lower.includes("http 503") ||
     lower.includes("http 504")
   ) {
-    return "Serveur temporairement indisponible.";
+    return "networkModal.serverUnavailable";
   }
   if (lower.includes("timed out") || lower.includes("timeout")) {
-    return "Délai de connexion dépassé.";
+    return "networkModal.timeout";
   }
-  return "Connexion perdue ou limite API atteinte.";
+  return "networkModal.genericError";
 }
 
 export function NetworkResilienceModal({
@@ -43,16 +45,17 @@ export function NetworkResilienceModal({
   onSaveAndQuit,
   onDismiss,
 }: NetworkResilienceModalProps) {
+  const { t, tp } = useI18n();
   if (!interruption) return null;
 
   const readyCount = interruption.readyToExportCount;
   const canExportReady = readyCount > 0;
   const exportReadyLabel =
     readyCount === 0
-      ? "Aucune piste prête"
+      ? t("networkModal.noneReady")
       : readyCount === 1
-        ? "Exporter la piste prête (1)"
-        : `Exporter les ${readyCount} pistes prêtes`;
+        ? t("networkModal.exportReadyOne")
+        : t("networkModal.exportReadyMany", { count: readyCount });
 
   return createPortal(
     <div
@@ -74,10 +77,10 @@ export function NetworkResilienceModal({
                   id="network-resilience-title"
                   className="text-[17px] font-semibold tracking-tight text-primary"
                 >
-                  Connexion interrompue
+                  {t("networkModal.title")}
                 </h2>
                 <p className="mt-0.5 text-[12.5px] text-secondary">
-                  Traitement mis en pause. Votre progression est sauvegardée.
+                  {t("networkModal.subtitle")}
                 </p>
               </div>
             </div>
@@ -85,7 +88,7 @@ export function NetworkResilienceModal({
             <button
               type="button"
               onClick={onDismiss}
-              aria-label="Fermer la fenêtre"
+              aria-label={t("networkModal.closeAria")}
               className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-secondary transition-colors hover:bg-black/10 hover:text-primary dark:hover:bg-white/10"
             >
               <X className="h-4 w-4" />
@@ -98,22 +101,32 @@ export function NetworkResilienceModal({
               className="text-semantic-warning text-[12.5px] font-medium"
               title={interruption.errorMessage}
             >
-              {summarizeNetworkError(interruption.errorMessage)}
+              {t(summarizeNetworkErrorKey(interruption.errorMessage))}
             </p>
             <div className="flex flex-wrap items-center gap-2.5 text-[12px] text-secondary">
               <span className="text-semantic-success inline-flex items-center gap-1 font-medium">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {interruption.exportedCount} exportée
-                {interruption.exportedCount > 1 ? "s" : ""}
+                {tp(
+                  "networkModal.exported.one",
+                  "networkModal.exported.other",
+                  interruption.exportedCount,
+                )}
               </span>
               <span className="text-muted">·</span>
               <span className="text-semantic-info font-medium">
-                {readyCount} prête{readyCount > 1 ? "s" : ""}
+                {tp(
+                  "networkModal.ready.one",
+                  "networkModal.ready.other",
+                  readyCount,
+                )}
               </span>
               <span className="text-muted">·</span>
               <span className="font-medium text-primary">
-                {interruption.remainingCount} restante
-                {interruption.remainingCount > 1 ? "s" : ""}
+                {tp(
+                  "networkModal.remaining.one",
+                  "networkModal.remaining.other",
+                  interruption.remainingCount,
+                )}
               </span>
             </div>
           </div>
@@ -123,10 +136,10 @@ export function NetworkResilienceModal({
             <button
               type="button"
               onClick={onRetry}
-              className="liquid-glass-primary flex w-full cursor-pointer items-center justify-center gap-2 rounded-full px-5 py-2.5 text-[13px] font-semibold"
+              className="liquid-glass-primary flex w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full px-5 py-2.5 text-[13px] font-semibold"
             >
               <RefreshCw className="h-4 w-4" />
-              <span>Réessayer</span>
+              <span>{t("common.retry")}</span>
             </button>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -134,7 +147,7 @@ export function NetworkResilienceModal({
                 type="button"
                 onClick={onExportReady}
                 disabled={!canExportReady}
-                className="btn-semantic-success flex cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[12.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                className="btn-semantic-success flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 py-2.5 text-[12.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Upload className="h-3.5 w-3.5" />
                 <span>{exportReadyLabel}</span>
@@ -143,10 +156,10 @@ export function NetworkResilienceModal({
               <button
                 type="button"
                 onClick={onSaveAndQuit}
-                className="btn-semantic-danger flex cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[12.5px] font-semibold"
+                className="btn-semantic-danger flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 py-2.5 text-[12.5px] font-semibold"
               >
                 <Power className="h-3.5 w-3.5" />
-                <span>Quitter (sauvegardé)</span>
+                <span>{t("networkModal.saveAndQuit")}</span>
               </button>
             </div>
           </div>

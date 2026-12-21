@@ -41,6 +41,8 @@ import type {
   TrackCandidate,
   TrackMetadata,
 } from "../../types/track";
+import { useI18n, useOnLanguageChange } from "../../hooks/useI18n";
+import type { TranslationKey } from "../../i18n";
 import { formatDuration, formatFileSize } from "../../utils/format";
 import { formatKeyBadge, formatKeyPrimary } from "../../utils/musicalKey";
 import { LocalAudioPlayer } from "./LocalAudioPlayer";
@@ -234,24 +236,38 @@ function parseOptionalInt(value: string): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-function getTrackStatusInfo(track: AudioTrackItem): {
+type TranslateFn = (
+  key: TranslationKey,
+  params?: Record<string, string | number>,
+) => string;
+
+function getTrackStatusInfo(
+  track: AudioTrackItem,
+  t: TranslateFn,
+): {
   label: string;
   badgeClass: string;
 } {
   if (track.status === "completed" && track.exportedPath) {
-    return { label: "Exporté", badgeClass: "badge-success" };
+    return { label: t("tracks.status.exported"), badgeClass: "badge-success" };
   }
   if (track.status === "completed") {
-    return { label: "Identifié", badgeClass: "badge-success" };
+    return {
+      label: t("tracks.status.identified"),
+      badgeClass: "badge-success",
+    };
   }
   if (track.status === "failed") {
-    return { label: "Erreur", badgeClass: "badge-danger" };
+    return { label: t("tracks.status.failed"), badgeClass: "badge-danger" };
   }
   if (track.status === "needs_review") {
-    return { label: "À réviser", badgeClass: "badge-warning" };
+    return {
+      label: t("tracks.status.needsReview"),
+      badgeClass: "badge-warning",
+    };
   }
   return {
-    label: "En attente",
+    label: t("tracks.status.pending"),
     badgeClass:
       "border-[var(--content-border)] bg-[var(--content-card-bg)] text-secondary",
   };
@@ -267,20 +283,23 @@ interface PreservedMetadataExtras {
   initialKey?: string;
 }
 
-function getHumanReviewNotice(track: AudioTrackItem): string | null {
+function getHumanReviewNotice(
+  track: AudioTrackItem,
+  t: TranslateFn,
+): string | null {
   if (track.status === "completed") return null;
   if (track.status === "failed") {
-    return "Erreur lors de l'identification automatique — révision manuelle requise.";
+    return t("review.noticeFailed");
   }
   if (track.status === "needs_review") {
     if (track.candidates && track.candidates.length > 0) {
       return track.hasProtectedKeyword
-        ? "Version protégée · Suggestions disponibles"
-        : "Suggestions disponibles";
+        ? t("review.noticeProtectedCandidates")
+        : t("review.noticeCandidates");
     }
     return track.hasProtectedKeyword
-      ? "Version protégée — à vérifier"
-      : "À réviser";
+      ? t("review.noticeProtected")
+      : t("review.noticeDefault");
   }
   return null;
 }
@@ -341,6 +360,8 @@ export function ReviewQueueView({
   onTrackResolved,
   onBackToLibrary,
 }: ReviewQueueViewProps) {
+  const { language, t, tp } = useI18n();
+
   const activeTrack = useMemo(() => {
     if (reviewTracks.length === 0) return null;
     return (
@@ -368,6 +389,11 @@ export function ReviewQueueView({
   const [directArtworkUrl, setDirectArtworkUrl] = useState("");
   const [isApplyingArtworkUrl, setIsApplyingArtworkUrl] = useState(false);
   const [directUrlError, setDirectUrlError] = useState<string | null>(null);
+  useOnLanguageChange(() => {
+    setActionError(null);
+    setArtworkPickerError(null);
+    setDirectUrlError(null);
+  });
   const [previewLoadError, setPreviewLoadError] = useState(false);
   const [isDetectingKey, setIsDetectingKey] = useState(false);
   const [form, setForm] = useState<ManualFormState>({
@@ -616,11 +642,10 @@ export function ReviewQueueView({
           />
         </div>
         <h3 className="text-[19px] font-semibold tracking-tight text-primary">
-          Aucune piste en attente de révision
+          {t("review.emptyTitle")}
         </h3>
         <p className="mt-2 max-w-md text-[13px] leading-relaxed text-secondary">
-          Toutes vos pistes douteuses ont été traitées ou aucun conflit n&apos;a
-          été détecté pendant le lot.
+          {t("review.emptyDesc")}
         </p>
         <button
           type="button"
@@ -628,7 +653,7 @@ export function ReviewQueueView({
           className="liquid-glass-pill mt-6 flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-medium text-primary"
         >
           <ArrowLeft className="h-4 w-4 text-sky-400" />
-          <span>Retour à la Bibliothèque</span>
+          <span>{t("common.backToLibrary")}</span>
         </button>
       </section>
     );
@@ -639,9 +664,7 @@ export function ReviewQueueView({
     const cleaned = quickQuery.trim();
     if (!cleaned || isSearching) return;
     if (!isTauriEnvironment()) {
-      setActionError(
-        "La recherche rapide nécessite l'application desktop Tauri.",
-      );
+      setActionError(t("review.desktopQuickSearchError"));
       return;
     }
 
@@ -651,15 +674,11 @@ export function ReviewQueueView({
       const results = await searchTrackCandidates(searchSource, cleaned);
       setSuggestions(results);
       if (results.length === 0) {
-        setActionError(
-          `Aucun résultat trouvé pour « ${cleaned} ». Essayez une autre source ou raccourcissez la requête.`,
-        );
+        setActionError(t("review.noResults", { query: cleaned }));
       }
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : "Erreur pendant la recherche rapide.",
+        err instanceof Error ? err.message : t("review.quickSearchError"),
       );
     } finally {
       setIsSearching(false);
@@ -685,9 +704,7 @@ export function ReviewQueueView({
   ) => {
     if (exportingKey) return;
     if (!isTauriEnvironment()) {
-      setActionError(
-        "L'export non destructif nécessite l'application desktop Tauri.",
-      );
+      setActionError(t("review.desktopExportError"));
       return;
     }
 
@@ -732,9 +749,7 @@ export function ReviewQueueView({
       onTrackResolved(activeTrack.id, result, fallbackLocalArtwork);
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : "Impossible d'appliquer et d'exporter cette suggestion.",
+        err instanceof Error ? err.message : t("review.applyCandidateError"),
       );
     } finally {
       setExportingKey(null);
@@ -818,9 +833,7 @@ export function ReviewQueueView({
       }
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : "Impossible d'ouvrir le sélecteur d'image.",
+        err instanceof Error ? err.message : t("review.imagePickerError"),
       );
     }
   };
@@ -833,14 +846,12 @@ export function ReviewQueueView({
     try {
       parsed = new URL(trimmed);
     } catch {
-      setDirectUrlError(
-        "URL invalide. Utilisez un lien commençant par https:// ou http://.",
-      );
+      setDirectUrlError(t("review.invalidUrl"));
       return;
     }
 
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      setDirectUrlError("Seules les adresses http:// ou https:// sont acceptées.");
+      setDirectUrlError(t("review.invalidUrlProtocol"));
       return;
     }
 
@@ -851,7 +862,7 @@ export function ReviewQueueView({
         const img = new Image();
         const timeoutId = window.setTimeout(() => {
           img.src = "";
-          reject(new Error("Délai dépassé lors du chargement de l'image."));
+          reject(new Error(t("review.imageTimeout")));
         }, 8000);
         img.onload = () => {
           window.clearTimeout(timeoutId);
@@ -859,11 +870,7 @@ export function ReviewQueueView({
         };
         img.onerror = () => {
           window.clearTimeout(timeoutId);
-          reject(
-            new Error(
-              "Impossible de charger cette image — vérifiez qu'il s'agit d'un lien direct (JPG, PNG, WEBP).",
-            ),
-          );
+          reject(new Error(t("review.imageLoadError")));
         };
         img.src = parsed.toString();
       });
@@ -877,9 +884,7 @@ export function ReviewQueueView({
       setShowArtworkPicker(false);
     } catch (err) {
       setDirectUrlError(
-        err instanceof Error
-          ? err.message
-          : "Impossible de charger cette URL d'image.",
+        err instanceof Error ? err.message : t("review.imageUrlFallbackError"),
       );
     } finally {
       setIsApplyingArtworkUrl(false);
@@ -890,9 +895,7 @@ export function ReviewQueueView({
     const cleaned = (overrideQuery ?? artworkQuery).trim();
     if (!cleaned || isSearchingArtwork) return;
     if (!isTauriEnvironment()) {
-      setArtworkPickerError(
-        "La recherche de pochettes nécessite l'application desktop Tauri.",
-      );
+      setArtworkPickerError(t("review.desktopArtworkError"));
       return;
     }
 
@@ -902,15 +905,11 @@ export function ReviewQueueView({
       const covers = await searchArtworkCandidates(cleaned);
       setArtworkResults(covers);
       if (covers.length === 0) {
-        setArtworkPickerError(
-          `Aucune pochette carrée trouvée pour « ${cleaned} ».`,
-        );
+        setArtworkPickerError(t("review.noArtworks", { query: cleaned }));
       }
     } catch (err) {
       setArtworkPickerError(
-        err instanceof Error
-          ? err.message
-          : "Erreur pendant la recherche de pochettes.",
+        err instanceof Error ? err.message : t("review.artworkSearchError"),
       );
     } finally {
       setIsSearchingArtwork(false);
@@ -942,7 +941,7 @@ export function ReviewQueueView({
     const title = form.title.trim();
     const artist = form.artist.trim();
     if (!title || !artist) {
-      setActionError("Le titre et l'artiste sont obligatoires.");
+      setActionError(t("review.titleArtistRequired"));
       return;
     }
 
@@ -992,16 +991,14 @@ export function ReviewQueueView({
     e.preventDefault();
     if (exportingKey) return;
     if (!isTauriEnvironment()) {
-      setActionError(
-        "L'export non destructif nécessite l'application desktop Tauri.",
-      );
+      setActionError(t("review.desktopExportError"));
       return;
     }
 
     const title = form.title.trim();
     const artist = form.artist.trim();
     if (!title || !artist) {
-      setActionError("Le titre et l'artiste sont obligatoires.");
+      setActionError(t("review.titleArtistRequired"));
       return;
     }
 
@@ -1055,9 +1052,7 @@ export function ReviewQueueView({
       );
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : "Impossible d'enregistrer et d'exporter la piste.",
+        err instanceof Error ? err.message : t("review.saveExportError"),
       );
     } finally {
       setExportingKey(null);
@@ -1080,15 +1075,11 @@ export function ReviewQueueView({
             keyFormat === "camelot" ? detected.camelot : detected.standard,
         }));
       } else {
-        setActionError(
-          "Tonalité non détectable sur cette piste (signal trop faible ou sans harmonie claire).",
-        );
+        setActionError(t("review.keyNotDetected"));
       }
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : "Impossible d'analyser la tonalité audio.",
+        err instanceof Error ? err.message : t("review.keyDetectError"),
       );
     } finally {
       setIsDetectingKey(false);
@@ -1098,9 +1089,10 @@ export function ReviewQueueView({
   const previewArtworkSrc = form.localArtworkPath
     ? toLocalAssetUrl(form.localArtworkPath)
     : form.artworkUrl || null;
-  const activeStatus = getTrackStatusInfo(activeTrack);
+  const activeStatus = getTrackStatusInfo(activeTrack, t);
+  const humanNotice = getHumanReviewNotice(activeTrack, t);
   const onlyReviewTracks = reviewTracks.every(
-    (t) => t.status === "needs_review" || t.status === "failed",
+    (track) => track.status === "needs_review" || track.status === "failed",
   );
 
   return (
@@ -1109,15 +1101,24 @@ export function ReviewQueueView({
       <aside className="content-surface flex w-56 shrink-0 flex-col overflow-hidden rounded-[24px]">
         <div className="border-b border-[var(--content-divider)] px-4 py-3">
           <h3 className="text-[13px] font-semibold text-primary">
-            {reviewTracks.length} piste{reviewTracks.length > 1 ? "s" : ""}{" "}
-            {onlyReviewTracks ? "à réviser" : "à éditer"}
+            {onlyReviewTracks
+              ? tp(
+                  "review.queueHeaderReview.one",
+                  "review.queueHeaderReview.other",
+                  reviewTracks.length,
+                )
+              : tp(
+                  "review.queueHeaderEdit.one",
+                  "review.queueHeaderEdit.other",
+                  reviewTracks.length,
+                )}
           </h3>
         </div>
 
         <ul className="custom-scrollbar flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
           {reviewTracks.map((track) => {
             const isSelected = track.id === activeTrack.id;
-            const statusInfo = getTrackStatusInfo(track);
+            const statusInfo = getTrackStatusInfo(track, t);
             return (
               <li key={track.id}>
                 <button
@@ -1187,12 +1188,14 @@ export function ReviewQueueView({
               </span>
             </div>
             <p className="mt-1 truncate text-[11.5px] text-muted">
-              Dossier : {activeTrack.parentFolder} ·{" "}
-              {formatFileSize(activeTrack.sizeBytes)}
+              {t("review.folderMeta", {
+                folder: activeTrack.parentFolder,
+                size: formatFileSize(activeTrack.sizeBytes, language),
+              })}
             </p>
-            {getHumanReviewNotice(activeTrack) && (
+            {humanNotice && (
               <p className="text-semantic-warning mt-1.5 text-[12px] font-medium">
-                {getHumanReviewNotice(activeTrack)}
+                {humanNotice}
               </p>
             )}
           </div>
@@ -1215,13 +1218,13 @@ export function ReviewQueueView({
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-primary">
               <Search className="h-4 w-4 text-sky-400" />
-              <h4>Recherche rapide</h4>
+              <h4>{t("review.quickSearchTitle")}</h4>
             </div>
 
             {/* Unified 7-source custom Liquid Glass popover */}
             <div ref={sourceMenuRef} className="relative flex items-center gap-2">
               <span className="text-[11px] font-medium text-muted">
-                Source
+                {t("review.sourceLabel")}
               </span>
               <button
                 type="button"
@@ -1229,7 +1232,7 @@ export function ReviewQueueView({
                 onClick={() => setSourceMenuOpen((prev) => !prev)}
                 aria-haspopup="listbox"
                 aria-expanded={sourceMenuOpen}
-                aria-label="Source de recherche rapide"
+                aria-label={t("review.sourceAria")}
                 className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11.5px] font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span>
@@ -1246,7 +1249,7 @@ export function ReviewQueueView({
               {sourceMenuOpen && (
                 <div
                   role="listbox"
-                  aria-label="Choisir une source de recherche"
+                  aria-label={t("review.sourceListAria")}
                   className="modal-surface absolute right-0 top-full z-40 mt-1.5 w-52 rounded-[16px] p-1.5"
                 >
                   {QUICK_SEARCH_SOURCES.map((opt) => {
@@ -1272,7 +1275,7 @@ export function ReviewQueueView({
                           <span>{opt.label}</span>
                           {needsToken && (
                             <span className="text-[10px] font-normal text-muted">
-                              (token requis)
+                              {t("review.tokenRequired")}
                             </span>
                           )}
                         </span>
@@ -1300,8 +1303,8 @@ export function ReviewQueueView({
               }}
               placeholder={
                 searchSource === "youtube" || searchSource === "soundcloud"
-                  ? "Ex: Daft Punk Get Lucky Remix ou Bad Bunny Live"
-                  : "Ex: Bad Bunny NUEVAYoL ou Shay - T mimi"
+                  ? t("review.quickSearchPlaceholderYtdlp")
+                  : t("review.quickSearchPlaceholderDefault")
               }
               className="min-w-0 flex-1 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] px-4 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
             />
@@ -1313,12 +1316,12 @@ export function ReviewQueueView({
               {isSearching ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-                  <span>Recherche…</span>
+                  <span>{t("common.searching")}</span>
                 </>
               ) : (
                 <>
                   <Search className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Rechercher</span>
+                  <span>{t("common.search")}</span>
                 </>
               )}
             </button>
@@ -1330,18 +1333,16 @@ export function ReviewQueueView({
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-primary">
               <Sparkles className="h-4 w-4 text-sky-400" />
-              <h4>Suggestions ({suggestions.length})</h4>
+              <h4>{t("review.suggestionsTitle", { count: suggestions.length })}</h4>
             </div>
             <span className="text-[11px] text-muted">
-              Éditer, valider en lot ou exporter directement
+              {t("review.suggestionsHint")}
             </span>
           </div>
 
           {suggestions.length === 0 ? (
             <p className="rounded-[12px] border border-dashed border-[var(--content-border)] px-4 py-4 text-center text-[12px] text-muted">
-              Aucune suggestion automatique disponible pour l&apos;instant —
-              utilisez la barre de recherche rapide ci-dessus ou le formulaire
-              manuel ci-dessous.
+              {t("review.noSuggestions")}
             </p>
           ) : (
             <ul className="flex flex-col gap-2.5">
@@ -1419,18 +1420,18 @@ export function ReviewQueueView({
                         disabled={exportingKey !== null}
                         className="liquid-glass-pill cursor-pointer rounded-full px-3 py-1 text-[11.5px] font-medium text-secondary hover:text-primary disabled:opacity-50"
                       >
-                        Éditer
+                        {t("common.edit")}
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleValidateCandidate(cand)}
                         disabled={exportingKey !== null}
-                        title="Valider les tags (passe à Identifié sans exporter tout de suite)"
+                        title={t("review.validateTitle")}
                         className="liquid-glass-pill flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-medium text-primary disabled:opacity-50"
                       >
                         <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        <span>Valider</span>
+                        <span>{t("review.validate")}</span>
                       </button>
 
                       <button
@@ -1444,7 +1445,7 @@ export function ReviewQueueView({
                         ) : (
                           <Upload className="h-3.5 w-3.5" />
                         )}
-                        <span>Exporter</span>
+                        <span>{t("review.export")}</span>
                       </button>
                     </div>
                   </li>
@@ -1467,11 +1468,15 @@ export function ReviewQueueView({
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-primary">
               <Wand2 className="h-4 w-4 text-sky-400" />
-              <h4>Formulaire manuel &amp; pochette personnalisée</h4>
+              <h4>{t("review.manualFormTitle")}</h4>
             </div>
             <span className="text-[11px] text-muted">
-              Table Rase + export{" "}
-              {exportMode === "dynamic" ? "Dynamique" : "Plat"}
+              {t("review.manualFormSubtitle", {
+                mode:
+                  exportMode === "dynamic"
+                    ? t("common.exportDynamic")
+                    : t("common.exportFlat"),
+              })}
             </span>
           </div>
 
@@ -1482,14 +1487,16 @@ export function ReviewQueueView({
                 {previewArtworkSrc && !previewLoadError ? (
                   <img
                     src={previewArtworkSrc}
-                    alt="Aperçu pochette"
+                    alt={t("review.artworkPreviewAlt")}
                     onError={() => setPreviewLoadError(true)}
                     className="h-full w-full object-cover"
                   />
                 ) : (
                   <div className="flex flex-col items-center gap-1 text-center text-muted">
                     <Music className="h-6 w-6" />
-                    <span className="text-[10.5px]">Aucune pochette</span>
+                    <span className="text-[10.5px]">
+                      {t("review.noArtwork")}
+                    </span>
                   </div>
                 )}
               </div>
@@ -1502,7 +1509,7 @@ export function ReviewQueueView({
                   className="liquid-glass-pill flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-medium text-primary"
                 >
                   <ImagePlus className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Choisir une image…</span>
+                  <span>{t("review.pickImage")}</span>
                 </button>
 
                 <button
@@ -1516,7 +1523,7 @@ export function ReviewQueueView({
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Pochette HD en ligne</span>
+                  <span>{t("review.onlineArtwork")}</span>
                 </button>
 
                 {(form.localArtworkPath || form.artworkUrl) && (
@@ -1532,7 +1539,7 @@ export function ReviewQueueView({
                     className="flex w-full cursor-pointer items-center justify-center gap-1 rounded-full py-1 text-[11px] text-muted hover:text-rose-400"
                   >
                     <Trash2 className="h-3 w-3" />
-                    <span>Retirer la pochette</span>
+                    <span>{t("review.removeArtwork")}</span>
                   </button>
                 )}
               </div>
@@ -1542,7 +1549,7 @@ export function ReviewQueueView({
             <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] font-medium text-secondary">
-                  Titre *
+                  {t("review.field.title")}
                 </span>
                 <input
                   ref={titleInputRef}
@@ -1558,7 +1565,7 @@ export function ReviewQueueView({
 
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] font-medium text-secondary">
-                  Artiste *
+                  {t("review.field.artist")}
                 </span>
                 <input
                   type="text"
@@ -1573,7 +1580,7 @@ export function ReviewQueueView({
 
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] font-medium text-secondary">
-                  Artiste de l&apos;album
+                  {t("review.field.albumArtist")}
                 </span>
                 <input
                   type="text"
@@ -1584,14 +1591,14 @@ export function ReviewQueueView({
                       albumArtist: e.target.value,
                     }))
                   }
-                  placeholder="Verrouillé sur l'artiste principal si vide"
+                  placeholder={t("review.field.albumArtistPlaceholder")}
                   className="rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
                 />
               </label>
 
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] font-medium text-secondary">
-                  Album / Single
+                  {t("review.field.album")}
                 </span>
                 <input
                   type="text"
@@ -1599,7 +1606,7 @@ export function ReviewQueueView({
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, album: e.target.value }))
                   }
-                  placeholder="Reprend le titre si single"
+                  placeholder={t("review.field.albumPlaceholder")}
                   className="rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
                 />
               </label>
@@ -1607,7 +1614,7 @@ export function ReviewQueueView({
               <div className="grid grid-cols-2 gap-2">
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-medium text-secondary">
-                    Année
+                    {t("review.field.year")}
                   </span>
                   <input
                     type="number"
@@ -1623,7 +1630,7 @@ export function ReviewQueueView({
 
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-medium text-secondary">
-                    Genre
+                    {t("review.field.genre")}
                   </span>
                   <input
                     type="text"
@@ -1631,7 +1638,7 @@ export function ReviewQueueView({
                     onChange={(e) =>
                       setForm((prev) => ({ ...prev, genre: e.target.value }))
                     }
-                    placeholder="Pop, Hip-Hop/Rap…"
+                    placeholder={t("review.field.genrePlaceholder")}
                     className="rounded-[12px] border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-[12.5px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
                   />
                 </label>
@@ -1640,7 +1647,7 @@ export function ReviewQueueView({
               <div className={`grid gap-2 ${proDjMode ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2"}`}>
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-medium text-secondary">
-                    N° de piste
+                    {t("review.field.trackNumber")}
                   </span>
                   <input
                     type="number"
@@ -1658,7 +1665,7 @@ export function ReviewQueueView({
 
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-medium text-secondary">
-                    N° de disque
+                    {t("review.field.discNumber")}
                   </span>
                   <input
                     type="number"
@@ -1678,7 +1685,7 @@ export function ReviewQueueView({
                   <>
                     <label className="flex flex-col gap-1">
                       <span className="text-[11px] font-medium text-secondary">
-                        BPM
+                        {t("review.field.bpm")}
                       </span>
                       <input
                         type="number"
@@ -1699,7 +1706,7 @@ export function ReviewQueueView({
                     <label className="flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-1.5">
                         <span className="text-[11px] font-medium text-secondary">
-                          Tonalité (Key)
+                          {t("review.field.key")}
                         </span>
                         {formatKeyBadge(form.initialKey, keyFormat) && (
                           <span className="badge-info rounded-full border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
@@ -1724,8 +1731,8 @@ export function ReviewQueueView({
                           type="button"
                           onClick={() => void handleDetectKey()}
                           disabled={isDetectingKey || !isTauriEnvironment()}
-                          title="Détecter la tonalité musicale localement (FFT / Camelot)"
-                          aria-label="Détecter la tonalité musicale"
+                          title={t("review.detectKeyTitle")}
+                          aria-label={t("review.detectKeyAria")}
                           className="liquid-glass-pill flex h-[36px] w-[36px] shrink-0 cursor-pointer items-center justify-center rounded-[12px] text-sky-400 transition-colors hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           {isDetectingKey ? (
@@ -1747,15 +1754,12 @@ export function ReviewQueueView({
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[12px] font-semibold text-primary">
                   <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-                  <span>
-                    Sélecteur de pochettes HD (jusqu&apos;à 16 résultats) ou URL
-                    directe
-                  </span>
+                  <span>{t("review.artworkPickerTitle")}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowArtworkPicker(false)}
-                  aria-label="Fermer le sélecteur de pochettes"
+                  aria-label={t("review.closeArtworkPickerAria")}
                   className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-white/10 hover:text-primary"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1781,7 +1785,7 @@ export function ReviewQueueView({
                           void handleApplyDirectArtworkUrl();
                         }
                       }}
-                      placeholder="Coller une URL d'image directe (https://...)"
+                      placeholder={t("review.directUrlPlaceholder")}
                       className={`min-w-0 w-full rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] py-1.5 pl-8 text-[12px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none ${
                         directArtworkUrl ? "pr-8" : "pr-3.5"
                       }`}
@@ -1793,8 +1797,8 @@ export function ReviewQueueView({
                           setDirectArtworkUrl("");
                           setDirectUrlError(null);
                         }}
-                        aria-label="Effacer l'URL d'image"
-                        title="Effacer l'URL"
+                        aria-label={t("review.clearUrlAria")}
+                        title={t("review.clearUrlTitle")}
                         className="absolute right-2 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-white/10 hover:text-primary"
                       >
                         <X className="h-3 w-3" />
@@ -1812,7 +1816,7 @@ export function ReviewQueueView({
                     ) : (
                       <Check className="h-3.5 w-3.5 text-emerald-400" />
                     )}
-                    <span>Appliquer</span>
+                    <span>{t("common.apply")}</span>
                   </button>
                 </div>
                 {directUrlError && (
@@ -1834,7 +1838,7 @@ export function ReviewQueueView({
                       void handleSearchArtworks();
                     }
                   }}
-                  placeholder="Rechercher sur Apple Music (Ex: Kim Petras, SOPHIE…)"
+                  placeholder={t("review.searchAppleMusicPlaceholder")}
                   className="min-w-0 flex-1 rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-3.5 py-1.5 text-[12px] text-primary placeholder:text-muted focus:border-sky-400/60 focus:outline-none"
                 />
                 <button
@@ -1848,7 +1852,7 @@ export function ReviewQueueView({
                   ) : (
                     <Search className="h-3.5 w-3.5 text-sky-400" />
                   )}
-                  <span>Chercher</span>
+                  <span>{t("review.searchShort")}</span>
                 </button>
               </div>
 
@@ -1917,11 +1921,11 @@ export function ReviewQueueView({
                 !form.title.trim() ||
                 !form.artist.trim()
               }
-              title="Valider ces tags sans exporter tout de suite"
+              title={t("review.validateTagsTitle")}
               className="liquid-glass-pill flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium text-primary disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-4 w-4 text-emerald-400" />
-              <span>Valider les tags</span>
+              <span>{t("review.validateTags")}</span>
             </button>
 
             <button
@@ -1936,12 +1940,12 @@ export function ReviewQueueView({
               {exportingKey === "manual" ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Export en cours…</span>
+                  <span>{t("review.exporting")}</span>
                 </>
               ) : (
                 <>
                   <Upload className="h-4 w-4" />
-                  <span>Enregistrer &amp; Exporter</span>
+                  <span>{t("review.saveAndExport")}</span>
                 </>
               )}
             </button>

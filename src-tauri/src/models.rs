@@ -172,6 +172,8 @@ pub struct AudioTrackItem {
     pub bitrate_kbps: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_rate_hz: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit_depth: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -409,6 +411,10 @@ pub struct DuplicateGroup {
     pub display_label: String,
     pub match_reason: String,
     pub track_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_track_id: Option<String>,
+    #[serde(default)]
+    pub is_tie: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

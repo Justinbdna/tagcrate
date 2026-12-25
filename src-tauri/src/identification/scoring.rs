@@ -21,9 +21,9 @@ use crate::identification::normalizer::{
 };
 use crate::models::{MetadataSource, ReleaseType, TrackCandidate};
 use crate::tagger::rules::{
-    detect_protected_keyword, extract_primary_artist, is_compilation_artist_value,
-    looks_like_artist_retrospective_album, looks_like_multi_artist_compilation_album,
-    strip_feat_from_title,
+    canonical_protected_keyword, detect_all_protected_keywords, detect_protected_keyword,
+    extract_primary_artist, is_compilation_artist_value, looks_like_artist_retrospective_album,
+    looks_like_multi_artist_compilation_album, strip_feat_from_title,
 };
 
 /// Écart maximal de durée (en secondes) toléré avant rejet dur.
@@ -651,15 +651,17 @@ pub fn evaluate_candidate(
         penalty_total += 0.22;
     }
 
-    // Pénalité si le candidat porte un mot-clé protégé (Live/Remix/Slowed) non demandé localement
-    let cand_protected = detect_protected_keyword(&candidate.title);
-    if cand_protected.is_some() && query.protected_keyword.is_none() {
+    // Pénalité si le candidat porte un mot-clé protégé (Live/Remix/Demo/Work Tape/…) non demandé localement,
+    // ou si un résultat studio standard tente de remplacer une variante protégée locale (#88).
+    let cand_protected_all = detect_all_protected_keywords(&candidate.title);
+    if !cand_protected_all.is_empty() && query.protected_keyword.is_none() {
         penalty_total += 0.28;
     } else if let Some(expected_kw) = query.protected_keyword {
-        if cand_protected == Some(expected_kw) {
+        let expected_canon = canonical_protected_keyword(expected_kw);
+        if cand_protected_all.contains(&expected_canon) {
             duration_adjustment += 0.06;
         } else {
-            penalty_total += 0.18;
+            penalty_total += 0.35;
         }
     }
 

@@ -16,15 +16,15 @@ use crate::tagger::rules::contains_protected_keyword;
 
 pub const SUPPORTED_AUDIO_EXTENSIONS: &[&str] = &["mp3", "m4a", "aac", "flac", "wav"];
 
-fn read_audio_properties(path: &Path) -> (Option<u64>, Option<u32>, Option<u32>) {
+fn read_audio_properties(path: &Path) -> (Option<u64>, Option<u32>, Option<u32>, Option<u8>) {
     let Ok(probe) = Probe::open(path) else {
-        return (None, None, None);
+        return (None, None, None, None);
     };
     let Ok(guessed) = probe.guess_file_type() else {
-        return (None, None, None);
+        return (None, None, None, None);
     };
     let Ok(tagged_file) = guessed.read() else {
-        return (None, None, None);
+        return (None, None, None, None);
     };
     let props = tagged_file.properties();
     let mut duration_secs = {
@@ -36,13 +36,14 @@ fn read_audio_properties(path: &Path) -> (Option<u64>, Option<u32>, Option<u32>)
     }
     let bitrate_kbps = props.audio_bitrate().filter(|&b| b > 0);
     let sample_rate_hz = props.sample_rate().filter(|&s| s > 0);
-    (duration_secs, bitrate_kbps, sample_rate_hz)
+    let bit_depth = props.bit_depth().filter(|&d| d > 0);
+    (duration_secs, bitrate_kbps, sample_rate_hz, bit_depth)
 }
 
 /// Mesure la durée en secondes d'un fichier audio (lecture rapide `lofty`, puis fallback `ffmpeg`
 /// si l'en-tête renvoie `0`, ex. FLAC sans `total_samples`).
 pub fn probe_audio_duration_secs(path: &Path) -> Option<u64> {
-    let (duration_secs, _, _) = read_audio_properties(path);
+    let (duration_secs, _, _, _) = read_audio_properties(path);
     duration_secs
 }
 
@@ -77,7 +78,7 @@ fn build_track_item(path: &Path, extension: String) -> Option<AudioTrackItem> {
 
     let source_path = path.to_string_lossy().into_owned();
     let has_protected_keyword = contains_protected_keyword(&file_name);
-    let (duration_secs, bitrate_kbps, sample_rate_hz) = read_audio_properties(path);
+    let (duration_secs, bitrate_kbps, sample_rate_hz, bit_depth) = read_audio_properties(path);
 
     Some(AudioTrackItem {
         id: source_path.to_lowercase(),
@@ -98,6 +99,7 @@ fn build_track_item(path: &Path, extension: String) -> Option<AudioTrackItem> {
         duration_secs,
         bitrate_kbps,
         sample_rate_hz,
+        bit_depth,
     })
 }
 

@@ -79,11 +79,12 @@ function normalizeForDupFallback(raw: string): string {
 }
 
 function cleanStemFallback(fileName: string): string {
-  const stem = fileName.replace(/\.[^.]+$/, "");
+  const stem = fileName.normalize("NFC").replace(/\.[^.]+$/, "");
   return stem
     .replace(/^\s*\d{1,3}\s*[-._–—)\]]\s*/, "")
     .replace(/\s*(?:[-–—]\s*)?(?:copy|copie)(?:\s*\d{1,2})?\s*$/i, "")
     .replace(/\s*\(\d{1,2}\)\s*$/, "")
+    .replace(/__+mac(?:\s*\d{1,2})?\s*$/i, "")
     .replace(/__+\d{1,2}\s*$/, "")
     .replace(/_(\d{1,2})\s*$/, "")
     .replace(/_/g, " ")

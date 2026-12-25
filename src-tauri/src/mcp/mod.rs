@@ -1612,6 +1612,7 @@ mod tests {
             duration_secs: Some(215),
             bitrate_kbps: Some(320),
             sample_rate_hz: Some(44_100),
+            bit_depth: None,
         }
     }
 
@@ -2030,6 +2031,7 @@ mod tests {
                 duration_secs: Some(227),
                 bitrate_kbps: Some(128),
                 sample_rate_hz: Some(44100),
+                bit_depth: None,
             },
             AudioTrackItem {
                 id: "pending-filename-only".to_string(),
@@ -2050,6 +2052,7 @@ mod tests {
                 duration_secs: Some(320),
                 bitrate_kbps: Some(320),
                 sample_rate_hz: Some(44100),
+                bit_depth: None,
             },
         ]);
         assert_eq!(synced, 2);

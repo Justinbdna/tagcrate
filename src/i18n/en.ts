@@ -349,6 +349,7 @@ export const en: TranslationDictionary = {
   "duplicates.selectKeepAria": "Select {badge} to keep",
   "duplicates.lossless": "Lossless",
   "duplicates.recommended": "Best Quality",
+  "duplicates.tie": "TIE",
   "duplicates.format": "Format",
   "duplicates.audio": "Audio",
   "duplicates.size": "Size",

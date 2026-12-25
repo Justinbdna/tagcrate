@@ -40,16 +40,33 @@ const MULTI_BADGE_CLASSES = [
   "badge-success",
 ];
 
-function qualityScore(track: AudioTrackItem): number {
-  const ext = track.extension.toUpperCase();
-  const formatWeight =
-    ext === "FLAC" || ext === "WAV"
-      ? 4_000_000_000
-      : ext === "M4A" || ext === "AAC"
-        ? 3_000_000_000
-        : 2_000_000_000;
-  const bitrateWeight = (track.bitrateKbps ?? 0) * 1_000_000;
-  return formatWeight + bitrateWeight + track.sizeBytes;
+const LOSSLESS_EXTENSIONS = new Set(["FLAC", "WAV", "ALAC", "AIFF"]);
+
+function isLosslessExtension(ext: string): boolean {
+  return LOSSLESS_EXTENSIONS.has(ext.trim().toUpperCase());
+}
+
+/**
+ * Comparateur de qualité audio strictement technique :
+ * 1. Lossless > Lossy
+ * 2. Débit réel (kbps)
+ * 3. Fréquence d'échantillonnage (Hz)
+ * 4. Profondeur de bits (bitDepth)
+ * Ne départage jamais sur la taille brute en octets (sizeBytes).
+ */
+function compareAudioQuality(a: AudioTrackItem, b: AudioTrackItem): number {
+  const losslessDiff =
+    Number(isLosslessExtension(a.extension)) -
+    Number(isLosslessExtension(b.extension));
+  if (losslessDiff !== 0) return losslessDiff;
+
+  const bitrateDiff = (a.bitrateKbps ?? 0) - (b.bitrateKbps ?? 0);
+  if (bitrateDiff !== 0) return bitrateDiff;
+
+  const sampleRateDiff = (a.sampleRateHz ?? 0) - (b.sampleRateHz ?? 0);
+  if (sampleRateDiff !== 0) return sampleRateDiff;
+
+  return (a.bitDepth ?? 0) - (b.bitDepth ?? 0);
 }
 
 function formatSampleRate(hz: number | undefined, locale: string): string {
@@ -62,6 +79,7 @@ function TrackCompareCard({
   accentClass,
   track,
   isRecommended,
+  isTie,
   isMultiMode,
   isSelected,
   onToggleSelect,
@@ -73,6 +91,7 @@ function TrackCompareCard({
   accentClass: string;
   track: AudioTrackItem;
   isRecommended: boolean;
+  isTie?: boolean;
   isMultiMode: boolean;
   isSelected?: boolean;
   onToggleSelect?: () => void;
@@ -98,13 +117,13 @@ function TrackCompareCard({
     ? `${track.metadata.artist} — ${track.metadata.title}`
     : track.fileName;
   const showFileNameSubline = displayTitle !== track.fileName;
-  const isLossless =
-    track.extension === "FLAC" || track.extension === "WAV";
+  const isLossless = isLosslessExtension(track.extension);
 
   const bitrateParts: string[] = [];
   if (track.bitrateKbps) bitrateParts.push(`${track.bitrateKbps} kbps`);
   const sr = formatSampleRate(track.sampleRateHz, locale);
   if (sr) bitrateParts.push(sr);
+  if (track.bitDepth) bitrateParts.push(`${track.bitDepth}-bit`);
   const bitrateLabel = bitrateParts.length > 0 ? bitrateParts.join(" · ") : "—";
 
   return (
@@ -149,12 +168,16 @@ function TrackCompareCard({
             )}
           </div>
 
-          {isRecommended && (
+          {isRecommended ? (
             <span className="badge-success inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold">
               <Sparkles className="h-3 w-3" />
               {t("duplicates.recommended")}
             </span>
-          )}
+          ) : isTie ? (
+            <span className="liquid-glass-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-secondary">
+              {t("duplicates.tie")}
+            </span>
+          ) : null}
         </div>
 
         {/* Cover + Track Identity (clickable in multi mode to toggle selection) */}
@@ -320,18 +343,25 @@ export function DuplicateComparatorView({
 
   const isMultiMode = groupTracks.length >= 3;
 
-  // Compute recommended best-quality track(s)
-  const bestScore = useMemo(() => {
-    if (groupTracks.length === 0) return -1;
-    return Math.max(...groupTracks.map(qualityScore));
+  // Compute recommended best-quality track(s) strictly on audio specs (never sizeBytes)
+  const qualitySummary = useMemo(() => {
+    if (groupTracks.length === 0) {
+      return { bestTrack: null as AudioTrackItem | null, winnerIds: new Set<string>(), isTie: false };
+    }
+    let bestTrack = groupTracks[0];
+    for (let i = 1; i < groupTracks.length; i += 1) {
+      if (compareAudioQuality(groupTracks[i], bestTrack) > 0) {
+        bestTrack = groupTracks[i];
+      }
+    }
+    const winnerIds = new Set(
+      groupTracks
+        .filter((t) => compareAudioQuality(t, bestTrack) === 0)
+        .map((t) => t.id),
+    );
+    const isTie = winnerIds.size > 1;
+    return { bestTrack, winnerIds, isTie };
   }, [groupTracks]);
-
-  const hasDistinctWinner = useMemo(() => {
-    if (groupTracks.length < 2) return false;
-    const scores = groupTracks.map(qualityScore);
-    const minScore = Math.min(...scores);
-    return bestScore > minScore;
-  }, [groupTracks, bestScore]);
 
   // Reset players and default selection when switching groups or track count changes
   const groupTrackIdsKey = groupTracks.map((t) => t.id).join("|");
@@ -345,10 +375,11 @@ export function DuplicateComparatorView({
     });
 
     if (groupTracks.length >= 3) {
-      const bestTrack = groupTracks.reduce((best, cur) =>
-        qualityScore(cur) > qualityScore(best) ? cur : best,
-      );
-      setSelectedIds(new Set([bestTrack.id]));
+      if (!qualitySummary.isTie && qualitySummary.bestTrack) {
+        setSelectedIds(new Set([qualitySummary.bestTrack.id]));
+      } else {
+        setSelectedIds(new Set());
+      }
     } else {
       setSelectedIds(new Set());
     }
@@ -496,8 +527,9 @@ export function DuplicateComparatorView({
         {isMultiMode ? (
           <div className="grid grid-cols-1 auto-rows-max content-start gap-3 pb-4 sm:gap-4 md:grid-cols-2 xl:grid-cols-3">
             {groupTracks.map((track, idx) => {
-              const isRecommended =
-                hasDistinctWinner && qualityScore(track) === bestScore;
+              const isTop = qualitySummary.winnerIds.has(track.id);
+              const isRecommended = !qualitySummary.isTie && isTop;
+              const isTie = qualitySummary.isTie && isTop;
               return (
                 <TrackCompareCard
                   key={track.id}
@@ -507,6 +539,7 @@ export function DuplicateComparatorView({
                   }
                   track={track}
                   isRecommended={isRecommended}
+                  isTie={isTie}
                   isMultiMode
                   isSelected={selectedIds.has(track.id)}
                   onToggleSelect={() => toggleTrackSelection(track.id)}
@@ -523,29 +556,35 @@ export function DuplicateComparatorView({
           </div>
         ) : (
           trackA &&
-          trackB && (
-            <div className="grid grid-cols-1 auto-rows-max content-start gap-3 pb-4 sm:gap-4 md:grid-cols-2">
-              <TrackCompareCard
-                badgeLabel={t("duplicates.trackBadgeA")}
-                accentClass="badge-info"
-                track={trackA}
-                isRecommended={qualityScore(trackA) > qualityScore(trackB)}
-                isMultiMode={false}
-                externalPauseSignal={pauseSignals[trackA.id] ?? 0}
-                onPlayStart={() => pauseAllExcept(trackA.id)}
-              />
+          trackB && (() => {
+            const cmp = compareAudioQuality(trackA, trackB);
+            const isPairTie = cmp === 0;
+            return (
+              <div className="grid grid-cols-1 auto-rows-max content-start gap-3 pb-4 sm:gap-4 md:grid-cols-2">
+                <TrackCompareCard
+                  badgeLabel={t("duplicates.trackBadgeA")}
+                  accentClass="badge-info"
+                  track={trackA}
+                  isRecommended={cmp > 0}
+                  isTie={isPairTie}
+                  isMultiMode={false}
+                  externalPauseSignal={pauseSignals[trackA.id] ?? 0}
+                  onPlayStart={() => pauseAllExcept(trackA.id)}
+                />
 
-              <TrackCompareCard
-                badgeLabel={t("duplicates.trackBadgeB")}
-                accentClass="badge-duplicate"
-                track={trackB}
-                isRecommended={qualityScore(trackB) > qualityScore(trackA)}
-                isMultiMode={false}
-                externalPauseSignal={pauseSignals[trackB.id] ?? 0}
-                onPlayStart={() => pauseAllExcept(trackB.id)}
-              />
-            </div>
-          )
+                <TrackCompareCard
+                  badgeLabel={t("duplicates.trackBadgeB")}
+                  accentClass="badge-duplicate"
+                  track={trackB}
+                  isRecommended={cmp < 0}
+                  isTie={isPairTie}
+                  isMultiMode={false}
+                  externalPauseSignal={pauseSignals[trackB.id] ?? 0}
+                  onPlayStart={() => pauseAllExcept(trackB.id)}
+                />
+              </div>
+            );
+          })()
         )}
       </div>
 

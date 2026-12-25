@@ -15,16 +15,29 @@ use regex::Regex;
 use crate::models::{ExistingTrackTags, MetadataSource, TrackMetadata};
 
 pub const PROTECTED_KEYWORDS: &[&str] = &[
-    "live",
-    "acoustic",
+    "work tape",
+    "worktape",
     "sped up",
     "slowed",
-    "reverb",
     "nightcore",
-    "chopped",
-    "instrumental",
     "remix",
     "mashup",
+    "acapella",
+    "a cappella",
+    "instrumental",
+    "acoustic",
+    "alternate",
+    "unreleased",
+    "demo",
+    "live",
+    "piano",
+    "reverb",
+    "chopped",
+    "edit",
+    "version",
+    "mix",
+    "alt",
+    "vip",
 ];
 
 pub const DIRTY_TAG_PATTERNS: &[&str] = &[
@@ -170,7 +183,7 @@ fn noise_brackets_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|visualizer)|clip\s*officiel|audio\s*officiel|vid[ée]o\s*officielle|lyrics?|paroles|audio|(?:full\s*)?hd|hq|4k|320\s*kbps|explicit|clean|music\s*video|visualizer|exclus?|unreleased|tiktok|prod\.?(?:\s+by)?\s+[^\)\]]+)[\)\]]",
+            r"(?i)[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|visualizer)|clip\s*officiel|audio\s*officiel|vid[ée]o\s*officielle|lyrics?|paroles|audio|(?:full\s*)?hd|hq|4k|320\s*kbps|explicit|clean|music\s*video|visualizer|exclus?|tiktok|prod\.?(?:\s+by)?\s+[^\)\]]+)[\)\]]",
         )
         .expect("valid noise regex")
     })
@@ -324,12 +337,17 @@ fn double_underscore_copy_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"__+\d{1,2}\s*$").expect("valid double underscore copy regex"))
 }
 
+fn mac_copy_suffix_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)__+mac(?:\s*\d{1,2})?\s*$").expect("valid mac copy suffix regex"))
+}
+
 fn single_underscore_copy_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"_\d{1,2}\s*$").expect("valid single underscore copy regex"))
 }
 
-/// Supprime les suffixes techniques de doublons en fin de libellé (`__2`, `_1`, `(1)`,
+/// Supprime les suffixes techniques de doublons en fin de libellé (`__2`, `__mac`, `_1`, `(1)`,
 /// `(2)`, ` - Copy`, ` copie`) tout en préservant les mentions musicales légitimes (`pt. 2`,
 /// `Part 2`, `Vol. 2`, `v2`, `Remix 2`, `Chulo_pt_2`).
 pub fn strip_duplicate_copy_suffix(input: &str) -> String {
@@ -344,6 +362,11 @@ pub fn strip_duplicate_copy_suffix(input: &str) -> String {
                 next = candidate.to_string();
             }
         } else if let Some(m) = paren_copy_suffix_re().find(&next) {
+            let candidate = next[..m.start()].trim_end();
+            if !candidate.is_empty() {
+                next = candidate.to_string();
+            }
+        } else if let Some(m) = mac_copy_suffix_re().find(&next) {
             let candidate = next[..m.start()].trim_end();
             if !candidate.is_empty() {
                 next = candidate.to_string();
@@ -483,19 +506,177 @@ pub fn extract_folder_hints(source_path: &Path) -> (Option<String>, Option<Strin
     }
 }
 
-/// Retourne le premier mot-clé intouchable détecté (avec limites de mots pour éviter les faux positifs
-/// comme "Deliver" pour "live" ou "Olive" pour "live").
+fn audio_ext_suffix_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\.(?:mp3|m4a|aac|flac|wav|ogg|aiff|alac|opus|wma)$")
+            .expect("valid audio ext suffix regex")
+    })
+}
+
+fn protected_keyword_regexes() -> &'static [(&'static str, Regex)] {
+    static RE_LIST: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
+    RE_LIST.get_or_init(|| {
+        PROTECTED_KEYWORDS
+            .iter()
+            .map(|&kw| {
+                let pattern = format!(r"(?i)(?:^|[^a-z0-9]){}(?:$|[^a-z0-9])", regex::escape(kw));
+                let re = Regex::new(&pattern).expect("valid protected keyword regex");
+                (kw, re)
+            })
+            .collect()
+    })
+}
+
+/// Règles contextuelles pour les mots-clés ambigus (`live`, `piano`, `version`, `mix`, `edit`, `alt`)
+/// afin d'éviter les faux positifs sur des titres studio légitimes (`Live to Tell`, `Piano Man`,
+/// `Live Your Life`, `Alt-J`, `Version of Me`).
+fn context_sensitive_rules() -> &'static [(&'static str, Regex)] {
+    static RULES: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        vec![
+            (
+                "live",
+                Regex::new(
+                    r"(?i)(?:[-–—~|]\s*live\s*$|\blive\s+(?:at|from|in|on|version|session|sessions|concert|tour|recording|performance|acoustic|piano|lounge|unplugged)\b)",
+                )
+                .expect("valid live context regex"),
+            ),
+            (
+                "piano",
+                Regex::new(
+                    r"(?i)(?:[-–—~|]\s*piano\s*$|\bpiano\s+(?:version|demo|mix|edit|cover|ballad|acoustic|instrumental|session|rendition|solo)\b|\b(?:acoustic|stripped|live)\s+piano\b)",
+                )
+                .expect("valid piano context regex"),
+            ),
+            (
+                "edit",
+                Regex::new(
+                    r"(?i)(?:[-–—~|]\s*edit\s*$|\b(?:radio|club|extended|clean|dirty|single|album|video|short|dj|festival|vip|fan|mashup|intro|outro)\s+edit\b)",
+                )
+                .expect("valid edit context regex"),
+            ),
+            (
+                "mix",
+                Regex::new(
+                    r"(?i)(?:[-–—~|]\s*mix\s*$|\b(?:club|extended|original|radio|dub|vocal|dance|alternate|alt|dj|festival|vip|instrumental|acapella|album|single|demo|rough|early|final|master)\s+mix\b)",
+                )
+                .expect("valid mix context regex"),
+            ),
+            (
+                "version",
+                Regex::new(
+                    r"(?i)(?:[-–—~|]\s*version\s*$|\b(?:extended|acoustic|piano|live|demo|alternate|alt|stripped|orchestral|unplugged|instrumental|acapella|radio|clean|explicit|single|album|deluxe|bonus|spanish|french|english|japanese|korean|taylor'?s|slowed|sped\s+up|nightcore|chopped|remix)\s+version\b)",
+                )
+                .expect("valid version context regex"),
+            ),
+            (
+                "alt",
+                Regex::new(
+                    r"(?i)(?:[-–—~|]\s*alt\s*$|\balt\.?\s+(?:version|mix|edit|demo|take|outro|intro)\b)",
+                )
+                .expect("valid alt context regex"),
+            ),
+        ]
+    })
+}
+
+fn is_context_sensitive_keyword(kw: &str) -> bool {
+    matches!(kw, "live" | "piano" | "version" | "mix" | "edit" | "alt")
+}
+
+fn matches_protected_keyword(
+    stem_lower: &str,
+    bracketed_segments: &[&str],
+    kw: &str,
+    word_re: &Regex,
+) -> bool {
+    if !is_context_sensitive_keyword(kw) {
+        return word_re.is_match(stem_lower);
+    }
+
+    // 1. Entre parenthèses `(...)` ou crochets `[...]`
+    if bracketed_segments.iter().any(|seg| word_re.is_match(seg)) {
+        return true;
+    }
+
+    // 2. En suffixe après `-`/`~`/`|` ou en forme explicite (`Live from`, `Piano Demo`, `Radio Edit`, etc.)
+    context_sensitive_rules()
+        .iter()
+        .find(|(k, _)| *k == kw)
+        .is_some_and(|(_, re)| re.is_match(stem_lower))
+}
+
+/// Canonise les alias de variantes protégées pour la comparaison (`worktape` -> `work tape`,
+/// `alt` -> `alternate`, `a cappella` -> `acapella`).
+pub fn canonical_protected_keyword(kw: &'static str) -> &'static str {
+    match kw {
+        "worktape" => "work tape",
+        "alt" => "alternate",
+        "a cappella" => "acapella",
+        other => other,
+    }
+}
+
+/// Retourne le premier mot-clé intouchable détecté (avec limites de mots et garde-fous
+/// contextuels pour éviter les faux positifs comme "Deliver", "Live to Tell" ou "Piano Man").
 pub fn detect_protected_keyword(input: &str) -> Option<&'static str> {
-    let lower = input.to_lowercase();
-    for &kw in PROTECTED_KEYWORDS {
-        let pattern = format!(r"(?i)(?:^|[^a-z0-9]){}(?:$|[^a-z0-9])", regex::escape(kw));
-        if let Ok(re) = Regex::new(&pattern)
-            && re.is_match(&lower)
-        {
-            return Some(kw);
+    let lower = normalize_apostrophes(input).to_lowercase();
+    let stem = audio_ext_suffix_re().replace(lower.trim(), "");
+    let bracketed: Vec<&str> = bracketed_segment_re()
+        .find_iter(&stem)
+        .map(|m| m.as_str())
+        .collect();
+
+    for (kw, re) in protected_keyword_regexes() {
+        if matches_protected_keyword(&stem, &bracketed, kw, re) {
+            return Some(*kw);
         }
     }
     None
+}
+
+/// Retourne tous les marqueurs de variante protégée canonisés présents dans la chaîne,
+/// triés et dédupliqués (utile pour isoler `Demo` vs `Studio` vs `Live` vs `Instrumental`).
+pub fn detect_all_protected_keywords(input: &str) -> Vec<&'static str> {
+    let lower = normalize_apostrophes(input).to_lowercase();
+    let stem = audio_ext_suffix_re().replace(lower.trim(), "");
+    let bracketed: Vec<&str> = bracketed_segment_re()
+        .find_iter(&stem)
+        .map(|m| m.as_str())
+        .collect();
+
+    let mut found: Vec<&'static str> = Vec::new();
+    for (kw, re) in protected_keyword_regexes() {
+        if matches_protected_keyword(&stem, &bracketed, kw, re) {
+            let canon = canonical_protected_keyword(kw);
+            if !found.contains(&canon) {
+                found.push(canon);
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+fn bracketed_segment_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"[\(\[][^\(\)\[\]]+[\)\]]").expect("valid bracketed segment regex")
+    })
+}
+
+/// Extrait les segments entre `()` ou `[]` contenant au moins un marqueur de variante protégée
+/// (ex. `(Demo)`, `[Work Tape]`, `(Alternate Mix)`, `(Unreleased)`).
+pub fn extract_protected_variant_segments(input: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    for m in bracketed_segment_re().find_iter(input) {
+        let seg = m.as_str().trim();
+        if detect_protected_keyword(seg).is_some() {
+            segments.push(seg.to_string());
+        }
+    }
+    segments
 }
 
 pub fn contains_protected_keyword(input: &str) -> bool {
@@ -1243,6 +1424,95 @@ mod tests {
         assert_eq!(detect_protected_keyword("Olivia Rodrigo - Drivers License.mp3"), None);
         assert_eq!(detect_protected_keyword("Adele - Deliverance.mp3"), None);
         assert_eq!(detect_protected_keyword("Niall Horan - Slow Hands.mp3"), None);
+    }
+
+    #[test]
+    fn detects_all_extended_protected_variant_markers_issue_88() {
+        let cases = [
+            ("Lady Gaga - Free Woman (Demo).mp3", "demo"),
+            ("Lady Gaga - Angel Down [Work Tape].flac", "work tape"),
+            ("Lady Gaga - Angel Down (Worktape).flac", "worktape"),
+            ("Nintendo - Pause Menu (Alternate Mix).mp3", "alternate"),
+            ("Artist - Track [Alt].mp3", "alt"),
+            ("Artist - Song (Acoustic).mp3", "acoustic"),
+            ("Artist - Song [Piano].wav", "piano"),
+            ("Artist - Song (Acapella).mp3", "acapella"),
+            ("Artist - Song (Instrumental).mp3", "instrumental"),
+            ("Artist - Song (Club Edit).mp3", "edit"),
+            ("Artist - Song (Extended Version).mp3", "version"),
+            ("Artist - Song (Club Mix).mp3", "mix"),
+            ("Artist - Song [VIP].mp3", "vip"),
+            ("Artist - Song (Unreleased).mp3", "unreleased"),
+            ("_! Unreleased - Kim Petras - Deeper.mp3", "unreleased"),
+            ("Artist - Song - Demo.mp3", "demo"),
+            ("Artist - Song (Live).mp3", "live"),
+            ("Artist - Song (Remix).mp3", "remix"),
+            ("Artist - Song (Slowed).mp3", "slowed"),
+            ("Artist - Song (Sped Up).mp3", "sped up"),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(
+                detect_protected_keyword(input),
+                Some(expected),
+                "Failed to detect protected marker for: {input}"
+            );
+        }
+
+        // Vérifie la canonisation des alias (Worktape == Work Tape, Alt == Alternate)
+        assert_eq!(
+            detect_all_protected_keywords("Angel Down [Worktape]"),
+            vec!["work tape"]
+        );
+        assert_eq!(
+            detect_all_protected_keywords("Pause Menu (Alt Mix)"),
+            vec!["alternate", "mix"]
+        );
+    }
+
+    #[test]
+    fn avoids_false_positives_on_ambiguous_studio_titles_while_matching_explicit_variants() {
+        // Titres studio normaux : NE DOIVENT PAS déclencher Version protégée
+        let studio_titles = [
+            "Madonna - Live to Tell.mp3",
+            "Billy Joel - Piano Man.mp3",
+            "T.I. - Live Your Life (feat. Rihanna).mp3",
+            "Alt-J - Breezeblocks.mp3",
+            "Melanie C - Version of Me.mp3",
+            "Artist - Mix It Up.mp3",
+            "Modest Mouse - Edit the Sad Parts.mp3",
+        ];
+        for title in studio_titles {
+            assert_eq!(
+                detect_protected_keyword(title),
+                None,
+                "Studio title must NOT trigger protected version: {title}"
+            );
+        }
+
+        // Formes explicites, entre parenthèses/crochets ou en suffixe `-` / `~` : DOIVENT déclencher
+        let explicit_variants = [
+            ("Madonna - Live to Tell (Live).mp3", "live"),
+            ("Artist - Track Live from Paris.mp3", "live"),
+            ("Artist - Track - Live.mp3", "live"),
+            ("Artist - Track ~ Live.mp3", "live"),
+            ("Lady Gaga - Million Reasons Piano Demo.mp3", "demo"),
+            ("Artist - Song Piano Version.mp3", "piano"),
+            ("Artist - Song - Piano.mp3", "piano"),
+            ("Artist - Song Radio Edit.mp3", "edit"),
+            ("Artist - Song Alternate Mix.mp3", "alternate"),
+            ("Artist - Song Club Mix.mp3", "mix"),
+            ("Artist - Song - Alt.mp3", "alt"),
+            ("Artist - Song Alt Version.mp3", "version"),
+            ("Artist - Song Extended Version.mp3", "version"),
+        ];
+        for (input, expected) in explicit_variants {
+            assert_eq!(
+                detect_protected_keyword(input),
+                Some(expected),
+                "Explicit variant must trigger protected version: {input}"
+            );
+        }
     }
 
     #[test]

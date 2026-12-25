@@ -12,9 +12,9 @@ use crate::models::{
     MetadataSource, TrackMetadata,
 };
 use crate::tagger::rules::{
-    RawMetadataInput, enforce_nomenclature_rules, extract_primary_artist,
-    is_compilation_artist_value, looks_like_dirty_tag, normalize_track_metadata,
-    split_artist_title,
+    RawMetadataInput, detect_all_protected_keywords, enforce_nomenclature_rules,
+    extract_primary_artist, extract_protected_variant_segments, is_compilation_artist_value,
+    looks_like_dirty_tag, normalize_track_metadata, split_artist_title,
 };
 
 fn non_empty_clean(raw: Option<&str>) -> Option<String> {
@@ -136,6 +136,76 @@ fn restore_missing_part_marker(local: &ExistingTrackTags, incoming_title: &str) 
     format!("{} ({})", incoming_title.trim(), local_part.raw_label)
 }
 
+fn display_label_for_protected_keyword(kw: &str) -> &'static str {
+    match kw {
+        "work tape" => "Work Tape",
+        "sped up" => "Sped Up",
+        "slowed" => "Slowed",
+        "nightcore" => "Nightcore",
+        "remix" => "Remix",
+        "mashup" => "Mashup",
+        "acapella" => "Acapella",
+        "instrumental" => "Instrumental",
+        "acoustic" => "Acoustic",
+        "alternate" => "Alternate",
+        "unreleased" => "Unreleased",
+        "demo" => "Demo",
+        "live" => "Live",
+        "piano" => "Piano",
+        "reverb" => "Reverb",
+        "chopped" => "Chopped",
+        "edit" => "Edit",
+        "version" => "Version",
+        "mix" => "Mix",
+        "vip" => "VIP",
+        _ => "Version",
+    }
+}
+
+/// Verrouille la préservation des marqueurs de variante protégée (`(Demo)`, `[Work Tape]`,
+/// `(Alternate Mix)`, `Unreleased`, `Live`, `Instrumental`, etc.) lors de la fusion (#88) :
+/// aucun résultat API studio ne peut effacer ou remplacer un suffixe de variante local.
+fn restore_missing_protected_variant(local: &ExistingTrackTags, incoming_title: &str) -> String {
+    let Some(local_title) = local.title.as_deref() else {
+        return to_nfc(incoming_title);
+    };
+    let local_keywords = detect_all_protected_keywords(local_title);
+    if local_keywords.is_empty() {
+        return to_nfc(incoming_title);
+    }
+
+    let mut result = to_nfc(incoming_title).trim().to_string();
+    let incoming_keywords = detect_all_protected_keywords(&result);
+    let mut missing: Vec<&'static str> = local_keywords
+        .into_iter()
+        .filter(|kw| !incoming_keywords.contains(kw))
+        .collect();
+
+    if missing.is_empty() {
+        return result;
+    }
+
+    // 1. Restaurer prioritairement les segments d'origine entre `()` ou `[]`
+    //    (ex. `(Demo)`, `[Work Tape]`, `(Alternate Mix)`, `(Unreleased)`).
+    let segments = extract_protected_variant_segments(local_title);
+    for seg in segments {
+        let seg_kws = detect_all_protected_keywords(&seg);
+        if seg_kws.iter().any(|kw| missing.contains(kw)) {
+            result = format!("{result} {seg}");
+            missing.retain(|kw| !seg_kws.contains(kw));
+        }
+    }
+
+    // 2. Si un marqueur était hors parenthèses (ex. `Song - Demo` ou `Unreleased`),
+    //    l'attacher proprement pour ne jamais perdre l'identité de la variante.
+    for kw in missing {
+        let label = display_label_for_protected_keyword(kw);
+        result = format!("{result} ({label})");
+    }
+
+    to_nfc(&result)
+}
+
 /// Fusion strictement non destructive entre les tags locaux existants et une métadonnée
 /// entrante (ex. Deezer / Apple Music / MusicBrainz) :
 /// - Normalisation **Unicode NFC** systématique sur tous les champs texte.
@@ -161,9 +231,10 @@ pub fn merge_metadata_non_destructively(
         .or(local_artist)
         .unwrap_or_else(|| "Unknown Artist".to_string());
 
-    // Intégrité des featurings et numéros de partie existants
+    // Intégrité des featurings, numéros de partie et marqueurs de variante protégée (#88)
     let title_with_part = restore_missing_part_marker(local, &base_title);
     let title_with_feats = restore_missing_local_featurings(local, &title_with_part, &base_artist);
+    let title_with_variant = restore_missing_protected_variant(local, &title_with_feats);
 
     let incoming_album = non_empty_clean(Some(&incoming.album)).filter(|s| !is_generic_album(s));
     let local_album = non_empty_clean(local.album.as_deref()).filter(|s| !is_generic_album(s));
@@ -228,7 +299,7 @@ pub fn merge_metadata_non_destructively(
         });
 
     let mut normalized = normalize_track_metadata(RawMetadataInput {
-        title: title_with_feats,
+        title: title_with_variant,
         artist: base_artist,
         collection_artist: raw_album_artist,
         album: merged_album,
@@ -652,5 +723,76 @@ mod tests {
             ..complete
         };
         assert!(!has_complete_local_metadata(&missing_album, true));
+    }
+
+    #[test]
+    fn preserves_protected_variant_suffixes_against_studio_api_overwrite_issue_88() {
+        let studio_incoming = |artist: &str, title: &str, album: &str| TrackMetadata {
+            title: title.into(),
+            artist: artist.into(),
+            album_artist: artist.into(),
+            album: album.into(),
+            track_number: Some(5),
+            track_total: Some(16),
+            disc_number: Some(1),
+            disc_total: Some(1),
+            year: Some(2020),
+            genre: Some("Pop".into()),
+            artwork_url: None,
+            is_compilation: false,
+            source: Some(MetadataSource::Deezer),
+            lyrics: None,
+            synced_lyrics: None,
+            bpm: None,
+            initial_key: None,
+        };
+
+        // 1. Free Woman (Demo) ne doit jamais devenir "Free Woman"
+        let local_demo = ExistingTrackTags {
+            title: Some("Free Woman (Demo)".into()),
+            artist: Some("Lady Gaga".into()),
+            ..Default::default()
+        };
+        let merged_demo = merge_metadata_non_destructively(
+            &local_demo,
+            &studio_incoming("Lady Gaga", "Free Woman", "Chromatica"),
+        );
+        assert_eq!(merged_demo.title, "Free Woman (Demo)");
+
+        // 2. Angel Down [Work Tape] ne doit jamais perdre [Work Tape]
+        let local_wt = ExistingTrackTags {
+            title: Some("Angel Down [Work Tape]".into()),
+            artist: Some("Lady Gaga".into()),
+            ..Default::default()
+        };
+        let merged_wt = merge_metadata_non_destructively(
+            &local_wt,
+            &studio_incoming("Lady Gaga", "Angel Down", "Joanne"),
+        );
+        assert_eq!(merged_wt.title, "Angel Down [Work Tape]");
+
+        // 3. Pause Menu (Alternate Mix) ne doit jamais perdre (Alternate Mix)
+        let local_alt = ExistingTrackTags {
+            title: Some("Pause Menu (Alternate Mix)".into()),
+            artist: Some("Nintendo".into()),
+            ..Default::default()
+        };
+        let merged_alt = merge_metadata_non_destructively(
+            &local_alt,
+            &studio_incoming("Nintendo", "Pause Menu", "OST"),
+        );
+        assert_eq!(merged_alt.title, "Pause Menu (Alternate Mix)");
+
+        // 4. Titre Unreleased hors parenthèses ou entre parenthèses préservé
+        let local_unreleased = ExistingTrackTags {
+            title: Some("Out Of Control (Unreleased)".into()),
+            artist: Some("Lady Gaga".into()),
+            ..Default::default()
+        };
+        let merged_unreleased = merge_metadata_non_destructively(
+            &local_unreleased,
+            &studio_incoming("Lady Gaga", "Out Of Control", "Single"),
+        );
+        assert_eq!(merged_unreleased.title, "Out Of Control (Unreleased)");
     }
 }

@@ -110,6 +110,7 @@ export interface AudioTrackItem {
   durationSecs?: number;
   bitrateKbps?: number;
   sampleRateHz?: number;
+  bitDepth?: number;
 }
 
 export interface ScanResult {
@@ -307,6 +308,8 @@ export interface DuplicateGroup {
   displayLabel: string;
   matchReason: string;
   trackIds: string[];
+  recommendedTrackId?: string;
+  isTie?: boolean;
 }
 
 export interface NetworkInterruptionState {

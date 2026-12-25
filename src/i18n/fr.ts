@@ -351,6 +351,7 @@ export const fr = {
   "duplicates.selectKeepAria": "Sélectionner {badge} à conserver",
   "duplicates.lossless": "Lossless",
   "duplicates.recommended": "Qualité recommandée",
+  "duplicates.tie": "EX ÆQUO",
   "duplicates.format": "Format",
   "duplicates.audio": "Audio",
   "duplicates.size": "Taille",

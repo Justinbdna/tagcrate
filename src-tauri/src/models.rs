@@ -53,6 +53,37 @@ pub struct DetectedKeyResult {
     pub camelot: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseType {
+    Album,
+    Single,
+    Ep,
+    Compilation,
+    Soundtrack,
+    Live,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumConsistencyIssue {
+    pub album_key: String,
+    pub album_display: String,
+    pub field: String,
+    pub values: Vec<String>,
+    pub recommended_value: String,
+    pub affected_track_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumConsistencyReport {
+    pub total_albums_checked: usize,
+    pub issues: Vec<AlbumConsistencyIssue>,
+    pub has_issues: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackStatus {
@@ -184,6 +215,8 @@ pub struct ExistingTrackTags {
     pub bpm: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -219,6 +252,8 @@ pub struct TrackCandidate {
     pub duration_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bpm: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_type: Option<ReleaseType>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -242,6 +277,8 @@ pub struct BatchTrackInput {
     pub cached_metadata: Option<TrackMetadata>,
     #[serde(default)]
     pub local_artwork_path: Option<String>,
+    #[serde(default)]
+    pub duration_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, Sparkles, X } from "lucide-react";
 import { DragOverlay } from "../components/dropzone/DragOverlay";
 import { DropZoneCard } from "../components/dropzone/DropZoneCard";
 import { DuplicateComparatorView } from "../components/duplicates/DuplicateComparatorView";
@@ -1138,6 +1138,70 @@ export function WorkspacePage() {
               />
             ) : (
               <>
+                {library.albumConsistencyReport.hasIssues && (
+                  <div className="modal-surface flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[16px] border border-amber-400/35 px-4 py-2.5 text-[12px]">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="text-semantic-warning flex items-center gap-2 font-semibold">
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>
+                          {tp(
+                            "consistency.bannerTitle.one",
+                            "consistency.bannerTitle.other",
+                            library.albumConsistencyReport.issues.length,
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
+                        {library.albumConsistencyReport.issues
+                          .slice(0, 3)
+                          .map((issue) => {
+                            const fieldLabel =
+                              issue.field === "album_artist"
+                                ? t("consistency.field.album_artist")
+                                : issue.field === "album"
+                                  ? t("consistency.field.album")
+                                  : issue.field === "genre"
+                                    ? t("consistency.field.genre")
+                                    : issue.field;
+                            return (
+                              <span
+                                key={`${issue.albumKey}-${issue.field}`}
+                                className="rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2.5 py-0.5"
+                              >
+                                <strong className="text-primary">
+                                  {issue.albumDisplay}
+                                </strong>{" "}
+                                · {fieldLabel}: {issue.values.join(" / ")} →{" "}
+                                <span className="text-semantic-success font-medium">
+                                  {issue.recommendedValue}
+                                </span>
+                              </span>
+                            );
+                          })}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fixed = library.harmonizeAlbumConsistency();
+                        if (fixed > 0) {
+                          showToast(
+                            tp(
+                              "consistency.harmonizedToast.one",
+                              "consistency.harmonizedToast.other",
+                              fixed,
+                            ),
+                          );
+                        }
+                      }}
+                      className="btn-semantic-success flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11.5px] font-semibold"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t("consistency.harmonizeBtn")}</span>
+                    </button>
+                  </div>
+                )}
+
                 <TrackQueueList
                   tracks={library.tracks}
                   duplicateGroupByTrackId={library.duplicateGroupByTrackId}

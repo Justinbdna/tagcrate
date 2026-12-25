@@ -5,6 +5,7 @@ pub mod deps;
 pub mod duplicates;
 pub mod exporter;
 pub mod ffmpeg;
+pub mod identification;
 pub mod key_detect;
 pub mod mcp;
 pub mod migration;
@@ -23,14 +24,13 @@ use std::sync::{
 };
 
 use models::{
-    ApiKeysSettings, ArtworkCandidate, ArtworkExtractInput, AudioNormalizationMode, AudioTrackItem,
-    BatchSummary, BatchTrackInput, BinaryDependencyStatus, DetectedKeyResult, DuplicateGroup,
-    ExistingTrackTags, ExportFormatMode, ExportMode, FfmpegStatus, HardwareProfile, HealthStatus,
-    KeyFormat, LookupStatus, ManualExportInput,
+    AlbumConsistencyReport, ApiKeysSettings, ArtworkCandidate, ArtworkExtractInput,
+    AudioNormalizationMode, AudioTrackItem, BatchSummary, BatchTrackInput, BinaryDependencyStatus,
+    DetectedKeyResult, DuplicateGroup, ExistingTrackTags, ExportFormatMode, ExportMode,
+    FfmpegStatus, HardwareProfile, HealthStatus, KeyFormat, LookupStatus, ManualExportInput,
     ManualExportResult, MetadataLookupResult, MetadataSource, PipelineProgressEvent,
     RuntimeDependenciesStatus, RuntimeDependencyUpdates, ScanResult, SearchSource, SessionCache,
-    SessionCacheSummary,
-    TrackCandidate, TrackEmbeddedArtwork, TrackStatus,
+    SessionCacheSummary, TrackCandidate, TrackEmbeddedArtwork, TrackStatus,
 };
 use tagger::rules::{RawMetadataInput, normalize_track_metadata};
 use tauri::{Emitter, Manager};
@@ -318,28 +318,14 @@ async fn run_batch_pipeline(
 
                     match api::resolve_track_metadata(&source_path, &existing, Some(&app)).await {
                         Ok(lookup) => match (lookup.status, lookup.metadata) {
-                            (LookupStatus::Matched, Some(mut found_meta)) => {
-                                if found_meta.bpm.is_none() {
-                                    found_meta.bpm = existing.bpm;
-                                }
-                                if found_meta.initial_key.is_none() {
-                                    found_meta.initial_key = existing.initial_key;
-                                }
-                                if found_meta.genre.is_none() {
-                                    found_meta.genre = existing.genre;
-                                }
-                                if found_meta.year.is_none() {
-                                    found_meta.year = existing.year;
-                                }
-                                if found_meta.lyrics.is_none() {
-                                    found_meta.lyrics = existing.lyrics;
-                                }
-                                if found_meta.synced_lyrics.is_none() {
-                                    found_meta.synced_lyrics = existing.synced_lyrics;
-                                }
+                            (LookupStatus::Matched, Some(found_meta)) => {
+                                let merged = identification::merge::merge_metadata_non_destructively(
+                                    &existing,
+                                    &found_meta,
+                                );
                                 let mut st = state.lock().await;
                                 st.consecutive_network_errors = 0;
-                                found_meta
+                                merged
                             }
                             (_, _) => {
                                 let (done_index, done_percent) = {
@@ -440,7 +426,8 @@ async fn run_batch_pipeline(
                     }
                 }
 
-                // 3. Téléchargement tolérant aux pannes (ou lecture pochette locale validée en révision)
+                // 3. Téléchargement tolérant aux pannes, lecture pochette locale, ou préservation
+                //    non destructive de la pochette embarquée dans le fichier audio source (#84/#86).
                 let artwork = if let Some(local_art_path) = item
                     .local_artwork_path
                     .as_deref()
@@ -455,9 +442,26 @@ async fn run_batch_pipeline(
                     .ok()
                     .and_then(|res| res.ok())
                 } else if let Some(url) = metadata.artwork_url.as_deref() {
-                    api::apple_music::download_artwork(url).await.ok()
+                    match api::apple_music::download_artwork(url).await {
+                        Ok(art) => Some(art),
+                        Err(_) => {
+                            let src_fallback = source_path.clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                tagger::extract_embedded_artwork_downloaded(&src_fallback)
+                            })
+                            .await
+                            .ok()
+                            .flatten()
+                        }
+                    }
                 } else {
-                    None
+                    let src_fallback = source_path.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        tagger::extract_embedded_artwork_downloaded(&src_fallback)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
                 };
 
                 // 4. Export non destructif + FFmpeg (si requis) + Table Rase + Écriture tags selon profil
@@ -685,6 +689,7 @@ async fn export_manual_track(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
+    let source_path = PathBuf::from(&input.source_path);
     let artwork = if let Some(local_path) = input
         .local_artwork_path
         .as_deref()
@@ -697,12 +702,28 @@ async fn export_manual_track(
             .map_err(|err| format!("Erreur interne de lecture pochette : {err}"))??;
         Some(loaded)
     } else if let Some(url) = metadata.artwork_url.as_deref() {
-        api::apple_music::download_artwork(url).await.ok()
+        match api::apple_music::download_artwork(url).await {
+            Ok(art) => Some(art),
+            Err(_) => {
+                let src_fallback = source_path.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    tagger::extract_embedded_artwork_downloaded(&src_fallback)
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+        }
     } else {
-        None
+        let src_fallback = source_path.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            tagger::extract_embedded_artwork_downloaded(&src_fallback)
+        })
+        .await
+        .ok()
+        .flatten()
     };
 
-    let source_path = PathBuf::from(&input.source_path);
     if input.hardware_profile != HardwareProfile::Psp
         && (metadata.lyrics.is_none() || metadata.synced_lyrics.is_none())
     {
@@ -807,20 +828,73 @@ async fn run_batch_lookup(
     let app_for_tier2 = app.clone();
     let app_for_emit = app.clone();
 
+    // Pré-lecture rapide des tags locaux & calcul du contexte de cohésion d'album/dossier
+    // (garde-fou anti-éclatement des concerts/albums live complets type *The Chromatica Ball*).
+    let pre_scan_inputs: Vec<(String, PathBuf, Option<u64>)> = tracks
+        .iter()
+        .filter(|t| t.cached_metadata.is_none())
+        .map(|t| (t.id.clone(), PathBuf::from(&t.source_path), t.duration_secs))
+        .collect();
+
+    let (existing_by_id, album_contexts_by_id) = tauri::async_runtime::spawn_blocking(move || {
+        let mut tags_map: std::collections::HashMap<String, ExistingTrackTags> =
+            std::collections::HashMap::with_capacity(pre_scan_inputs.len());
+        let mut paths_map: std::collections::HashMap<String, PathBuf> =
+            std::collections::HashMap::with_capacity(pre_scan_inputs.len());
+
+        for (id, path, hint_dur) in pre_scan_inputs {
+            let mut tags = tagger::read_existing_tags(&path).unwrap_or_default();
+            if tags.duration_secs.is_none() {
+                tags.duration_secs = hint_dur;
+            }
+            paths_map.insert(id.clone(), path);
+            tags_map.insert(id, tags);
+        }
+
+        let contexts = identification::normalizer::build_local_album_contexts(
+            tags_map.iter().filter_map(|(id, tags)| {
+                paths_map
+                    .get(id)
+                    .map(|p| (id.as_str(), p.as_path(), tags))
+            }),
+        );
+        (tags_map, contexts)
+    })
+    .await
+    .unwrap_or_default();
+
+    let existing_by_id = Arc::new(existing_by_id);
+    let album_contexts_by_id = Arc::new(album_contexts_by_id);
+
     let summary = pipeline::execute_two_tier_lookup(
         tracks,
         config,
         stop_flag,
-        |item| async move {
-            let source_path = PathBuf::from(&item.source_path);
-            let path_for_read = source_path.clone();
-            let existing = tauri::async_runtime::spawn_blocking(move || {
-                tagger::read_existing_tags(&path_for_read).unwrap_or_default()
-            })
-            .await
-            .unwrap_or_default();
+        move |item| {
+            let existing_map = Arc::clone(&existing_by_id);
+            let ctx_map = Arc::clone(&album_contexts_by_id);
+            async move {
+                let source_path = PathBuf::from(&item.source_path);
+                let existing = match existing_map.get(&item.id) {
+                    Some(tags) => tags.clone(),
+                    None => {
+                        let path_for_read = source_path.clone();
+                        let mut tags = tauri::async_runtime::spawn_blocking(move || {
+                            tagger::read_existing_tags(&path_for_read).unwrap_or_default()
+                        })
+                        .await
+                        .unwrap_or_default();
+                        if tags.duration_secs.is_none() {
+                            tags.duration_secs = item.duration_secs;
+                        }
+                        tags
+                    }
+                };
+                let local_ctx = ctx_map.get(&item.id).cloned();
 
-            api::resolve_track_metadata_tier1(&source_path, &existing).await
+                api::resolve_track_metadata_tier1_with_context(&source_path, &existing, local_ctx)
+                    .await
+            }
         },
         move |pending| {
             let app = app_for_tier2.clone();
@@ -1083,6 +1157,11 @@ async fn detect_track_key(
 #[tauri::command]
 fn detect_duplicate_groups(tracks: Vec<AudioTrackItem>) -> Vec<DuplicateGroup> {
     duplicates::detect_duplicate_groups(&tracks)
+}
+
+#[tauri::command]
+fn check_album_consistency(tracks: Vec<AudioTrackItem>) -> AlbumConsistencyReport {
+    identification::merge::audit_audio_tracks_consistency(&tracks)
 }
 
 /// Construit la commande d'installation adaptée à l'OS selon les dépendances manquantes.
@@ -1670,6 +1749,7 @@ pub fn run() {
             clear_session_cache,
             detect_track_key,
             detect_duplicate_groups,
+            check_album_consistency,
             list_playlists,
             create_playlist,
             rename_playlist,

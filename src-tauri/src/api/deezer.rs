@@ -3,6 +3,8 @@
 //! Utilise `https://api.deezer.com/search` pour la recherche de pistes et
 //! `/album/{id}` pour enrichir l'année de sortie, le genre et `album_artist`.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -10,7 +12,9 @@ use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::models::{MetadataSource, TrackCandidate};
+use crate::identification::merge::resolve_ios_safe_album_artist;
+use crate::identification::normalizer::{NormalizedQuery, clean_genre, to_nfc};
+use crate::models::{MetadataSource, ReleaseType, TrackCandidate};
 use crate::tagger::rules::{
     RawMetadataInput, album_release_score_adjustment, extract_primary_artist,
     is_compilation_artist_value, normalize_album_name, normalize_for_match,
@@ -18,10 +22,15 @@ use crate::tagger::rules::{
 };
 
 const DEEZER_SEARCH_URL: &str = "https://api.deezer.com/search";
+const DEEZER_TRACK_URL: &str = "https://api.deezer.com/track";
 const DEEZER_ALBUM_URL: &str = "https://api.deezer.com/album";
 const DEEZER_TIMEOUT_SECS: u64 = 12;
 const DEEZER_MIN_GAP_MS: u64 = 350;
-const MAX_DEEZER_CANDIDATES: usize = 6;
+const MAX_DEEZER_CANDIDATES: usize = 8;
+/// Plafond strict d'enrichissement `/track/{id}` + `/album/{id}` par recherche (top 3 max).
+pub const MAX_ENRICHED_CANDIDATES: usize = 3;
+const DEEZER_ALBUM_CACHE_MAX_ENTRIES: usize = 512;
+const DEEZER_TRACK_CACHE_MAX_ENTRIES: usize = 1024;
 
 #[derive(Debug, Deserialize)]
 struct DeezerSearchResponse {
@@ -31,6 +40,7 @@ struct DeezerSearchResponse {
 
 #[derive(Debug, Deserialize)]
 struct DeezerTrack {
+    id: Option<u64>,
     title: Option<String>,
     duration: Option<u64>,
     bpm: Option<f32>,
@@ -40,38 +50,63 @@ struct DeezerTrack {
     album: Option<DeezerAlbum>,
 }
 
-#[derive(Debug, Deserialize)]
-struct DeezerArtist {
-    name: Option<String>,
+#[derive(Debug, Deserialize, Clone)]
+pub struct DeezerTrackDetail {
+    pub id: Option<u64>,
+    pub title: Option<String>,
+    pub duration: Option<u64>,
+    pub bpm: Option<f32>,
+    pub track_position: Option<u32>,
+    pub disk_number: Option<u32>,
+    pub release_date: Option<String>,
+    pub artist: Option<DeezerArtist>,
+    pub album: Option<DeezerAlbum>,
 }
 
-#[derive(Debug, Deserialize)]
-struct DeezerAlbum {
-    id: Option<u64>,
-    title: Option<String>,
-    cover_xl: Option<String>,
-    cover_big: Option<String>,
-    release_date: Option<String>,
+#[derive(Debug, Deserialize, Clone)]
+pub struct DeezerArtist {
+    pub name: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct DeezerAlbumDetail {
-    release_date: Option<String>,
-    nb_tracks: Option<u32>,
-    record_type: Option<String>,
-    artist: Option<DeezerArtist>,
-    genres: Option<DeezerGenresEnvelope>,
+#[derive(Debug, Deserialize, Clone)]
+pub struct DeezerAlbum {
+    pub id: Option<u64>,
+    pub title: Option<String>,
+    pub cover_xl: Option<String>,
+    pub cover_big: Option<String>,
+    pub release_date: Option<String>,
+    pub record_type: Option<String>,
+    pub artist: Option<DeezerArtist>,
 }
 
-#[derive(Debug, Deserialize)]
-struct DeezerGenresEnvelope {
+#[derive(Debug, Deserialize, Clone)]
+pub struct DeezerAlbumDetail {
+    pub release_date: Option<String>,
+    pub nb_tracks: Option<u32>,
+    pub record_type: Option<String>,
+    pub cover_xl: Option<String>,
+    pub cover_big: Option<String>,
+    pub artist: Option<DeezerArtist>,
+    pub genres: Option<DeezerGenresEnvelope>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct DeezerGenresEnvelope {
     #[serde(default)]
-    data: Vec<DeezerGenre>,
+    pub data: Vec<DeezerGenre>,
 }
 
-#[derive(Debug, Deserialize)]
-struct DeezerGenre {
-    name: Option<String>,
+#[derive(Debug, Deserialize, Clone)]
+pub struct DeezerGenre {
+    pub name: Option<String>,
+}
+
+/// Entrée parsée depuis `/search` Deezer conservant `track_id` et `album_id` pour l'enrichissement `/track/{id}` + `/album/{id}`.
+#[derive(Debug, Clone)]
+pub struct DeezerSearchItem {
+    pub track_id: Option<u64>,
+    pub album_id: Option<u64>,
+    pub candidate: TrackCandidate,
 }
 
 fn http_client() -> Result<&'static Client, String> {
@@ -161,12 +196,115 @@ fn score_candidate(
     (base + adj).clamp(0.15, 0.96)
 }
 
-fn apply_album_detail(cand: &mut TrackCandidate, detail: DeezerAlbumDetail, query: &str) {
+fn map_deezer_record_type(record_type: Option<&str>, is_compilation: bool) -> Option<ReleaseType> {
+    if is_compilation {
+        return Some(ReleaseType::Compilation);
+    }
+    let rec = record_type?.trim().to_ascii_lowercase();
+    match rec.as_str() {
+        "album" => Some(ReleaseType::Album),
+        "single" => Some(ReleaseType::Single),
+        "ep" => Some(ReleaseType::Ep),
+        "compile" | "compilation" => Some(ReleaseType::Compilation),
+        _ => None,
+    }
+}
+
+/// Parse la réponse JSON de l'endpoint détail Deezer `GET /track/{id}`.
+pub fn parse_deezer_track_detail_json(json: &str) -> Result<DeezerTrackDetail, String> {
+    serde_json::from_str(json)
+        .map_err(|err| format!("Réponse JSON détail piste Deezer invalide : {err}"))
+}
+
+/// Enrichit un candidat Deezer avec la réponse détaillée `/track/{id}` :
+/// `track_number`, `disc_number`, `album_artist`, pochette HD (`cover_xl`), année, durée et BPM.
+pub fn apply_track_detail(cand: &mut TrackCandidate, detail: DeezerTrackDetail) {
+    if let Some(pos) = detail.track_position.filter(|&n| n > 0) {
+        cand.track_number = Some(pos);
+    }
+    if let Some(disk) = detail.disk_number.filter(|&n| n > 0) {
+        cand.disc_number = Some(disk);
+    }
+    if let Some(dur) = detail.duration.filter(|&d| d > 0) {
+        cand.duration_secs = Some(dur);
+    }
+    if let Some(bpm) = parse_valid_bpm(detail.bpm) {
+        cand.bpm = Some(bpm);
+    }
+    if cand.year.is_none() {
+        cand.year = extract_year(detail.release_date.as_deref())
+            .or_else(|| detail.album.as_ref().and_then(|a| extract_year(a.release_date.as_deref())));
+    }
+
+    if let Some(album) = detail.album {
+        if let Some(hd_cover) = album
+            .cover_xl
+            .as_deref()
+            .or(album.cover_big.as_deref())
+            .map(str::trim)
+            .filter(|u| u.starts_with("http"))
+        {
+            // Préférer cover_xl (1000x1000) si absent ou si la pochette actuelle est moins HD
+            let current_is_xl = cand
+                .artwork_url
+                .as_deref()
+                .is_some_and(|u| u.contains("1000x1000"));
+            if !current_is_xl || hd_cover.contains("1000x1000") {
+                cand.artwork_url = Some(hd_cover.to_string());
+            }
+        }
+        if let Some(alb_artist) = album
+            .artist
+            .and_then(|a| a.name)
+            .map(|s| to_nfc(s.trim()))
+            .filter(|s| !s.is_empty())
+        {
+            if is_compilation_artist_value(&alb_artist) {
+                cand.is_compilation = true;
+                cand.album_artist = "Various Artists".to_string();
+            } else {
+                cand.is_compilation = false;
+                cand.album_artist =
+                    resolve_ios_safe_album_artist(Some(&alb_artist), &cand.artist, false);
+            }
+        }
+        if let Some(rt) = map_deezer_record_type(album.record_type.as_deref(), cand.is_compilation)
+        {
+            cand.release_type = Some(rt);
+        }
+    }
+
+    cand.title = to_nfc(&cand.title);
+    cand.artist = to_nfc(&cand.artist);
+    cand.album = to_nfc(&cand.album);
+    cand.album_artist = resolve_ios_safe_album_artist(
+        Some(&cand.album_artist),
+        &cand.artist,
+        cand.is_compilation,
+    );
+}
+
+pub fn apply_album_detail(cand: &mut TrackCandidate, detail: DeezerAlbumDetail, query: &str) {
     if cand.year.is_none() {
         cand.year = extract_year(detail.release_date.as_deref());
     }
     if cand.track_total.is_none() {
-        cand.track_total = detail.nb_tracks;
+        cand.track_total = detail.nb_tracks.filter(|&n| n > 0);
+    }
+    if let Some(hd_cover) = detail
+        .cover_xl
+        .as_deref()
+        .or(detail.cover_big.as_deref())
+        .map(str::trim)
+        .filter(|u| u.starts_with("http"))
+    {
+        let current_is_xl = cand
+            .artwork_url
+            .as_deref()
+            .is_some_and(|u| u.contains("1000x1000"));
+        if !current_is_xl || hd_cover.contains("1000x1000") {
+            cand.artwork_url = Some(hd_cover.to_string());
+        }
     }
 
     let mut col_artist_for_score: Option<String> = None;
@@ -175,7 +313,7 @@ fn apply_album_detail(cand: &mut TrackCandidate, detail: DeezerAlbumDetail, quer
     if let Some(alb_artist) = detail
         .artist
         .and_then(|a| a.name)
-        .map(|s| s.trim().to_string())
+        .map(|s| to_nfc(s.trim()))
         .filter(|s| !s.is_empty())
     {
         if is_compilation_artist_value(&alb_artist) {
@@ -183,7 +321,7 @@ fn apply_album_detail(cand: &mut TrackCandidate, detail: DeezerAlbumDetail, quer
             cand.album_artist = "Various Artists".to_string();
             col_artist_for_score = Some("Various Artists".to_string());
         } else {
-            let primary = extract_primary_artist(&alb_artist);
+            let primary = resolve_ios_safe_album_artist(Some(&alb_artist), &cand.artist, false);
             if !primary.is_empty() {
                 cand.is_compilation = false;
                 cand.album_artist = primary.clone();
@@ -195,14 +333,31 @@ fn apply_album_detail(cand: &mut TrackCandidate, detail: DeezerAlbumDetail, quer
     if let Some(rec_type) = detail.record_type.as_deref().map(str::trim) {
         if rec_type.eq_ignore_ascii_case("ep") {
             let suffixed = format!("{} - EP", cand.album);
-            cand.album = normalize_album_name(Some(&suffixed), &cand.title, cand.track_total);
+            cand.album = to_nfc(&normalize_album_name(
+                Some(&suffixed),
+                &cand.title,
+                cand.track_total,
+            ));
+            cand.release_type = Some(ReleaseType::Ep);
         } else if rec_type.eq_ignore_ascii_case("single") {
             let suffixed = format!("{} - Single", cand.album);
-            cand.album = normalize_album_name(Some(&suffixed), &cand.title, cand.track_total);
-        } else if rec_type.eq_ignore_ascii_case("compile") && !cand.is_compilation {
-            // Compilation rétrospective d'un seul artiste (ex. "Best of Lady Gaga") :
-            // conserve l'artiste principal (jamais Various Artists), mais légère pénalité face à un album studio.
-            is_single_artist_compile = true;
+            cand.album = to_nfc(&normalize_album_name(
+                Some(&suffixed),
+                &cand.title,
+                cand.track_total,
+            ));
+            cand.release_type = Some(ReleaseType::Single);
+        } else if rec_type.eq_ignore_ascii_case("album") && !cand.is_compilation {
+            cand.release_type = Some(ReleaseType::Album);
+        } else if rec_type.eq_ignore_ascii_case("compile") {
+            if cand.is_compilation {
+                cand.release_type = Some(ReleaseType::Compilation);
+            } else {
+                // Compilation rétrospective d'un seul artiste (ex. "Best of Lady Gaga") :
+                // conserve l'artiste principal (jamais Various Artists), mais légère pénalité face à un album studio.
+                is_single_artist_compile = true;
+                cand.release_type = Some(ReleaseType::Album);
+            }
         }
     }
 
@@ -211,8 +366,7 @@ fn apply_album_detail(cand: &mut TrackCandidate, detail: DeezerAlbumDetail, quer
             .genres
             .and_then(|g| g.data.into_iter().next())
             .and_then(|g| g.name)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .and_then(|raw| clean_genre(Some(&raw)));
     }
 
     let mut updated_score = score_candidate(
@@ -229,25 +383,28 @@ fn apply_album_detail(cand: &mut TrackCandidate, detail: DeezerAlbumDetail, quer
     cand.confidence_score = updated_score;
 }
 
-fn sort_deezer_candidates(parsed: &mut [(Option<u64>, TrackCandidate)]) {
+fn sort_deezer_items(parsed: &mut [DeezerSearchItem]) {
     parsed.sort_by(|a, b| {
-        b.1.confidence_score
-            .total_cmp(&a.1.confidence_score)
-            .then_with(|| a.1.is_compilation.cmp(&b.1.is_compilation))
+        b.candidate
+            .confidence_score
+            .total_cmp(&a.candidate.confidence_score)
+            .then_with(|| a.candidate.is_compilation.cmp(&b.candidate.is_compilation))
     });
 }
 
-/// Parse la réponse JSON de `/search` Deezer et retourne `(album_id, TrackCandidate)` triés par pertinence.
-pub fn parse_deezer_search_json(
-    json: &str,
-    query: &str,
-) -> Result<Vec<(Option<u64>, TrackCandidate)>, String> {
+/// Parse la réponse JSON de `/search` Deezer en `DeezerSearchItem` avec `track_id` et `album_id`.
+pub fn parse_deezer_search_items(json: &str, query: &str) -> Result<Vec<DeezerSearchItem>, String> {
     let envelope: DeezerSearchResponse =
         serde_json::from_str(json).map_err(|err| format!("Réponse JSON Deezer invalide : {err}"))?;
 
     let mut parsed = Vec::new();
     for track in envelope.data {
-        let Some(raw_title) = track.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(raw_title) = track
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         let Some(raw_artist) = track
@@ -265,9 +422,15 @@ pub fn parse_deezer_search_json(
             .album
             .as_ref()
             .and_then(|a| a.title.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+            .map(|s| to_nfc(s.trim()))
+            .filter(|s| !s.is_empty());
+        let album_artist_hint = track
+            .album
+            .as_ref()
+            .and_then(|a| a.artist.as_ref())
+            .and_then(|a| a.name.as_deref())
+            .map(|s| to_nfc(s.trim()))
+            .filter(|s| !s.is_empty());
         let artwork_url = track.album.as_ref().and_then(|a| {
             a.cover_xl
                 .as_deref()
@@ -282,13 +445,13 @@ pub fn parse_deezer_search_json(
             .and_then(|a| extract_year(a.release_date.as_deref()));
 
         let normalized = normalize_track_metadata(RawMetadataInput {
-            title: raw_title.to_string(),
-            artist: raw_artist.to_string(),
-            collection_artist: None,
+            title: to_nfc(raw_title),
+            artist: to_nfc(raw_artist),
+            collection_artist: album_artist_hint,
             album: raw_album,
-            track_number: track.track_position,
+            track_number: track.track_position.filter(|&n| n > 0),
             track_total: None,
-            disc_number: track.disk_number,
+            disc_number: track.disk_number.filter(|&n| n > 0),
             disc_total: None,
             year,
             genre: None,
@@ -296,6 +459,14 @@ pub fn parse_deezer_search_json(
             is_compilation: false,
             source: MetadataSource::Deezer,
         });
+
+        let initial_release_type = map_deezer_record_type(
+            track
+                .album
+                .as_ref()
+                .and_then(|a| a.record_type.as_deref()),
+            normalized.is_compilation,
+        );
 
         let score = score_candidate(
             query,
@@ -305,19 +476,24 @@ pub fn parse_deezer_search_json(
             None,
             normalized.is_compilation,
         );
-        parsed.push((
+        parsed.push(DeezerSearchItem {
+            track_id: track.id,
             album_id,
-            TrackCandidate {
-                title: normalized.title,
-                artist: normalized.artist,
-                album_artist: normalized.album_artist,
-                album: normalized.album,
+            candidate: TrackCandidate {
+                title: to_nfc(&normalized.title),
+                artist: to_nfc(&normalized.artist),
+                album_artist: resolve_ios_safe_album_artist(
+                    Some(&normalized.album_artist),
+                    &normalized.artist,
+                    normalized.is_compilation,
+                ),
+                album: to_nfc(&normalized.album),
                 track_number: normalized.track_number,
                 track_total: normalized.track_total,
                 disc_number: normalized.disc_number,
                 disc_total: normalized.disc_total,
                 year: normalized.year,
-                genre: normalized.genre,
+                genre: clean_genre(normalized.genre.as_deref()),
                 artwork_url: normalized.artwork_url,
                 is_compilation: normalized.is_compilation,
                 storefront: "Deezer".to_string(),
@@ -326,13 +502,79 @@ pub fn parse_deezer_search_json(
                 platform: Some("Deezer".to_string()),
                 duration_secs: track.duration.filter(|&d| d > 0),
                 bpm: parse_valid_bpm(track.bpm),
+                release_type: initial_release_type,
             },
-        ));
+        });
     }
 
-    sort_deezer_candidates(&mut parsed);
+    sort_deezer_items(&mut parsed);
     parsed.truncate(MAX_DEEZER_CANDIDATES);
     Ok(parsed)
+}
+
+/// Parse la réponse JSON de `/search` Deezer et retourne `(album_id, TrackCandidate)` triés par pertinence.
+pub fn parse_deezer_search_json(
+    json: &str,
+    query: &str,
+) -> Result<Vec<(Option<u64>, TrackCandidate)>, String> {
+    let items = parse_deezer_search_items(json, query)?;
+    Ok(items
+        .into_iter()
+        .map(|item| (item.album_id, item.candidate))
+        .collect())
+}
+
+type TrackDetailCache = std::sync::Mutex<HashMap<u64, DeezerTrackDetail>>;
+type AlbumDetailCache = std::sync::Mutex<HashMap<u64, DeezerAlbumDetail>>;
+
+fn track_detail_cache() -> &'static TrackDetailCache {
+    static CACHE: OnceLock<TrackDetailCache> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn album_detail_cache() -> &'static AlbumDetailCache {
+    static CACHE: OnceLock<AlbumDetailCache> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+async fn resolve_cached_detail<T, F, Fut>(
+    cache: &std::sync::Mutex<HashMap<u64, T>>,
+    max_entries: usize,
+    id: u64,
+    fetch: F,
+) -> Option<T>
+where
+    T: Clone,
+    F: FnOnce(u64) -> Fut,
+    Fut: Future<Output = Option<T>>,
+{
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(&id)
+    {
+        return Some(hit.clone());
+    }
+
+    let fetched = fetch(id).await?;
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= max_entries && !guard.contains_key(&id) {
+            guard.clear();
+        }
+        guard.insert(id, fetched.clone());
+    }
+
+    Some(fetched)
+}
+
+async fn fetch_track_detail(track_id: u64) -> Option<DeezerTrackDetail> {
+    let client = http_client().ok()?;
+    enforce_rate_limit().await;
+    let url = format!("{DEEZER_TRACK_URL}/{track_id}");
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.json::<DeezerTrackDetail>().await.ok()
 }
 
 async fn fetch_album_detail(album_id: u64) -> Option<DeezerAlbumDetail> {
@@ -346,9 +588,74 @@ async fn fetch_album_detail(album_id: u64) -> Option<DeezerAlbumDetail> {
     resp.json::<DeezerAlbumDetail>().await.ok()
 }
 
-/// Recherche publique Deezer (`https://api.deezer.com/search`) avec enrichissement album sur les meilleurs résultats.
+async fn enrich_parsed_items_with_caches<FT, FutT, FA, FutA>(
+    parsed: &mut [DeezerSearchItem],
+    cleaned_query: &str,
+    track_cache: &TrackDetailCache,
+    album_cache: &AlbumDetailCache,
+    mut fetch_track: FT,
+    mut fetch_album: FA,
+) where
+    FT: FnMut(u64) -> FutT,
+    FutT: Future<Output = Option<DeezerTrackDetail>>,
+    FA: FnMut(u64) -> FutA,
+    FutA: Future<Output = Option<DeezerAlbumDetail>>,
+{
+    let mut enriched_count = 0usize;
+
+    for item in parsed.iter_mut() {
+        if enriched_count >= MAX_ENRICHED_CANDIDATES {
+            break;
+        }
+
+        let mut enriched_this = false;
+
+        // 1. Appel obligatoire `/track/{id}` (avec cache mémoire cross-requêtes par `track_id`)
+        if let Some(track_id) = item.track_id
+            && let Some(track_detail) = resolve_cached_detail(
+                track_cache,
+                DEEZER_TRACK_CACHE_MAX_ENTRIES,
+                track_id,
+                &mut fetch_track,
+            )
+            .await
+        {
+            if item.album_id.is_none() {
+                item.album_id = track_detail.album.as_ref().and_then(|a| a.id);
+            }
+            apply_track_detail(&mut item.candidate, track_detail);
+            enriched_this = true;
+        }
+
+        // 2. Appel `/album/{id}` (avec cache mémoire cross-requêtes par `album_id`)
+        if let Some(album_id) = item.album_id
+            && let Some(detail) = resolve_cached_detail(
+                album_cache,
+                DEEZER_ALBUM_CACHE_MAX_ENTRIES,
+                album_id,
+                &mut fetch_album,
+            )
+            .await
+        {
+            apply_album_detail(&mut item.candidate, detail, cleaned_query);
+            enriched_this = true;
+        }
+
+        if enriched_this {
+            enriched_count += 1;
+        }
+    }
+
+    sort_deezer_items(parsed);
+}
+
+/// Recherche publique Deezer (`https://api.deezer.com/search`) avec enrichissement plafonné au
+/// top 3 (`/track/{id}` + `/album/{id}`) et cache mémoire persistant par `track_id` et `album_id`.
 pub async fn search_candidates(raw_query: &str) -> Result<Vec<TrackCandidate>, String> {
-    let cleaned = raw_query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = to_nfc(raw_query)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if cleaned.is_empty() {
         return Ok(Vec::new());
     }
@@ -358,7 +665,7 @@ pub async fn search_candidates(raw_query: &str) -> Result<Vec<TrackCandidate>, S
 
     let response = client
         .get(DEEZER_SEARCH_URL)
-        .query(&[("q", cleaned.as_str()), ("limit", "8")])
+        .query(&[("q", cleaned.as_str()), ("limit", "12")])
         .send()
         .await
         .map_err(|err| format!("Erreur réseau Deezer : {err}"))?;
@@ -375,32 +682,26 @@ pub async fn search_candidates(raw_query: &str) -> Result<Vec<TrackCandidate>, S
         .await
         .map_err(|err| format!("Impossible de lire la réponse Deezer : {err}"))?;
 
-    let mut parsed = parse_deezer_search_json(&body, &cleaned)?;
+    let mut parsed = parse_deezer_search_items(&body, &cleaned)?;
 
-    // Enrichit les meilleurs candidats via /album/{id} (année, genre, album_artist, track_total)
-    // et poursuit jusqu'à 4 candidats si l'un des premiers s'avère être une compilation Various Artists.
-    let mut enriched_count = 0usize;
-    let mut saw_compilation = false;
-    for (album_id_opt, cand) in parsed.iter_mut() {
-        let max_to_enrich = if saw_compilation { 4 } else { 2 };
-        if enriched_count >= max_to_enrich {
-            break;
-        }
-        if let Some(album_id) = *album_id_opt
-            && let Some(detail) = fetch_album_detail(album_id).await
-        {
-            enriched_count += 1;
-            apply_album_detail(cand, detail, &cleaned);
-            if cand.is_compilation {
-                saw_compilation = true;
-            }
-        }
-    }
+    enrich_parsed_items_with_caches(
+        &mut parsed,
+        &cleaned,
+        track_detail_cache(),
+        album_detail_cache(),
+        fetch_track_detail,
+        fetch_album_detail,
+    )
+    .await;
 
-    // Re-trier après enrichissement pour que les compilations Various Artists reculent derrière les albums studio.
-    sort_deezer_candidates(&mut parsed);
+    Ok(parsed.into_iter().map(|item| item.candidate).collect())
+}
 
-    Ok(parsed.into_iter().map(|(_, cand)| cand).collect())
+/// Point d'entrée structuré pour le moteur d'identification (`DeezerProvider`).
+pub async fn search_candidates_for_query(
+    query: &NormalizedQuery,
+) -> Result<Vec<TrackCandidate>, String> {
+    search_candidates(&query.api_query).await
 }
 
 #[cfg(test)]
@@ -490,6 +791,8 @@ mod tests {
                         release_date: Some("2014-01-01".into()),
                         nb_tracks: Some(40),
                         record_type: Some("compile".into()),
+                        cover_xl: None,
+                        cover_big: None,
                         artist: Some(DeezerArtist {
                             name: Some("Various Artists".into()),
                         }),
@@ -504,6 +807,8 @@ mod tests {
                         release_date: Some("2013-11-06".into()),
                         nb_tracks: Some(15),
                         record_type: Some("album".into()),
+                        cover_xl: None,
+                        cover_big: None,
                         artist: Some(DeezerArtist {
                             name: Some("Lady Gaga".into()),
                         }),
@@ -513,7 +818,11 @@ mod tests {
                 );
             }
         }
-        sort_deezer_candidates(&mut parsed);
+        parsed.sort_by(|a, b| {
+            b.1.confidence_score
+                .total_cmp(&a.1.confidence_score)
+                .then_with(|| a.1.is_compilation.cmp(&b.1.is_compilation))
+        });
 
         assert_eq!(parsed[0].1.album, "ARTPOP");
         assert_eq!(parsed[0].1.album_artist, "Lady Gaga");
@@ -529,6 +838,8 @@ mod tests {
                 release_date: Some("2020-01-01".into()),
                 nb_tracks: Some(20),
                 record_type: Some("compile".into()),
+                cover_xl: None,
+                cover_big: None,
                 artist: Some(DeezerArtist {
                     name: Some("Lady Gaga".into()),
                 }),
@@ -538,5 +849,196 @@ mod tests {
         );
         assert_eq!(best_of_cand.album_artist, "Lady Gaga");
         assert!(!best_of_cand.is_compilation);
+    }
+
+    #[test]
+    fn enriches_deezer_candidate_from_track_detail_endpoint_json() {
+        let search_json = r#"{
+            "data": [
+                {
+                    "id": 261012345,
+                    "title": "Chulo pt.2 (feat. Tokischa & Young Miko)",
+                    "duration": 219,
+                    "artist": { "name": "Bad Gyal" },
+                    "album": {
+                        "id": 53012345,
+                        "title": "La Joia",
+                        "cover_big": "https://cdn-images.dzcdn.net/images/cover/abc/500x500.jpg"
+                    }
+                }
+            ]
+        }"#;
+
+        let mut items = parse_deezer_search_items(search_json, "Bad Gyal Chulo pt.2")
+            .expect("valid search json");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].track_id, Some(261012345));
+        assert_eq!(items[0].candidate.track_number, None);
+        assert_eq!(items[0].candidate.disc_number, None);
+
+        let track_detail_json = r#"{
+            "id": 261012345,
+            "title": "Chulo pt.2 (feat. Tokischa & Young Miko)",
+            "duration": 219,
+            "bpm": 98.4,
+            "track_position": 7,
+            "disk_number": 1,
+            "release_date": "2024-01-26",
+            "artist": { "name": "Bad Gyal" },
+            "album": {
+                "id": 53012345,
+                "title": "La Joia",
+                "cover_xl": "https://cdn-images.dzcdn.net/images/cover/abc/1000x1000-000000-80-0-0.jpg",
+                "record_type": "album",
+                "artist": { "name": "Bad Gyal" }
+            }
+        }"#;
+
+        let detail = parse_deezer_track_detail_json(track_detail_json).expect("valid detail");
+        apply_track_detail(&mut items[0].candidate, detail);
+
+        let cand = &items[0].candidate;
+        assert_eq!(cand.track_number, Some(7));
+        assert_eq!(cand.disc_number, Some(1));
+        assert_eq!(cand.album_artist, "Bad Gyal");
+        assert_eq!(cand.bpm, Some(98));
+        assert_eq!(cand.year, Some(2024));
+        assert_eq!(cand.release_type, Some(ReleaseType::Album));
+        assert!(cand.artwork_url.as_deref().unwrap().contains("1000x1000"));
+    }
+
+    #[tokio::test]
+    async fn caps_deezer_enrichment_to_top_3_and_caches_album_and_track_ids_across_tracks() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let track_cache: TrackDetailCache = std::sync::Mutex::new(HashMap::new());
+        let album_cache: AlbumDetailCache = std::sync::Mutex::new(HashMap::new());
+        let track_calls = AtomicUsize::new(0);
+        let album_calls = AtomicUsize::new(0);
+
+        let make_item = |tid: u64, aid: u64, title: &str| DeezerSearchItem {
+            track_id: Some(tid),
+            album_id: Some(aid),
+            candidate: TrackCandidate {
+                title: title.to_string(),
+                artist: "Bad Gyal".to_string(),
+                album_artist: "Bad Gyal".to_string(),
+                album: "Más Cara".to_string(),
+                track_number: None,
+                track_total: None,
+                disc_number: None,
+                disc_total: None,
+                year: None,
+                genre: None,
+                artwork_url: None,
+                is_compilation: false,
+                storefront: "Deezer".to_string(),
+                confidence_score: 0.90,
+                source: Some(MetadataSource::Deezer),
+                platform: Some("Deezer".to_string()),
+                duration_secs: Some(200),
+                bpm: None,
+                release_type: None,
+            },
+        };
+
+        // 1. 6 candidats retournés par une recherche : au plus 3 (top 3 max) doivent être enrichis
+        let mut batch_one = vec![
+            make_item(101, 5000, "Track 1"),
+            make_item(102, 5001, "Track 2"),
+            make_item(103, 5002, "Track 3"),
+            make_item(104, 5003, "Track 4"),
+            make_item(105, 5004, "Track 5"),
+            make_item(106, 5005, "Track 6"),
+        ];
+
+        enrich_parsed_items_with_caches(
+            &mut batch_one,
+            "Bad Gyal Track",
+            &track_cache,
+            &album_cache,
+            |tid| {
+                track_calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    Some(DeezerTrackDetail {
+                        id: Some(tid),
+                        title: None,
+                        duration: Some(200),
+                        bpm: Some(115.0),
+                        track_position: Some((tid - 100) as u32),
+                        disk_number: Some(1),
+                        release_date: Some("2026-01-01".into()),
+                        artist: None,
+                        album: None,
+                    })
+                }
+            },
+            |_aid| {
+                album_calls.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Some(DeezerAlbumDetail {
+                        release_date: Some("2026-01-01".into()),
+                        nb_tracks: Some(15),
+                        record_type: Some("album".into()),
+                        cover_xl: Some("https://cdn.dzcdn.net/1000x1000.jpg".into()),
+                        cover_big: None,
+                        artist: Some(DeezerArtist {
+                            name: Some("Bad Gyal".into()),
+                        }),
+                        genres: None,
+                    })
+                }
+            },
+        )
+        .await;
+
+        assert_eq!(track_calls.load(Ordering::SeqCst), MAX_ENRICHED_CANDIDATES);
+        assert_eq!(album_calls.load(Ordering::SeqCst), MAX_ENRICHED_CANDIDATES);
+
+        // 2. 15 pistes suivantes partageant le MÊME `album_id = 5000` (déjà en cache) + 1 `track_id = 101` déjà en cache :
+        //    -> 0 nouvel appel `/album/5000`, et 0 nouvel appel `/track/101` !
+        let prev_album_calls = album_calls.load(Ordering::SeqCst);
+        let prev_track_calls = track_calls.load(Ordering::SeqCst);
+
+        for i in 0..15u64 {
+            let tid = if i == 0 { 101 } else { 200 + i };
+            let mut single = vec![make_item(tid, 5000, &format!("Track {i}"))];
+            enrich_parsed_items_with_caches(
+                &mut single,
+                "Bad Gyal Track",
+                &track_cache,
+                &album_cache,
+                |id| {
+                    track_calls.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        Some(DeezerTrackDetail {
+                            id: Some(id),
+                            title: None,
+                            duration: Some(200),
+                            bpm: None,
+                            track_position: Some((i + 1) as u32),
+                            disk_number: Some(1),
+                            release_date: Some("2026-01-01".into()),
+                            artist: None,
+                            album: None,
+                        })
+                    }
+                },
+                |_aid| {
+                    album_calls.fetch_add(1, Ordering::SeqCst);
+                    async { None }
+                },
+            )
+            .await;
+
+            assert_eq!(single[0].candidate.album_artist, "Bad Gyal");
+            assert_eq!(single[0].candidate.track_total, Some(15));
+            assert_eq!(single[0].candidate.release_type, Some(ReleaseType::Album));
+        }
+
+        // L'album 5000 a été servi 15 fois depuis le cache mémoire (0 nouvel appel réseau)
+        assert_eq!(album_calls.load(Ordering::SeqCst), prev_album_calls);
+        // 14 nouvelles pistes + 1 piste (101) déjà en cache = exactement +14 appels /track/{id}
+        assert_eq!(track_calls.load(Ordering::SeqCst), prev_track_calls + 14);
     }
 }

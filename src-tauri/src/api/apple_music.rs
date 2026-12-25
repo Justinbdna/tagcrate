@@ -21,9 +21,11 @@ use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
+use crate::identification::merge::resolve_ios_safe_album_artist;
+use crate::identification::normalizer::{NormalizedQuery, clean_genre, to_nfc};
 use crate::models::{
     ArtworkCandidate, ExistingTrackTags, LookupStatus, MetadataLookupResult, MetadataSource,
-    TrackCandidate,
+    ReleaseType, TrackCandidate,
 };
 use crate::tagger::rules::{
     ParsedTrackQuery, RawMetadataInput, album_release_score_adjustment, build_search_query,
@@ -85,6 +87,7 @@ struct ItunesTrack {
     release_date: Option<String>,
     primary_genre_name: Option<String>,
     artwork_url100: Option<String>,
+    track_time_millis: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -534,6 +537,27 @@ async fn query_artist_catalog(artist_hint: &str, storefront: &str) -> Result<Vec
     Ok(collected_songs)
 }
 
+fn classify_itunes_release_type(
+    album: &str,
+    track_total: Option<u32>,
+    is_compilation: bool,
+) -> ReleaseType {
+    if is_compilation {
+        return ReleaseType::Compilation;
+    }
+    let lower = album.to_ascii_lowercase();
+    if lower.ends_with(" - single") || lower.ends_with("(single)") {
+        return ReleaseType::Single;
+    }
+    if lower.ends_with(" - ep") || lower.ends_with("(ep)") {
+        return ReleaseType::Ep;
+    }
+    if track_total == Some(1) {
+        return ReleaseType::Single;
+    }
+    ReleaseType::Album
+}
+
 fn itunes_track_to_candidate(
     track: ItunesTrack,
     storefront: &str,
@@ -543,42 +567,57 @@ fn itunes_track_to_candidate(
         .artwork_url100
         .as_deref()
         .map(upgrade_artwork_url_hd);
+    let duration_secs = track
+        .track_time_millis
+        .map(|ms| ms / 1000)
+        .filter(|&s| s > 0);
 
     let normalized = normalize_track_metadata(RawMetadataInput {
-        title: track.track_name.unwrap_or_default(),
-        artist: track.artist_name.unwrap_or_default(),
-        collection_artist: track.collection_artist_name,
-        album: track.collection_name,
+        title: to_nfc(&track.track_name.unwrap_or_default()),
+        artist: to_nfc(&track.artist_name.unwrap_or_default()),
+        collection_artist: track.collection_artist_name.map(|s| to_nfc(&s)),
+        album: track.collection_name.map(|s| to_nfc(&s)),
         track_number: track.track_number,
         track_total: track.track_count,
         disc_number: track.disc_number,
         disc_total: track.disc_count,
         year: extract_year(track.release_date.as_deref()),
-        genre: track.primary_genre_name,
+        genre: clean_genre(track.primary_genre_name.as_deref()),
         artwork_url: artwork_hd,
         is_compilation: false,
         source: MetadataSource::AppleMusic,
     });
 
+    let release_type = classify_itunes_release_type(
+        &normalized.album,
+        normalized.track_total,
+        normalized.is_compilation,
+    );
+
     TrackCandidate {
-        title: normalized.title,
-        artist: normalized.artist,
-        album_artist: normalized.album_artist,
-        album: normalized.album,
+        title: to_nfc(&normalized.title),
+        artist: to_nfc(&normalized.artist),
+        album_artist: resolve_ios_safe_album_artist(
+            Some(&normalized.album_artist),
+            &normalized.artist,
+            normalized.is_compilation,
+        ),
+        album: to_nfc(&normalized.album),
         track_number: normalized.track_number,
         track_total: normalized.track_total,
         disc_number: normalized.disc_number,
         disc_total: normalized.disc_total,
         year: normalized.year,
-        genre: normalized.genre,
+        genre: clean_genre(normalized.genre.as_deref()),
         artwork_url: normalized.artwork_url,
         is_compilation: normalized.is_compilation,
         storefront: storefront.to_string(),
         confidence_score: confidence_score.clamp(0.0, 1.0),
         source: Some(MetadataSource::AppleMusic),
-        platform: None,
-        duration_secs: None,
+        platform: Some("Apple Music".to_string()),
+        duration_secs,
         bpm: None,
+        release_type: Some(release_type),
     }
 }
 
@@ -865,6 +904,70 @@ fn build_freeform_query(raw_query: &str) -> ParsedTrackQuery {
     }
 }
 
+/// Point d'entrée structuré pour le moteur d'identification (`AppleMusicProvider`, Tier 1 #2).
+/// Interroge la cascade de storefronts (`US -> GB -> FR`) + catalogue artiste si besoin,
+/// et retourne tous les candidats convertis avec `duration_secs` et `release_type` pour l'arbitrage centralisé.
+pub async fn search_candidates_for_query(
+    query: &NormalizedQuery,
+) -> Result<Vec<TrackCandidate>, String> {
+    if query.api_query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let parsed = ParsedTrackQuery {
+        artist_hint: query.primary_artist.clone(),
+        title_hint: query.clean_title.clone(),
+        album_hint: query.album_hint.clone(),
+        search_term: query.api_query.clone(),
+    };
+
+    let mut pool: Vec<(&'static str, ItunesTrack)> = Vec::new();
+    let mut found_strong_album = false;
+
+    for &storefront in STOREFRONT_CASCADE {
+        let tracks = query_storefront(&parsed.search_term, storefront).await?;
+        for t in tracks {
+            pool.push((storefront, t));
+        }
+
+        if storefront == DEFAULT_STOREFRONT && !pool.is_empty() {
+            let preview = rank_fallback_candidates(pool.clone(), &parsed, 10);
+            if preview
+                .iter()
+                .any(|c| c.release_type == Some(ReleaseType::Album) && c.confidence_score >= 0.85)
+            {
+                found_strong_album = true;
+                break;
+            }
+        }
+    }
+
+    if !found_strong_album
+        && let Some(artist) = parsed.artist_hint.as_deref()
+    {
+        let preview = rank_fallback_candidates(pool.clone(), &parsed, 10);
+        let top_score = preview.first().map(|c| c.confidence_score).unwrap_or(0.0);
+        if top_score < 0.78 {
+            for &storefront in [DEFAULT_STOREFRONT, FRENCH_FALLBACK_STOREFRONT].iter() {
+                if let Ok(tracks) = query_artist_catalog(artist, storefront).await {
+                    for t in tracks {
+                        pool.push((storefront, t));
+                    }
+                }
+            }
+        }
+    }
+
+    // Conversion brute en TrackCandidate (la déduplication & l'arbitrage final sont délégués à `identification::scoring`)
+    Ok(pool
+        .into_iter()
+        .map(|(storefront, track)| {
+            let soft = soft_candidate_score(&track, &parsed).max(0.0);
+            itunes_track_to_candidate(track, storefront, soft)
+        })
+        .collect())
+}
+
 /// Recherche libre à la volée depuis la File de révision (`US` -> `GB` -> `FR`),
 /// renvoyant jusqu'à 5 candidats normalisés et triés par pertinence.
 pub async fn search_candidates_freeform(raw_query: &str) -> Result<Vec<TrackCandidate>, String> {
@@ -1073,6 +1176,7 @@ mod tests {
             artwork_url100: Some(
                 "https://is1-ssl.mzstatic.com/image/thumb/test/100x100bb.jpg".into(),
             ),
+            track_time_millis: Some(210_000),
         }
     }
 

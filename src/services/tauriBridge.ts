@@ -8,6 +8,7 @@ import type {
   AiConnectionTestResult,
   AiPlaylistProposal,
   AiProvider,
+  AlbumConsistencyReport,
   ApiKeysSettings,
   ArtworkCandidate,
   ArtworkExtractInput,
@@ -321,6 +322,12 @@ export async function detectDuplicateGroups(
   tracks: AudioTrackItem[],
 ): Promise<DuplicateGroup[]> {
   return invoke<DuplicateGroup[]>("detect_duplicate_groups", { tracks });
+}
+
+export async function checkAlbumConsistency(
+  tracks: AudioTrackItem[],
+): Promise<AlbumConsistencyReport> {
+  return invoke<AlbumConsistencyReport>("check_album_consistency", { tracks });
 }
 
 export async function listPlaylists(): Promise<Playlist[]> {

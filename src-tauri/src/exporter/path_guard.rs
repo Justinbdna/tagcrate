@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 static EXPORT_PATH_RESERVE_LOCK: Mutex<()> = Mutex::new(());
 
+use crate::identification::normalizer::to_nfc;
 use crate::models::{ExportMode, HardwareProfile, TrackMetadata};
 use crate::tagger::sanitizer::{SanitizeLevel, sanitize_path_segment_for_level};
 
@@ -26,9 +27,11 @@ fn is_windows_reserved_name(name: &str) -> bool {
         .any(|reserved| base.eq_ignore_ascii_case(reserved))
 }
 
-/// Nettoie un segment de chemin (dossier ou nom de fichier) pour Windows et macOS.
+/// Nettoie un segment de chemin (dossier ou nom de fichier) pour Windows et macOS
+/// sans altérer les métadonnées internes écrites dans les tags audio.
 pub fn sanitize_filename_segment(segment: &str) -> String {
-    let replaced: String = segment
+    let nfc = to_nfc(segment);
+    let replaced: String = nfc
         .chars()
         .map(|c| match c {
             '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
@@ -42,7 +45,11 @@ pub fn sanitize_filename_segment(segment: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
 
-    let trimmed = collapsed.trim().trim_end_matches('.').trim().to_string();
+    // Windows interdit les points et espaces finaux même alternés (ex. "Title . . " ou "...")
+    let trimmed = collapsed
+        .trim()
+        .trim_end_matches(['.', ' '])
+        .to_string();
 
     if trimmed.is_empty() {
         return "Inconnu".to_string();
@@ -354,6 +361,36 @@ mod tests {
         assert_eq!(sanitize_filename_segment("CON"), "_CON");
         assert_eq!(sanitize_filename_segment("nul.mp3"), "_nul.mp3");
         assert_eq!(sanitize_filename_segment("   ...   "), "Inconnu");
+    }
+
+    #[test]
+    fn sanitizes_real_world_windows_edge_cases_from_issue_86() {
+        // Tous les cas terrain de l'Issue #86 :
+        // A*POP, PURE/HONEY, WOR$T GIRL IN AMERICA / ..., Renaissance World Tour: ..., Un Coro y Ya :), +
+        let cases = [
+            ("A*POP", "A_POP"),
+            ("PURE/HONEY", "PURE_HONEY"),
+            ("WOR$T GIRL IN AMERICA / ...", "WOR$T GIRL IN AMERICA _"),
+            ("WOR$T GIRL IN AMERICA / Part 2", "WOR$T GIRL IN AMERICA _ Part 2"),
+            ("Renaissance World Tour: Live in Paris", "Renaissance World Tour_ Live in Paris"),
+            ("Un Coro y Ya :)", "Un Coro y Ya _)"),
+            ("+", "+"),
+            ("Title . . ", "Title"),
+            ("De\u{0301}ga\u{0302}ts", "Dégâts"),
+        ];
+
+        for (raw, expected) in cases {
+            let clean = sanitize_filename_segment(raw);
+            assert_eq!(clean, expected, "sanitization mismatch for {raw:?}");
+            assert!(
+                !clean.chars().any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')),
+                "forbidden Windows char leaked in {clean:?} from {raw:?}"
+            );
+            assert!(
+                !clean.ends_with('.') && !clean.ends_with(' '),
+                "trailing dot or space leaked in {clean:?} from {raw:?}"
+            );
+        }
     }
 
     #[test]

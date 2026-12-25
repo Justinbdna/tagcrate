@@ -10,7 +10,9 @@ use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::models::{MetadataSource, TrackCandidate};
+use crate::identification::merge::resolve_ios_safe_album_artist;
+use crate::identification::normalizer::{NormalizedQuery, clean_genre, to_nfc};
+use crate::models::{MetadataSource, ReleaseType, TrackCandidate};
 use crate::tagger::rules::{
     RawMetadataInput, album_release_score_adjustment, extract_primary_artist,
     is_compilation_artist_value, looks_like_artist_retrospective_album,
@@ -64,6 +66,20 @@ struct MbReleaseGroup {
 }
 
 #[derive(Debug, Deserialize)]
+struct MbMedia {
+    position: Option<u32>,
+    #[serde(rename = "track-count")]
+    track_count: Option<u32>,
+    #[serde(default)]
+    track: Vec<MbMediaTrack>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbMediaTrack {
+    number: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct MbRelease {
     id: Option<String>,
     title: Option<String>,
@@ -75,6 +91,8 @@ struct MbRelease {
     artist_credit: Vec<MbArtistCredit>,
     #[serde(rename = "release-group")]
     release_group: Option<MbReleaseGroup>,
+    #[serde(default)]
+    media: Vec<MbMedia>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -264,6 +282,38 @@ fn score_mb_candidate(
     (base + adj).clamp(0.15, 0.95)
 }
 
+fn map_mb_release_type(release: Option<&MbRelease>, is_compilation: bool) -> ReleaseType {
+    if let Some(rg) = release.and_then(|r| r.release_group.as_ref()) {
+        let secondary: Vec<String> = rg
+            .secondary_types
+            .iter()
+            .map(|s| s.to_ascii_lowercase())
+            .collect();
+        if secondary.iter().any(|s| s == "soundtrack") {
+            return ReleaseType::Soundtrack;
+        }
+        if secondary.iter().any(|s| s == "live") {
+            return ReleaseType::Live;
+        }
+        if secondary.iter().any(|s| s == "compilation") && is_compilation {
+            return ReleaseType::Compilation;
+        }
+        if let Some(primary) = rg.primary_type.as_deref() {
+            match primary.to_ascii_lowercase().as_str() {
+                "album" => return ReleaseType::Album,
+                "single" => return ReleaseType::Single,
+                "ep" => return ReleaseType::Ep,
+                _ => {}
+            }
+        }
+    }
+    if is_compilation {
+        ReleaseType::Compilation
+    } else {
+        ReleaseType::Album
+    }
+}
+
 /// Parse la réponse JSON de `/ws/2/recording/` MusicBrainz en candidats normalisés.
 pub fn parse_musicbrainz_json(json: &str, query: &str) -> Result<Vec<TrackCandidate>, String> {
     let payload: MbSearchResponse = serde_json::from_str(json)
@@ -283,36 +333,53 @@ pub fn parse_musicbrainz_json(json: &str, query: &str) -> Result<Vec<TrackCandid
 
         let raw_album = best_release
             .and_then(|r| r.title.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let release_collection_artist =
-            best_release.and_then(|r| join_artist_credits(&r.artist_credit));
+            .map(|s| to_nfc(s.trim()))
+            .filter(|s| !s.is_empty());
+        let release_collection_artist = best_release
+            .and_then(|r| join_artist_credits(&r.artist_credit))
+            .map(|s| to_nfc(&s));
         let year = best_release.and_then(|r| extract_year(r.date.as_deref()));
-        let track_total = best_release.and_then(|r| r.track_count);
+
+        let first_media = best_release.and_then(|r| r.media.first());
+        let track_number = first_media
+            .and_then(|m| m.track.first())
+            .and_then(|t| t.number.as_deref())
+            .and_then(|num| num.trim().parse::<u32>().ok())
+            .filter(|&n| n > 0);
+        let track_total = first_media
+            .and_then(|m| m.track_count)
+            .or_else(|| best_release.and_then(|r| r.track_count))
+            .filter(|&n| n > 0);
+        let disc_number = first_media.and_then(|m| m.position).filter(|&n| n > 0);
+        let disc_total = best_release
+            .map(|r| r.media.len() as u32)
+            .filter(|&n| n > 1);
+
         let artwork_url = best_release
             .and_then(|r| r.id.as_deref())
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .map(|id| format!("{COVER_ART_ARCHIVE_BASE}/{id}/front-1200"));
-        let genre = best_tag_genre(&rec.tags);
+        let genre = best_tag_genre(&rec.tags).and_then(|g| clean_genre(Some(&g)));
         let duration_secs = rec.length.map(|ms| ms / 1000).filter(|&s| s > 0);
 
         let normalized = normalize_track_metadata(RawMetadataInput {
-            title: raw_title.to_string(),
-            artist: raw_artist,
+            title: to_nfc(raw_title),
+            artist: to_nfc(&raw_artist),
             collection_artist: release_collection_artist.clone(),
             album: raw_album,
-            track_number: None,
+            track_number,
             track_total,
-            disc_number: None,
-            disc_total: None,
+            disc_number,
+            disc_total,
             year,
             genre,
             artwork_url,
             is_compilation: false,
             source: MetadataSource::MusicBrainz,
         });
+
+        let release_type = map_mb_release_type(best_release, normalized.is_compilation);
 
         let score = score_mb_candidate(
             query,
@@ -324,16 +391,20 @@ pub fn parse_musicbrainz_json(json: &str, query: &str) -> Result<Vec<TrackCandid
             rec.score,
         );
         candidates.push(TrackCandidate {
-            title: normalized.title,
-            artist: normalized.artist,
-            album_artist: normalized.album_artist,
-            album: normalized.album,
+            title: to_nfc(&normalized.title),
+            artist: to_nfc(&normalized.artist),
+            album_artist: resolve_ios_safe_album_artist(
+                Some(&normalized.album_artist),
+                &normalized.artist,
+                normalized.is_compilation,
+            ),
+            album: to_nfc(&normalized.album),
             track_number: normalized.track_number,
             track_total: normalized.track_total,
             disc_number: normalized.disc_number,
             disc_total: normalized.disc_total,
             year: normalized.year,
-            genre: normalized.genre,
+            genre: clean_genre(normalized.genre.as_deref()),
             artwork_url: normalized.artwork_url,
             is_compilation: normalized.is_compilation,
             storefront: "MusicBrainz".to_string(),
@@ -342,12 +413,34 @@ pub fn parse_musicbrainz_json(json: &str, query: &str) -> Result<Vec<TrackCandid
             platform: Some("MusicBrainz".to_string()),
             duration_secs,
             bpm: None,
+            release_type: Some(release_type),
         });
     }
 
     candidates.sort_by(|a, b| b.confidence_score.total_cmp(&a.confidence_score));
     candidates.truncate(MAX_MB_CANDIDATES);
     Ok(candidates)
+}
+
+/// Recherche structurée MusicBrainz pour Tier 2 (OST Nintendo/PSP & pressages CD).
+/// Si la requête principale ne remonte rien et qu'un `album_hint` local existe (ex. OST de jeu),
+/// tente une recherche ciblée `recording:"<titre>" AND release:"<album>"`.
+pub async fn search_candidates_for_query(
+    query: &NormalizedQuery,
+) -> Result<Vec<TrackCandidate>, String> {
+    let mut results = search_candidates(&query.api_query).await?;
+    if results.is_empty()
+        && let Some(album_hint) = query.album_hint.as_deref()
+        && !query.clean_title.trim().is_empty()
+    {
+        let escaped_title = query.clean_title.replace('"', "");
+        let escaped_album = album_hint.replace('"', "");
+        let structured = format!("recording:\"{escaped_title}\" AND release:\"{escaped_album}\"");
+        if let Ok(ost_hits) = search_candidates(&structured).await {
+            results = ost_hits;
+        }
+    }
+    Ok(results)
 }
 
 /// Recherche MusicBrainz avec délai anti-rate-limit (1s) et pochettes Cover Art Archive.

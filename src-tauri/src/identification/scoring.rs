@@ -991,7 +991,7 @@ pub fn filter_tier3_candidates(
                 let required = if title_tokens.len() == 1 {
                     1
                 } else {
-                    (title_tokens.len() + 1) / 2
+                    title_tokens.len().div_ceil(2)
                 };
                 if common < required {
                     return false;
@@ -1001,11 +1001,7 @@ pub fn filter_tier3_candidates(
             // 3. Rejeter les candidats sans rapport réel sur le titre
             let title_sim = fuzzy_token_similarity(&query.clean_title, &strip_feat_from_title(&cand.title))
                 .max(fuzzy_token_similarity(&query.clean_title, &cand.title));
-            if title_sim < MIN_TITLE_SIMILARITY {
-                return false;
-            }
-
-            true
+            title_sim >= MIN_TITLE_SIMILARITY
         })
         .collect()
 }

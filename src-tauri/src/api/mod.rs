@@ -157,9 +157,9 @@ pub struct Tier2PendingLookup {
 #[derive(Debug, Clone)]
 pub enum Tier1Outcome {
     /// Piste résolue (correspondance fiable ou suggestions déjà au-dessus du seuil de confiance).
-    Resolved(MetadataLookupResult),
+    Resolved(Box<MetadataLookupResult>),
     /// Piste protégée (`Live`/`Remix`/…) ou non résolue/sous seuil de confiance — à router vers Tier 2/3.
-    EscalateToTier2(Tier2PendingLookup),
+    EscalateToTier2(Box<Tier2PendingLookup>),
 }
 
 /// Détermine si un résultat issu de Tier 1 (`Deezer #1` + `Apple Music #2`) doit basculer vers Tier 2.
@@ -193,13 +193,13 @@ pub async fn resolve_track_metadata_tier1_with_context(
 
     match pipeline.run_tier1(query, existing.clone()).await? {
         CascadeTier1Outcome::Resolved(lookup) => Ok(Tier1Outcome::Resolved(lookup)),
-        CascadeTier1Outcome::Escalate(pending) => Ok(Tier1Outcome::EscalateToTier2(
+        CascadeTier1Outcome::Escalate(pending) => Ok(Tier1Outcome::EscalateToTier2(Box::new(
             Tier2PendingLookup {
                 lookup: pending.lookup.clone(),
                 found_sources: pending.found_sources.clone(),
-                escalation: Some(pending),
+                escalation: Some(*pending),
             },
-        )),
+        ))),
     }
 }
 
@@ -244,9 +244,9 @@ pub async fn resolve_track_metadata_with_context(
     match resolve_track_metadata_tier1_with_context(source_path, existing, local_album_context)
         .await?
     {
-        Tier1Outcome::Resolved(lookup) => Ok(lookup),
+        Tier1Outcome::Resolved(lookup) => Ok(*lookup),
         Tier1Outcome::EscalateToTier2(pending) => {
-            Ok(resolve_track_metadata_tier2(pending, app).await)
+            Ok(resolve_track_metadata_tier2(*pending, app).await)
         }
     }
 }

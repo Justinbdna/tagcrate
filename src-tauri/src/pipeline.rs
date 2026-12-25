@@ -390,7 +390,7 @@ where
                             total,
                             track_id,
                             current_file_name,
-                            lookup,
+                            *lookup,
                         )
                         .await;
                     }
@@ -404,7 +404,7 @@ where
                             .send(Tier2Job {
                                 track_id,
                                 current_file_name,
-                                pending,
+                                pending: *pending,
                             })
                             .is_err()
                         {
@@ -613,7 +613,7 @@ mod tests {
             |item| async move {
                 if item.id.starts_with("slow_") {
                     tokio::time::sleep(Duration::from_millis(2)).await;
-                    Ok(Tier1Outcome::EscalateToTier2(Tier2PendingLookup {
+                    Ok(Tier1Outcome::EscalateToTier2(Box::new(Tier2PendingLookup {
                         lookup: MetadataLookupResult {
                             status: LookupStatus::ProtectedVersion,
                             query_used: item.id.clone(),
@@ -625,10 +625,10 @@ mod tests {
                         },
                         found_sources: Vec::new(),
                         escalation: None,
-                    }))
+                    })))
                 } else {
                     tokio::time::sleep(Duration::from_millis(2)).await;
-                    Ok(Tier1Outcome::Resolved(MetadataLookupResult {
+                    Ok(Tier1Outcome::Resolved(Box::new(MetadataLookupResult {
                         status: LookupStatus::Matched,
                         query_used: item.id.clone(),
                         storefront: Some("US".to_string()),
@@ -636,7 +636,7 @@ mod tests {
                         candidates: Vec::new(),
                         reason: None,
                         detected_keyword: None,
-                    }))
+                    })))
                 }
             },
             |pending| async move {
@@ -727,7 +727,7 @@ mod tests {
                         || item.id.ends_with('4')
                         || item.id.ends_with('6')
                     {
-                        Ok(Tier1Outcome::EscalateToTier2(Tier2PendingLookup {
+                        Ok(Tier1Outcome::EscalateToTier2(Box::new(Tier2PendingLookup {
                             lookup: MetadataLookupResult {
                                 status: LookupStatus::NotFound,
                                 query_used: item.id,
@@ -739,9 +739,9 @@ mod tests {
                             },
                             found_sources: Vec::new(),
                             escalation: None,
-                        }))
+                        })))
                     } else {
-                        Ok(Tier1Outcome::Resolved(MetadataLookupResult {
+                        Ok(Tier1Outcome::Resolved(Box::new(MetadataLookupResult {
                             status: LookupStatus::Matched,
                             query_used: item.id.clone(),
                             storefront: Some("US".to_string()),
@@ -749,7 +749,7 @@ mod tests {
                             candidates: Vec::new(),
                             reason: None,
                             detected_keyword: None,
-                        }))
+                        })))
                     }
                 }
             },
@@ -904,7 +904,7 @@ mod tests {
                     if count.fetch_add(1, Ordering::SeqCst) >= 5 {
                         stop.store(true, Ordering::SeqCst);
                     }
-                    Ok(Tier1Outcome::EscalateToTier2(Tier2PendingLookup {
+                    Ok(Tier1Outcome::EscalateToTier2(Box::new(Tier2PendingLookup {
                         lookup: MetadataLookupResult {
                             status: LookupStatus::NotFound,
                             query_used: item.id,
@@ -916,7 +916,7 @@ mod tests {
                         },
                         found_sources: Vec::new(),
                         escalation: None,
-                    }))
+                    })))
                 }
             },
             |pending| async move {

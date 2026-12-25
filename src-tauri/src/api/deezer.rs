@@ -616,7 +616,7 @@ async fn enrich_parsed_items_with_caches<FT, FutT, FA, FutA>(
                 track_cache,
                 DEEZER_TRACK_CACHE_MAX_ENTRIES,
                 track_id,
-                |id| fetch_track(id),
+                &mut fetch_track,
             )
             .await
         {
@@ -633,7 +633,7 @@ async fn enrich_parsed_items_with_caches<FT, FutT, FA, FutA>(
                 album_cache,
                 DEEZER_ALBUM_CACHE_MAX_ENTRIES,
                 album_id,
-                |id| fetch_album(id),
+                &mut fetch_album,
             )
             .await
         {

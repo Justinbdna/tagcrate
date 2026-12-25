@@ -278,8 +278,8 @@ pub struct CascadePendingEscalation {
 /// Issue de la passe Tier 1 rapide (`Deezer #1 -> Apple Music #2`).
 #[derive(Debug, Clone)]
 pub enum CascadeTier1Outcome {
-    Resolved(MetadataLookupResult),
-    Escalate(CascadePendingEscalation),
+    Resolved(Box<MetadataLookupResult>),
+    Escalate(Box<CascadePendingEscalation>),
 }
 
 /// Orchestrateur en cascade injectable (production + tests unitaires mockés).
@@ -328,13 +328,15 @@ impl CascadePipeline {
                 detected_keyword: Some(kw.to_string()),
                 reason: Some(format!("Version protégée (« {kw} ») — à vérifier.")),
             };
-            return Ok(CascadeTier1Outcome::Escalate(CascadePendingEscalation {
-                query,
-                existing,
-                lookup,
-                raw_candidates: Vec::new(),
-                found_sources: Vec::new(),
-            }));
+            return Ok(CascadeTier1Outcome::Escalate(Box::new(
+                CascadePendingEscalation {
+                    query,
+                    existing,
+                    lookup,
+                    raw_candidates: Vec::new(),
+                    found_sources: Vec::new(),
+                },
+            )));
         }
 
         // 2. Garde-fou cohésion d'album live local (ex. 13 pistes de The Chromatica Ball)
@@ -355,11 +357,11 @@ impl CascadePipeline {
                         .to_string(),
                 ),
             };
-            return Ok(CascadeTier1Outcome::Resolved(lookup));
+            return Ok(CascadeTier1Outcome::Resolved(Box::new(lookup)));
         }
 
         if query.api_query.trim().is_empty() {
-            return Ok(CascadeTier1Outcome::Resolved(MetadataLookupResult {
+            return Ok(CascadeTier1Outcome::Resolved(Box::new(MetadataLookupResult {
                 status: LookupStatus::NotFound,
                 query_used: String::new(),
                 storefront: None,
@@ -369,7 +371,7 @@ impl CascadePipeline {
                 reason: Some(
                     "Impossible d'extraire un titre exploitable depuis le fichier.".to_string(),
                 ),
-            }));
+            })));
         }
 
         let mut collected: Vec<TrackCandidate> = Vec::new();
@@ -399,7 +401,7 @@ impl CascadePipeline {
                                 &existing,
                                 &candidate_to_track_metadata(best),
                             );
-                            return Ok(CascadeTier1Outcome::Resolved(MetadataLookupResult {
+                            return Ok(CascadeTier1Outcome::Resolved(Box::new(MetadataLookupResult {
                                 status: LookupStatus::Matched,
                                 query_used: query.api_query,
                                 storefront: Some(best.storefront.clone()),
@@ -407,7 +409,7 @@ impl CascadePipeline {
                                 candidates: Vec::new(),
                                 reason: None,
                                 detected_keyword: None,
-                            }));
+                            })));
                         }
                     }
                 }
@@ -429,7 +431,7 @@ impl CascadePipeline {
         if let Some(best) = arbitration.auto_match {
             let merged =
                 merge_metadata_non_destructively(&existing, &candidate_to_track_metadata(&best));
-            return Ok(CascadeTier1Outcome::Resolved(MetadataLookupResult {
+            return Ok(CascadeTier1Outcome::Resolved(Box::new(MetadataLookupResult {
                 status: LookupStatus::Matched,
                 query_used: query.api_query,
                 storefront: Some(best.storefront),
@@ -437,7 +439,7 @@ impl CascadePipeline {
                 candidates: Vec::new(),
                 reason: None,
                 detected_keyword: None,
-            }));
+            })));
         }
 
         let top_score = arbitration
@@ -464,17 +466,19 @@ impl CascadePipeline {
 
         // Si Tier 1 atteint déjà le seuil de confiance avec des suggestions pertinentes, ne pas solliciter Tier 2.
         if !lookup.candidates.is_empty() && top_score >= TIER1_CONFIDENCE_THRESHOLD {
-            return Ok(CascadeTier1Outcome::Resolved(lookup));
+            return Ok(CascadeTier1Outcome::Resolved(Box::new(lookup)));
         }
 
         // Bascule automatique vers Tier 2 (MusicBrainz / Discogs) puis Tier 3 (YouTube / SoundCloud)
-        Ok(CascadeTier1Outcome::Escalate(CascadePendingEscalation {
-            query,
-            existing,
-            lookup,
-            raw_candidates: collected,
-            found_sources,
-        }))
+        Ok(CascadeTier1Outcome::Escalate(Box::new(
+            CascadePendingEscalation {
+                query,
+                existing,
+                lookup,
+                raw_candidates: collected,
+                found_sources,
+            },
+        )))
     }
 
     /// Exécute la passe **Tier 2 (OST / Physique)** puis **Tier 3 (Dernier recours filtré)**.
@@ -617,8 +621,10 @@ impl CascadePipeline {
         existing: ExistingTrackTags,
     ) -> Result<MetadataLookupResult, String> {
         match self.run_tier1(query, existing).await? {
-            CascadeTier1Outcome::Resolved(res) => Ok(res),
-            CascadeTier1Outcome::Escalate(pending) => Ok(self.run_tier2_and_tier3(pending).await),
+            CascadeTier1Outcome::Resolved(res) => Ok(*res),
+            CascadeTier1Outcome::Escalate(pending) => {
+                Ok(self.run_tier2_and_tier3(*pending).await)
+            }
         }
     }
 }
@@ -665,18 +671,25 @@ mod tests {
 
     fn sample_cand(
         source: MetadataSource,
-        platform: &str,
         artist: &str,
-        album_artist: &str,
         title: &str,
         album: &str,
         duration_secs: Option<u64>,
         release_type: ReleaseType,
     ) -> TrackCandidate {
+        let platform = match source {
+            MetadataSource::Deezer => "Deezer",
+            MetadataSource::AppleMusic => "Apple Music",
+            MetadataSource::MusicBrainz => "MusicBrainz",
+            MetadataSource::Discogs => "Discogs",
+            MetadataSource::YtDlp => "YouTube",
+            MetadataSource::Genius => "Genius",
+            MetadataSource::Manual => "Manual",
+        };
         TrackCandidate {
             title: title.to_string(),
             artist: artist.to_string(),
-            album_artist: album_artist.to_string(),
+            album_artist: artist.to_string(),
             album: album.to_string(),
             track_number: Some(4),
             track_total: Some(12),
@@ -703,8 +716,6 @@ mod tests {
         // Deezer #1 ne trouve que le Single -> la cascade interroge Apple Music #2 qui a l'Album studio !
         let deezer_single = sample_cand(
             MetadataSource::Deezer,
-            "Deezer",
-            "Bad Gyal",
             "Bad Gyal",
             "Chulo pt.2 (feat. Tokischa & Young Miko)",
             "Chulo pt.2 - Single",
@@ -713,8 +724,6 @@ mod tests {
         );
         let apple_album = sample_cand(
             MetadataSource::AppleMusic,
-            "Apple Music",
-            "Bad Gyal",
             "Bad Gyal",
             "Chulo pt.2 (feat. Tokischa & Young Miko)",
             "La Joia",
@@ -768,8 +777,6 @@ mod tests {
 
         let off_topic_tier1 = sample_cand(
             MetadataSource::Deezer,
-            "Deezer",
-            "Koji Kondo",
             "Koji Kondo",
             "Majora's Mask",
             "Zelda OST",
@@ -778,8 +785,6 @@ mod tests {
         );
         let mb_ost = sample_cand(
             MetadataSource::MusicBrainz,
-            "MusicBrainz",
-            "Koji Kondo",
             "Koji Kondo",
             "Cave Dungeon",
             "Super Mario 64 Original Soundtrack",
@@ -848,8 +853,6 @@ mod tests {
 
         let yt_bad_48min = sample_cand(
             MetadataSource::YtDlp,
-            "YouTube",
-            "OST Channel",
             "OST Channel",
             "Pause Menu Full OST",
             "YouTube",
@@ -858,8 +861,6 @@ mod tests {
         );
         let yt_good = sample_cand(
             MetadataSource::YtDlp,
-            "YouTube",
-            "Nintendo",
             "Nintendo",
             "Pause Menu",
             "OST",

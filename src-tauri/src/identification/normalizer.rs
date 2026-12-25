@@ -143,7 +143,7 @@ fn parasitic_brackets_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|visualizer)|clip(?:\s*officiel)?|audio\s*officiel|vid[ée]o\s*officielle|lyrics?(?:\s*video)?|paroles|audio|(?:full\s*)?hd|hq|4k|320\s*kbps|explicit|clean|music\s*video|visualizer|exclus?|unreleased|tiktok|prod\.?(?:\s+by)?\s+[^\)\]]+|@[^\)\]]+)[\)\]]",
+            r"(?i)[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|visualizer)|clip(?:\s*officiel)?|audio\s*officiel|vid[ée]o\s*officielle|lyrics?(?:\s*video)?|paroles|audio|(?:full\s*)?hd|hq|4k|320\s*kbps|explicit|clean|music\s*video|visualizer|exclus?|tiktok|prod\.?(?:\s+by)?\s+[^\)\]]+|@[^\)\]]+)[\)\]]",
         )
         .expect("valid parasitic brackets regex")
     })

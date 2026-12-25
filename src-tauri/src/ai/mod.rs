@@ -1749,6 +1749,7 @@ mod tests {
                 duration_secs: Some(227),
                 bitrate_kbps: Some(256),
                 sample_rate_hz: Some(44100),
+                bit_depth: None,
             },
             AudioTrackItem {
                 id: "track-2".to_string(),
@@ -1787,6 +1788,7 @@ mod tests {
                 duration_secs: Some(198),
                 bitrate_kbps: Some(950),
                 sample_rate_hz: Some(44100),
+                bit_depth: None,
             },
         ]);
         assert_eq!(synced, 2);

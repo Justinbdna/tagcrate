@@ -297,6 +297,7 @@ mod tests {
             duration_secs: Some(248),
             bitrate_kbps: Some(320),
             sample_rate_hz: Some(44_100),
+            bit_depth: None,
         }
     }
 

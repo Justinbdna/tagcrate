@@ -121,6 +121,8 @@ export const fr = {
   "dock.needsReviewCount": "{count} à réviser",
   "dock.failedCount.one": "{count} erreur",
   "dock.failedCount.other": "{count} erreurs",
+  "dock.inspectFailedTitle":
+    "Cliquer pour inspecter les pistes en erreur dans la File de révision",
   "dock.readyNotice": "Prêt à identifier puis exporter sans modifier les originaux",
   "dock.openProfileSettingsTitle": "Ouvrir les paramètres de profil matériel",
   "dock.protectedCount.one": "{count} version protégée",
@@ -178,7 +180,7 @@ export const fr = {
   "tracks.lookupTrackAria": "Identifier {fileName}",
   "tracks.removeTrackAria": "Retirer {fileName}",
   "tracks.filterAll": "Tous ({count})",
-  "tracks.filterPlaceholder": "Filtrer par titre, artiste ou dossier…",
+  "tracks.filterPlaceholder": "Filtrer par titre, artiste, album ou dossier…",
   "tracks.clearSearchAria": "Effacer la recherche",
   "tracks.filterByFormatAria": "Filtrer par format audio",
   "tracks.playlistShort": "Playlist",
@@ -350,7 +352,7 @@ export const fr = {
   // DuplicateComparatorView
   "duplicates.selectKeepAria": "Sélectionner {badge} à conserver",
   "duplicates.lossless": "Lossless",
-  "duplicates.recommended": "Qualité recommandée",
+  "duplicates.recommended": "QUALITÉ RECOMMANDÉE",
   "duplicates.tie": "EX ÆQUO",
   "duplicates.format": "Format",
   "duplicates.audio": "Audio",
@@ -419,6 +421,32 @@ export const fr = {
   "review.queueHeaderEdit.other": "{count} pistes à éditer",
   "review.folderMeta": "Dossier : {folder} · {size}",
   "review.quickSearchTitle": "Recherche rapide",
+  "review.quickSearchBadgeApi": "En ligne (API)",
+  "review.queueFilterPlaceholder": "Filtrer la file…",
+  "review.queueFilterAria": "Filtrer localement la file de révision",
+  "review.queueFilterClearAria": "Effacer le filtre de la file",
+  "review.queueFilterEmpty": "Aucune piste ne correspond dans la file.",
+  "review.divergenceTitle":
+    "Cette suggestion diverge fortement du fichier source",
+  "review.divergenceTitleMismatch":
+    "Titre différent : « {source} » → « {candidate} »",
+  "review.divergenceDurationMismatch":
+    "Écart de durée important : {source} → {candidate} ({delta} s)",
+  "review.divergenceApplyAnyway": "Appliquer quand même",
+  "review.viewAlbum": "Voir l'album",
+  "review.viewAlbumTitle":
+    "Afficher la tracklist complète de l'album pour choisir la bonne piste",
+  "review.albumModalTitle": "Tracklist de l'album",
+  "review.albumModalLoading": "Chargement de la tracklist…",
+  "review.albumModalError":
+    "Impossible de charger la tracklist de cet album.",
+  "review.albumModalFilterPlaceholder": "Filtrer les pistes de l'album…",
+  "review.albumModalEmpty": "Aucune piste trouvée dans cet album.",
+  "review.albumModalDisc": "Disque {disc}",
+  "review.albumModalPrefill": "Pré-remplir",
+  "review.albumModalDesktopOnly":
+    "La vue album nécessite l'application desktop Tauri.",
+  "review.albumModalCloseAria": "Fermer la tracklist de l'album",
   "review.sourceLabel": "Source",
   "review.sourceAria": "Source de recherche rapide",
   "review.sourceListAria": "Choisir une source de recherche",

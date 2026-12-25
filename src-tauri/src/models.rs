@@ -256,6 +256,23 @@ pub struct TrackCandidate {
     pub bpm: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_type: Option<ReleaseType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumTracklistResult {
+    pub album: String,
+    pub album_artist: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artwork_url: Option<String>,
+    pub source: MetadataSource,
+    pub tracks: Vec<TrackCandidate>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

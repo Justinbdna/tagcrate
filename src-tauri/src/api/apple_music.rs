@@ -24,8 +24,8 @@ use tokio::sync::Mutex;
 use crate::identification::merge::resolve_ios_safe_album_artist;
 use crate::identification::normalizer::{NormalizedQuery, clean_genre, to_nfc};
 use crate::models::{
-    ArtworkCandidate, ExistingTrackTags, LookupStatus, MetadataLookupResult, MetadataSource,
-    ReleaseType, TrackCandidate,
+    AlbumTracklistResult, ArtworkCandidate, ExistingTrackTags, LookupStatus, MetadataLookupResult,
+    MetadataSource, ReleaseType, TrackCandidate,
 };
 use crate::tagger::rules::{
     ParsedTrackQuery, RawMetadataInput, album_release_score_adjustment, build_search_query,
@@ -76,6 +76,7 @@ struct ItunesArtist {
 struct ItunesTrack {
     wrapper_type: Option<String>,
     kind: Option<String>,
+    collection_id: Option<u64>,
     track_name: Option<String>,
     artist_name: Option<String>,
     collection_artist_name: Option<String>,
@@ -571,6 +572,7 @@ fn itunes_track_to_candidate(
         .track_time_millis
         .map(|ms| ms / 1000)
         .filter(|&s| s > 0);
+    let album_id = track.collection_id.map(|id| id.to_string());
 
     let normalized = normalize_track_metadata(RawMetadataInput {
         title: to_nfc(&track.track_name.unwrap_or_default()),
@@ -618,6 +620,7 @@ fn itunes_track_to_candidate(
         duration_secs,
         bpm: None,
         release_type: Some(release_type),
+        album_id,
     }
 }
 
@@ -1155,6 +1158,136 @@ pub async fn download_artwork(url: &str) -> Result<DownloadedArtwork, String> {
     Ok(DownloadedArtwork { bytes, mime_type })
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItunesAlbumSearchItem {
+    wrapper_type: Option<String>,
+    collection_id: Option<u64>,
+    collection_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItunesAlbumSearchResponse {
+    #[serde(default)]
+    results: Vec<ItunesAlbumSearchItem>,
+}
+
+pub fn parse_apple_music_album_lookup_json(
+    json: &str,
+    storefront: &str,
+) -> Result<AlbumTracklistResult, String> {
+    let payload: ItunesSearchResponse = serde_json::from_str(json)
+        .map_err(|err| format!("Réponse JSON album Apple Music invalide : {err}"))?;
+
+    let song_tracks = filter_song_tracks(payload.results);
+    if song_tracks.is_empty() {
+        return Err("Aucune piste trouvée pour cet album Apple Music.".to_string());
+    }
+
+    let mut tracks: Vec<TrackCandidate> = song_tracks
+        .into_iter()
+        .map(|t| itunes_track_to_candidate(t, storefront, 0.95))
+        .collect();
+    tracks.sort_by_key(|t| (t.disc_number.unwrap_or(1), t.track_number.unwrap_or(u32::MAX)));
+
+    let first = &tracks[0];
+    Ok(AlbumTracklistResult {
+        album: first.album.clone(),
+        album_artist: first.album_artist.clone(),
+        year: first.year,
+        genre: first.genre.clone(),
+        artwork_url: first.artwork_url.clone(),
+        source: MetadataSource::AppleMusic,
+        tracks,
+    })
+}
+
+/// Récupère la tracklist complète d'un album Apple Music via `/lookup?id={collectionId}&entity=song`.
+pub async fn fetch_album_tracklist(
+    album_id: Option<&str>,
+    album: &str,
+    artist: &str,
+    storefront: Option<&str>,
+) -> Result<AlbumTracklistResult, String> {
+    let client = http_client()?;
+    let sf = storefront
+        .map(str::trim)
+        .filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase)
+        .unwrap_or_else(|| DEFAULT_STOREFRONT.to_string());
+
+    let collection_id: u64 = if let Some(id) = album_id.and_then(|s| s.trim().parse::<u64>().ok()) {
+        id
+    } else {
+        let term = format!("{artist} {album}").trim().to_string();
+        if term.is_empty() {
+            return Err("Aucun identifiant ou nom d'album Apple Music fourni.".to_string());
+        }
+        enforce_rate_limit().await;
+        let resp = client
+            .get(ITUNES_SEARCH_URL)
+            .query(&[
+                ("term", term.as_str()),
+                ("country", sf.as_str()),
+                ("media", "music"),
+                ("entity", "album"),
+                ("limit", "5"),
+            ])
+            .send()
+            .await
+            .map_err(|err| format!("Erreur réseau recherche album Apple Music : {err}"))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "API Apple Music album a répondu avec le statut HTTP {}",
+                resp.status()
+            ));
+        }
+        let search_payload: ItunesAlbumSearchResponse = resp
+            .json()
+            .await
+            .map_err(|err| format!("Réponse recherche album Apple Music invalide : {err}"))?;
+        let norm_album = normalize_for_match(album);
+        search_payload
+            .results
+            .iter()
+            .filter(|r| r.wrapper_type.as_deref() == Some("collection"))
+            .find(|r| {
+                r.collection_name
+                    .as_deref()
+                    .is_some_and(|n| normalize_for_match(n) == norm_album)
+            })
+            .or_else(|| search_payload.results.first())
+            .and_then(|r| r.collection_id)
+            .ok_or_else(|| format!("Album introuvable sur Apple Music : {album}"))?
+    };
+
+    enforce_rate_limit().await;
+    let id_str = collection_id.to_string();
+    let resp = client
+        .get(ITUNES_LOOKUP_URL)
+        .query(&[
+            ("id", id_str.as_str()),
+            ("entity", "song"),
+            ("country", sf.as_str()),
+            ("limit", "200"),
+        ])
+        .send()
+        .await
+        .map_err(|err| format!("Erreur réseau détail album Apple Music : {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "API Apple Music détail album a répondu avec le statut HTTP {}",
+            resp.status()
+        ));
+    }
+    let body = resp
+        .text()
+        .await
+        .map_err(|err| format!("Impossible de lire la réponse album Apple Music : {err}"))?;
+    parse_apple_music_album_lookup_json(&body, &sf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1163,6 +1296,7 @@ mod tests {
         ItunesTrack {
             wrapper_type: Some("track".into()),
             kind: Some("song".into()),
+            collection_id: None,
             track_name: Some(title.into()),
             artist_name: Some(artist.into()),
             collection_artist_name: Some(artist.into()),
@@ -1518,5 +1652,56 @@ mod tests {
         assert_eq!(meta_bennett.album_artist, "Tony Bennett");
         assert!(!meta_bennett.is_compilation);
         assert_eq!(meta_bennett.album, "Duets II");
+    }
+
+    #[test]
+    fn parses_apple_music_album_lookup_tracklist_sorted_by_disc_and_track() {
+        let json = r#"{
+            "results": [
+                { "wrapperType": "collection", "collectionId": 12345, "collectionName": "Más Cara" },
+                {
+                    "wrapperType": "track",
+                    "kind": "song",
+                    "collectionId": 12345,
+                    "trackName": "Choque",
+                    "artistName": "Bad Gyal",
+                    "collectionArtistName": "Bad Gyal",
+                    "collectionName": "Más Cara",
+                    "trackNumber": 12,
+                    "trackCount": 15,
+                    "discNumber": 1,
+                    "discCount": 1,
+                    "releaseDate": "2024-01-26T08:00:00Z",
+                    "primaryGenreName": "Urbano latino",
+                    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/a/100x100bb.jpg",
+                    "trackTimeMillis": 185000
+                },
+                {
+                    "wrapperType": "track",
+                    "kind": "song",
+                    "collectionId": 12345,
+                    "trackName": "Intro",
+                    "artistName": "Bad Gyal",
+                    "collectionArtistName": "Bad Gyal",
+                    "collectionName": "Más Cara",
+                    "trackNumber": 1,
+                    "trackCount": 15,
+                    "discNumber": 1,
+                    "discCount": 1,
+                    "releaseDate": "2024-01-26T08:00:00Z",
+                    "primaryGenreName": "Urbano latino",
+                    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/a/100x100bb.jpg",
+                    "trackTimeMillis": 90000
+                }
+            ]
+        }"#;
+
+        let res = parse_apple_music_album_lookup_json(json, "US").expect("valid lookup");
+        assert_eq!(res.album, "Más Cara");
+        assert_eq!(res.tracks.len(), 2);
+        assert_eq!(res.tracks[0].track_number, Some(1));
+        assert_eq!(res.tracks[1].track_number, Some(12));
+        assert_eq!(res.tracks[1].title, "Choque");
+        assert_eq!(res.tracks[1].album_id.as_deref(), Some("12345"));
     }
 }

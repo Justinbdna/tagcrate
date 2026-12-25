@@ -123,6 +123,8 @@ export const en: TranslationDictionary = {
   "dock.needsReviewCount": "{count} to review",
   "dock.failedCount.one": "{count} error",
   "dock.failedCount.other": "{count} errors",
+  "dock.inspectFailedTitle":
+    "Click to inspect failed tracks in the Review Queue",
   "dock.readyNotice": "Ready to identify and export without modifying originals",
   "dock.openProfileSettingsTitle": "Open hardware profile settings",
   "dock.protectedCount.one": "{count} protected version",
@@ -179,7 +181,7 @@ export const en: TranslationDictionary = {
   "tracks.lookupTrackAria": "Identify {fileName}",
   "tracks.removeTrackAria": "Remove {fileName}",
   "tracks.filterAll": "All ({count})",
-  "tracks.filterPlaceholder": "Filter by title, artist, or folder…",
+  "tracks.filterPlaceholder": "Filter by title, artist, album, or folder…",
   "tracks.clearSearchAria": "Clear search",
   "tracks.filterByFormatAria": "Filter by audio format",
   "tracks.playlistShort": "Playlist",
@@ -348,7 +350,7 @@ export const en: TranslationDictionary = {
   // DuplicateComparatorView
   "duplicates.selectKeepAria": "Select {badge} to keep",
   "duplicates.lossless": "Lossless",
-  "duplicates.recommended": "Best Quality",
+  "duplicates.recommended": "BEST QUALITY",
   "duplicates.tie": "TIE",
   "duplicates.format": "Format",
   "duplicates.audio": "Audio",
@@ -413,6 +415,31 @@ export const en: TranslationDictionary = {
   "review.queueHeaderEdit.other": "{count} tracks to edit",
   "review.folderMeta": "Folder: {folder} · {size}",
   "review.quickSearchTitle": "Quick Search",
+  "review.quickSearchBadgeApi": "Online (API)",
+  "review.queueFilterPlaceholder": "Filter queue…",
+  "review.queueFilterAria": "Filter review queue locally",
+  "review.queueFilterClearAria": "Clear queue filter",
+  "review.queueFilterEmpty": "No matching tracks in queue.",
+  "review.divergenceTitle":
+    "This suggestion strongly differs from the source file",
+  "review.divergenceTitleMismatch":
+    "Title mismatch: “{source}” → “{candidate}”",
+  "review.divergenceDurationMismatch":
+    "Large duration gap: {source} → {candidate} ({delta}s)",
+  "review.divergenceApplyAnyway": "Apply Anyway",
+  "review.viewAlbum": "View Album",
+  "review.viewAlbumTitle":
+    "View full album tracklist to pick the exact track",
+  "review.albumModalTitle": "Album Tracklist",
+  "review.albumModalLoading": "Loading tracklist…",
+  "review.albumModalError": "Could not load this album's tracklist.",
+  "review.albumModalFilterPlaceholder": "Filter album tracks…",
+  "review.albumModalEmpty": "No tracks found in this album.",
+  "review.albumModalDisc": "Disc {disc}",
+  "review.albumModalPrefill": "Prefill",
+  "review.albumModalDesktopOnly":
+    "Album view requires the Tauri desktop app.",
+  "review.albumModalCloseAria": "Close album tracklist",
   "review.sourceLabel": "Source",
   "review.sourceAria": "Quick search source",
   "review.sourceListAria": "Choose a search source",

@@ -9,6 +9,7 @@ import type {
   AiPlaylistProposal,
   AiProvider,
   AlbumConsistencyReport,
+  AlbumTracklistResult,
   ApiKeysSettings,
   ArtworkCandidate,
   ArtworkExtractInput,
@@ -37,6 +38,7 @@ import type {
   ManualExportInput,
   ManualExportResult,
   MetadataLookupResult,
+  MetadataSource,
   PipelineProgressEvent,
   Playlist,
   PlaylistTrackInput,
@@ -272,6 +274,22 @@ export async function searchTrackCandidates(
   query: string,
 ): Promise<TrackCandidate[]> {
   return invoke<TrackCandidate[]>("search_track_candidates", { source, query });
+}
+
+export async function fetchAlbumTracklist(params: {
+  source?: MetadataSource;
+  albumId?: string;
+  album: string;
+  artist: string;
+  storefront?: string;
+}): Promise<AlbumTracklistResult> {
+  return invoke<AlbumTracklistResult>("fetch_album_tracklist", {
+    source: params.source ?? undefined,
+    albumId: params.albumId || undefined,
+    album: params.album,
+    artist: params.artist,
+    storefront: params.storefront || undefined,
+  });
 }
 
 export async function searchArtworkCandidates(

@@ -5,9 +5,11 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Disc3,
   ImagePlus,
   Link2,
   ListChecks,
+  ListFilter,
   Loader2,
   Music,
   Search,
@@ -21,6 +23,7 @@ import {
 import {
   detectTrackKey,
   exportManualTrack,
+  fetchAlbumTracklist,
   getApiKeysSettings,
   isTauriEnvironment,
   openArtworkFileDialog,
@@ -30,6 +33,7 @@ import {
   toLocalAssetUrl,
 } from "../../services/tauriBridge";
 import type {
+  AlbumTracklistResult,
   ArtworkCandidate,
   AudioNormalizationMode,
   AudioTrackItem,
@@ -45,7 +49,7 @@ import type {
   TrackMetadata,
 } from "../../types/track";
 import { useI18n, useOnLanguageChange } from "../../hooks/useI18n";
-import type { TranslationKey } from "../../i18n";
+import { localizeBackendMessage, type TranslationKey } from "../../i18n";
 import { formatDuration, formatFileSize } from "../../utils/format";
 import { formatKeyBadge, formatKeyPrimary } from "../../utils/musicalKey";
 import { LocalAudioPlayer } from "./LocalAudioPlayer";
@@ -65,11 +69,13 @@ interface ReviewQueueViewProps {
     trackId: string,
     metadata: TrackMetadata,
     localArtworkPath?: string,
+    nextTrackId?: string,
   ) => void;
   onTrackResolved: (
     trackId: string,
     result: ManualExportResult,
     localArtworkPath?: string,
+    nextTrackId?: string,
   ) => void;
   onBackToLibrary: () => void;
 }
@@ -277,13 +283,121 @@ function getTrackStatusInfo(
 }
 
 interface PreservedMetadataExtras {
+  trackNumber?: number;
   trackTotal?: number;
+  discNumber?: number;
   discTotal?: number;
   isCompilation?: boolean;
   lyrics?: string;
   syncedLyrics?: string;
   bpm?: number;
   initialKey?: string;
+}
+
+interface CandidateDivergence {
+  titleMismatch?: {
+    source: string;
+    candidate: string;
+  };
+  durationMismatch?: {
+    sourceSecs: number;
+    candidateSecs: number;
+    deltaSecs: number;
+  };
+}
+
+function normalizeSearchFold(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function normalizeTitleTokens(raw: string): { text: string; tokens: string[] } {
+  const withoutFeat = raw
+    .replace(/(?:\s*[\(\[]\s*|\s+)(?:feat\.?|ft\.?|featuring)\s+[^\)\]]+[\)\]]?/gi, " ")
+    .replace(/\s*[\(\[]\s*(?:remastered|deluxe|bonus track|explicit|clean|radio edit|album version|original mix)[^\)\]]*[\)\]]/gi, " ");
+  const text = normalizeSearchFold(withoutFeat)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  const tokens = text
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2);
+  return { text, tokens };
+}
+
+function extractSourceTitleForComparison(
+  track: AudioTrackItem,
+  localTags: ExistingTrackTags | null,
+): string {
+  if (track.metadata?.title?.trim()) {
+    return track.metadata.title.trim();
+  }
+  if (localTags?.title && isValidLocalTagValue(localTags.title)) {
+    return localTags.title.trim();
+  }
+  const cleaned = stripExtensionAndDuplicateSuffix(track.fileName);
+  const sepIdx = cleaned.indexOf(" - ");
+  return sepIdx > 0 ? cleaned.slice(sepIdx + 3).trim() : cleaned;
+}
+
+function computeCandidateDivergence(
+  track: AudioTrackItem,
+  localTags: ExistingTrackTags | null,
+  candidate: TrackCandidate,
+): CandidateDivergence | null {
+  const sourceTitle = extractSourceTitleForComparison(track, localTags);
+  const srcNorm = normalizeTitleTokens(sourceTitle);
+  const candNorm = normalizeTitleTokens(candidate.title);
+
+  let titleMismatch: CandidateDivergence["titleMismatch"];
+  if (srcNorm.text.length >= 2 && candNorm.text.length >= 2) {
+    const directlyContains =
+      srcNorm.text.includes(candNorm.text) || candNorm.text.includes(srcNorm.text);
+    if (!directlyContains) {
+      const srcSet = new Set(srcNorm.tokens);
+      const matched = candNorm.tokens.filter((tok) => srcSet.has(tok)).length;
+      const denom = Math.max(1, Math.min(srcNorm.tokens.length, candNorm.tokens.length));
+      const overlap = matched / denom;
+      if (overlap < 0.34) {
+        titleMismatch = {
+          source: sourceTitle,
+          candidate: candidate.title,
+        };
+      }
+    }
+  }
+
+  let durationMismatch: CandidateDivergence["durationMismatch"];
+  const sourceSecs = track.durationSecs ?? localTags?.durationSecs;
+  const candidateSecs = candidate.durationSecs;
+  if (
+    typeof sourceSecs === "number" &&
+    sourceSecs > 0 &&
+    typeof candidateSecs === "number" &&
+    candidateSecs > 0
+  ) {
+    const deltaSecs = Math.abs(sourceSecs - candidateSecs);
+    if (deltaSecs >= 20) {
+      durationMismatch = { sourceSecs, candidateSecs, deltaSecs };
+    }
+  }
+
+  if (!titleMismatch && !durationMismatch) {
+    return null;
+  }
+  return { titleMismatch, durationMismatch };
+}
+
+function canViewCandidateAlbum(cand: TrackCandidate): boolean {
+  if (!cand.album || !cand.album.trim()) return false;
+  return (
+    Boolean(cand.albumId) ||
+    cand.source === "deezer" ||
+    cand.source === "apple_music" ||
+    cand.source === "music_brainz"
+  );
 }
 
 function getHumanReviewNotice(
@@ -311,6 +425,7 @@ function candidateToMetadata(
   candidate: TrackCandidate,
   existing?: TrackMetadata,
   extras?: PreservedMetadataExtras,
+  formFallback?: { trackNumber?: number; discNumber?: number },
 ): TrackMetadata {
   return {
     title: candidate.title || existing?.title || "",
@@ -322,9 +437,17 @@ function candidateToMetadata(
       existing?.artist ||
       "",
     album: candidate.album || existing?.album || candidate.title || "",
-    trackNumber: candidate.trackNumber ?? existing?.trackNumber,
+    trackNumber:
+      candidate.trackNumber ??
+      existing?.trackNumber ??
+      extras?.trackNumber ??
+      formFallback?.trackNumber,
     trackTotal: candidate.trackTotal ?? existing?.trackTotal ?? extras?.trackTotal,
-    discNumber: candidate.discNumber ?? existing?.discNumber,
+    discNumber:
+      candidate.discNumber ??
+      existing?.discNumber ??
+      extras?.discNumber ??
+      formFallback?.discNumber,
     discTotal: candidate.discTotal ?? existing?.discTotal ?? extras?.discTotal,
     year: candidate.year ?? existing?.year,
     genre: candidate.genre || existing?.genre,
@@ -489,13 +612,41 @@ export function ReviewQueueView({
   }, [reviewTracks, selectedTrackId]);
 
   const [quickQuery, setQuickQuery] = useState("");
+  const [queueFilter, setQueueFilter] = useState("");
   const [searchSource, setSearchSource] = useState<QuickSearchSource>("auto");
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
   const [hasDiscogsToken, setHasDiscogsToken] = useState(false);
-  const [suggestions, setSuggestions] = useState<TrackCandidate[]>([]);
+  const [suggestionsState, setSuggestionsState] = useState<{
+    trackId: string | null;
+    items: TrackCandidate[];
+  }>({ trackId: null, items: [] });
   const [isSearching, setIsSearching] = useState(false);
   const [exportingKey, setExportingKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingDivergence, setPendingDivergence] = useState<{
+    trackId: string;
+    candidate: TrackCandidate;
+    mode: "validate" | "export";
+    idx: number;
+    divergence: CandidateDivergence;
+  } | null>(null);
+  const [albumModal, setAlbumModal] = useState<{
+    open: boolean;
+    loading: boolean;
+    error: string | null;
+    data: AlbumTracklistResult | null;
+    filter: string;
+    requestAlbum: string;
+    requestArtist: string;
+  }>({
+    open: false,
+    loading: false,
+    error: null,
+    data: null,
+    filter: "",
+    requestAlbum: "",
+    requestArtist: "",
+  });
   const [protectedLabel, setProtectedLabel] = useState<string | null>(null);
   const [isFormHighlighted, setIsFormHighlighted] = useState(false);
   const [showArtworkPicker, setShowArtworkPicker] = useState(false);
@@ -534,12 +685,61 @@ export function ReviewQueueView({
 
   const quickQueryDirtyRef = useRef(false);
   const preservedExtrasRef = useRef<PreservedMetadataExtras>({});
+  const activeTrackIdRef = useRef<string | null>(null);
+  activeTrackIdRef.current = activeTrack?.id ?? null;
+  const searchReqIdRef = useRef(0);
+  const albumReqIdRef = useRef(0);
+  const queueItemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
   const sourceMenuRef = useRef<HTMLDivElement | null>(null);
   const rightPaneRef = useRef<HTMLElement | null>(null);
   const manualFormRef = useRef<HTMLFormElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const focusTimerRef = useRef<number | null>(null);
+
+  // Suggestions liées strictement à activeTrack.id (évite tout état stale entre deux pistes)
+  const suggestions = useMemo(() => {
+    if (!activeTrack) return [];
+    return suggestionsState.trackId === activeTrack.id
+      ? suggestionsState.items
+      : (activeTrack.candidates ?? []);
+  }, [activeTrack, suggestionsState]);
+
+  const filteredReviewTracks = useMemo(() => {
+    const q = normalizeSearchFold(queueFilter);
+    if (!q) return reviewTracks;
+    return reviewTracks.filter((track) => {
+      if (normalizeSearchFold(track.fileName).includes(q)) return true;
+      if (normalizeSearchFold(track.extension).includes(q)) return true;
+      if (track.metadata) {
+        if (normalizeSearchFold(track.metadata.title).includes(q)) return true;
+        if (normalizeSearchFold(track.metadata.artist).includes(q)) return true;
+        if (normalizeSearchFold(track.metadata.album).includes(q)) return true;
+      }
+      return false;
+    });
+  }, [reviewTracks, queueFilter]);
+
+  // Maintien du scroll dans la file gauche sur l'élément actif sans remonter en haut
+  useEffect(() => {
+    if (!activeTrack?.id) return;
+    const itemEl = queueItemRefs.current.get(activeTrack.id);
+    if (itemEl) {
+      itemEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeTrack?.id]);
+
+  // Fermeture modale Voir l'album avec Échap
+  useEffect(() => {
+    if (!albumModal.open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAlbumModal((prev) => ({ ...prev, open: false }));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [albumModal.open]);
 
   useEffect(() => {
     if (!isTauriEnvironment()) return;
@@ -601,7 +801,12 @@ export function ReviewQueueView({
     setIsApplyingArtworkUrl(false);
     setDirectUrlError(null);
     setPreviewLoadError(false);
-    setSuggestions(activeTrack.candidates ?? []);
+    setSuggestionsState({
+      trackId: activeTrack.id,
+      items: activeTrack.candidates ?? [],
+    });
+    setPendingDivergence(null);
+    setAlbumModal((prev) => (prev.open ? { ...prev, open: false } : prev));
     setActionError(null);
     setLocalTagsSnapshot(null);
     setSearchSource("auto");
@@ -614,7 +819,9 @@ export function ReviewQueueView({
     if (activeTrack.metadata) {
       const existingMeta = activeTrack.metadata;
       preservedExtrasRef.current = {
+        trackNumber: existingMeta.trackNumber,
         trackTotal: existingMeta.trackTotal,
+        discNumber: existingMeta.discNumber,
         discTotal: existingMeta.discTotal,
         isCompilation: existingMeta.isCompilation,
         lyrics: existingMeta.lyrics,
@@ -680,7 +887,9 @@ export function ReviewQueueView({
         setLocalTagsSnapshot(existing);
 
         preservedExtrasRef.current = {
+          trackNumber: existing.trackNumber,
           trackTotal: existing.trackTotal,
+          discNumber: existing.discNumber,
           discTotal: existing.discTotal,
           isCompilation: existing.isCompilation,
           lyrics: existing.lyrics,
@@ -782,6 +991,21 @@ export function ReviewQueueView({
     );
   }
 
+  const resolveNextVisibleTrackId = (resolvedTrackId: string): string | undefined => {
+    const visibleIdx = filteredReviewTracks.findIndex(
+      (item) => item.id === resolvedTrackId,
+    );
+    if (visibleIdx >= 0 && filteredReviewTracks.length > 1) {
+      const remainingVisible = filteredReviewTracks.filter(
+        (item) => item.id !== resolvedTrackId,
+      );
+      return remainingVisible[
+        Math.min(visibleIdx, remainingVisible.length - 1)
+      ]?.id;
+    }
+    return undefined;
+  };
+
   const handleQuickSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = quickQuery.trim();
@@ -791,53 +1015,117 @@ export function ReviewQueueView({
       return;
     }
 
+    const searchTrackId = activeTrack.id;
+    const reqId = ++searchReqIdRef.current;
     setActionError(null);
+    setPendingDivergence(null);
     setIsSearching(true);
     try {
       const results = await searchTrackCandidates(searchSource, cleaned);
-      setSuggestions(results);
+      if (
+        activeTrackIdRef.current !== searchTrackId ||
+        searchReqIdRef.current !== reqId
+      ) {
+        return;
+      }
+      setSuggestionsState({ trackId: searchTrackId, items: results });
       if (results.length === 0) {
         setActionError(t("review.noResults", { query: cleaned }));
       }
     } catch (err) {
+      if (
+        activeTrackIdRef.current !== searchTrackId ||
+        searchReqIdRef.current !== reqId
+      ) {
+        return;
+      }
       setActionError(
         err instanceof Error ? err.message : t("review.quickSearchError"),
       );
     } finally {
-      setIsSearching(false);
+      if (searchReqIdRef.current === reqId) {
+        setIsSearching(false);
+      }
     }
   };
 
-  const handleValidateCandidate = (candidate: TrackCandidate) => {
+  const commitValidateCandidate = (
+    candidate: TrackCandidate,
+    expectedTrackId: string,
+  ) => {
+    if (activeTrackIdRef.current !== expectedTrackId) return;
     setActionError(null);
+    setPendingDivergence(null);
     const merged = candidateToMetadata(
       candidate,
       activeTrack.metadata,
       preservedExtrasRef.current,
+      {
+        trackNumber: parseOptionalInt(form.trackNumber),
+        discNumber: parseOptionalInt(form.discNumber),
+      },
     );
     const fallbackLocalArtwork = merged.artworkUrl
       ? undefined
       : form.localArtworkPath || activeTrack.localArtworkPath;
-    onTrackValidated(activeTrack.id, merged, fallbackLocalArtwork);
+    onTrackValidated(
+      expectedTrackId,
+      merged,
+      fallbackLocalArtwork,
+      resolveNextVisibleTrackId(expectedTrackId),
+    );
   };
 
-  const handleApplyCandidate = async (
+  const handleValidateCandidate = (
     candidate: TrackCandidate,
     idx: number,
+    expectedTrackId: string,
+    skipDivergenceCheck = false,
   ) => {
-    if (exportingKey) return;
+    if (activeTrackIdRef.current !== expectedTrackId) return;
+    if (!skipDivergenceCheck) {
+      const divergence = computeCandidateDivergence(
+        activeTrack,
+        localTagsSnapshot,
+        candidate,
+      );
+      if (divergence) {
+        setPendingDivergence({
+          trackId: expectedTrackId,
+          candidate,
+          mode: "validate",
+          idx,
+          divergence,
+        });
+        return;
+      }
+    }
+    commitValidateCandidate(candidate, expectedTrackId);
+  };
+
+  const commitApplyCandidate = async (
+    candidate: TrackCandidate,
+    idx: number,
+    expectedTrackId: string,
+  ) => {
+    if (exportingKey || activeTrackIdRef.current !== expectedTrackId) return;
     if (!isTauriEnvironment()) {
       setActionError(t("review.desktopExportError"));
       return;
     }
 
     setActionError(null);
+    setPendingDivergence(null);
     setExportingKey(`candidate-${idx}`);
     try {
       const merged = candidateToMetadata(
         candidate,
         activeTrack.metadata,
         preservedExtrasRef.current,
+        {
+          trackNumber: parseOptionalInt(form.trackNumber),
+          discNumber: parseOptionalInt(form.discNumber),
+        },
       );
       const fallbackLocalArtwork = merged.artworkUrl
         ? undefined
@@ -869,13 +1157,101 @@ export function ReviewQueueView({
         syncedLyrics: merged.syncedLyrics,
         source: merged.source ?? "apple_music",
       });
-      onTrackResolved(activeTrack.id, result, fallbackLocalArtwork);
+      onTrackResolved(
+        expectedTrackId,
+        result,
+        fallbackLocalArtwork,
+        resolveNextVisibleTrackId(expectedTrackId),
+      );
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : t("review.applyCandidateError"),
       );
     } finally {
       setExportingKey(null);
+    }
+  };
+
+  const handleApplyCandidate = async (
+    candidate: TrackCandidate,
+    idx: number,
+    expectedTrackId: string,
+    skipDivergenceCheck = false,
+  ) => {
+    if (exportingKey || activeTrackIdRef.current !== expectedTrackId) return;
+    if (!skipDivergenceCheck) {
+      const divergence = computeCandidateDivergence(
+        activeTrack,
+        localTagsSnapshot,
+        candidate,
+      );
+      if (divergence) {
+        setPendingDivergence({
+          trackId: expectedTrackId,
+          candidate,
+          mode: "export",
+          idx,
+          divergence,
+        });
+        return;
+      }
+    }
+    await commitApplyCandidate(candidate, idx, expectedTrackId);
+  };
+
+  const handleOpenAlbumModal = async (candidate: TrackCandidate) => {
+    if (!isTauriEnvironment()) {
+      setAlbumModal({
+        open: true,
+        loading: false,
+        error: t("review.albumModalDesktopOnly"),
+        data: null,
+        filter: "",
+        requestAlbum: candidate.album,
+        requestArtist: candidate.albumArtist || candidate.artist,
+      });
+      return;
+    }
+
+    const reqId = ++albumReqIdRef.current;
+    setAlbumModal({
+      open: true,
+      loading: true,
+      error: null,
+      data: null,
+      filter: "",
+      requestAlbum: candidate.album,
+      requestArtist: candidate.albumArtist || candidate.artist,
+    });
+
+    try {
+      const res = await fetchAlbumTracklist({
+        source: candidate.source,
+        albumId: candidate.albumId,
+        album: candidate.album,
+        artist: candidate.albumArtist || candidate.artist,
+        storefront: candidate.storefront,
+      });
+      if (albumReqIdRef.current !== reqId) return;
+      setAlbumModal((prev) => ({
+        ...prev,
+        loading: false,
+        data: res,
+        error: null,
+      }));
+    } catch (err) {
+      if (albumReqIdRef.current !== reqId) return;
+      const msg =
+        err instanceof Error
+          ? localizeBackendMessage(err.message, language)
+          : typeof err === "string"
+            ? localizeBackendMessage(err, language)
+            : t("review.albumModalError");
+      setAlbumModal((prev) => ({
+        ...prev,
+        loading: false,
+        error: msg,
+      }));
     }
   };
 
@@ -1107,6 +1483,7 @@ export function ReviewQueueView({
       activeTrack.id,
       metadata,
       form.localArtworkPath || undefined,
+      resolveNextVisibleTrackId(activeTrack.id),
     );
   };
 
@@ -1172,6 +1549,7 @@ export function ReviewQueueView({
         activeTrack.id,
         result,
         form.localArtworkPath || undefined,
+        resolveNextVisibleTrackId(activeTrack.id),
       );
     } catch (err) {
       setActionError(
@@ -1265,74 +1643,118 @@ export function ReviewQueueView({
       source: "manual",
     };
 
-    onTrackValidated(activeTrack.id, metadata, localArtworkAvailable);
+    onTrackValidated(
+      activeTrack.id,
+      metadata,
+      localArtworkAvailable,
+      resolveNextVisibleTrackId(activeTrack.id),
+    );
   };
 
   return (
     <div className="flex min-h-0 flex-1 gap-3.5">
       {/* Left Column: Compact queue of tracks to review/edit */}
-      <aside className="content-surface flex w-56 shrink-0 flex-col overflow-hidden rounded-[24px]">
-        <div className="border-b border-[var(--content-divider)] px-4 py-3">
-          <h3 className="text-[13px] font-semibold text-primary">
-            {onlyReviewTracks
-              ? tp(
-                  "review.queueHeaderReview.one",
-                  "review.queueHeaderReview.other",
-                  reviewTracks.length,
-                )
-              : tp(
-                  "review.queueHeaderEdit.one",
-                  "review.queueHeaderEdit.other",
-                  reviewTracks.length,
-                )}
-          </h3>
+      <aside className="content-surface flex w-60 shrink-0 flex-col overflow-hidden rounded-[24px]">
+        <div className="shrink-0 border-b border-[var(--content-divider)] px-3.5 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="truncate text-[13px] font-semibold text-primary">
+              {onlyReviewTracks
+                ? tp(
+                    "review.queueHeaderReview.one",
+                    "review.queueHeaderReview.other",
+                    reviewTracks.length,
+                  )
+                : tp(
+                    "review.queueHeaderEdit.one",
+                    "review.queueHeaderEdit.other",
+                    reviewTracks.length,
+                  )}
+            </h3>
+            <span className="numeric-tabular shrink-0 rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-secondary">
+              {filteredReviewTracks.length} / {reviewTracks.length}
+            </span>
+          </div>
+
+          <div className="mt-2 flex items-center gap-1.5 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] px-2.5 py-1.5 focus-within:border-sky-400/60 focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/30">
+            <ListFilter className="h-3.5 w-3.5 shrink-0 text-muted" />
+            <input
+              type="text"
+              value={queueFilter}
+              onChange={(e) => setQueueFilter(e.target.value)}
+              placeholder={t("review.queueFilterPlaceholder")}
+              aria-label={t("review.queueFilterAria")}
+              className="min-w-0 flex-1 bg-transparent text-[11.5px] text-primary placeholder:text-muted focus:outline-none"
+            />
+            {queueFilter && (
+              <button
+                type="button"
+                onClick={() => setQueueFilter("")}
+                aria-label={t("review.queueFilterClearAria")}
+                className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-white/10 hover:text-primary"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
 
         <ul className="custom-scrollbar flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
-          {reviewTracks.map((track) => {
-            const isSelected = track.id === activeTrack.id;
-            const statusInfo = getTrackStatusInfo(track, t);
-            return (
-              <li key={track.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelectTrack(track.id)}
-                  className={`flex w-full cursor-pointer items-start gap-2 rounded-[13px] p-2 text-left transition-all ${
-                    isSelected
-                      ? "liquid-glass-active"
-                      : "border border-transparent hover:bg-[var(--content-card-hover)]"
-                  }`}
+          {filteredReviewTracks.length === 0 ? (
+            <li className="px-2.5 py-6 text-center text-[11.5px] text-muted">
+              {t("review.queueFilterEmpty")}
+            </li>
+          ) : (
+            filteredReviewTracks.map((track) => {
+              const isSelected = track.id === activeTrack.id;
+              const statusInfo = getTrackStatusInfo(track, t);
+              return (
+                <li
+                  key={track.id}
+                  ref={(el) => {
+                    if (el) queueItemRefs.current.set(track.id, el);
+                    else queueItemRefs.current.delete(track.id);
+                  }}
                 >
-                  <div
-                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] border ${statusInfo.badgeClass}`}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTrack(track.id)}
+                    className={`flex w-full cursor-pointer items-start gap-2 rounded-[13px] p-2 text-left transition-all ${
+                      isSelected
+                        ? "liquid-glass-active"
+                        : "border border-transparent hover:bg-[var(--content-card-hover)]"
+                    }`}
                   >
-                    {track.status === "failed" ? (
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                    ) : track.status === "needs_review" ? (
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                    ) : track.status === "completed" ? (
-                      <Check className="h-3.5 w-3.5" />
-                    ) : (
-                      <Music className="h-3.5 w-3.5" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p
-                      className="truncate text-[12px] font-medium text-primary"
-                      title={track.fileName}
+                    <div
+                      className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] border ${statusInfo.badgeClass}`}
                     >
-                      {track.metadata
-                        ? `${track.metadata.artist} — ${track.metadata.title}`
-                        : track.fileName}
-                    </p>
-                    <p className="mt-0.5 truncate text-[10.5px] text-muted">
-                      {statusInfo.label} · .{track.extension}
-                    </p>
-                  </div>
-                </button>
-              </li>
-            );
-          })}
+                      {track.status === "failed" ? (
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                      ) : track.status === "needs_review" ? (
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                      ) : track.status === "completed" ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Music className="h-3.5 w-3.5" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className="truncate text-[12px] font-medium text-primary"
+                        title={track.fileName}
+                      >
+                        {track.metadata
+                          ? `${track.metadata.artist} — ${track.metadata.title}`
+                          : track.fileName}
+                      </p>
+                      <p className="mt-0.5 truncate text-[10.5px] text-muted">
+                        {statusInfo.label} · .{track.extension}
+                      </p>
+                    </div>
+                  </button>
+                </li>
+              );
+            })
+          )}
         </ul>
       </aside>
 
@@ -1368,8 +1790,19 @@ export function ReviewQueueView({
                 })}
               </p>
               {humanNotice && (
-                <p className="text-semantic-warning mt-1.5 text-[12px] font-medium">
+                <p
+                  className={`mt-1.5 text-[12px] font-medium ${
+                    activeTrack.status === "failed"
+                      ? "text-semantic-danger"
+                      : "text-semantic-warning"
+                  }`}
+                >
                   {humanNotice}
+                </p>
+              )}
+              {activeTrack.status === "failed" && activeTrack.reviewReason && (
+                <p className="text-semantic-danger mt-1 rounded-[10px] border border-rose-500/25 bg-rose-500/8 px-2.5 py-1 text-[11.5px]">
+                  {localizeBackendMessage(activeTrack.reviewReason, language)}
                 </p>
               )}
             </div>
@@ -1407,6 +1840,9 @@ export function ReviewQueueView({
             <div className="flex items-center gap-2 text-[13px] font-semibold text-primary">
               <Search className="h-4 w-4 text-sky-400" />
               <h4>{t("review.quickSearchTitle")}</h4>
+              <span className="badge-info rounded-full border px-2 py-0.5 text-[10px] font-semibold">
+                {t("review.quickSearchBadgeApi")}
+              </span>
             </div>
 
             {/* Unified 7-source custom Liquid Glass popover */}
@@ -1533,10 +1969,14 @@ export function ReviewQueueView({
               {t("review.noSuggestions")}
             </p>
           ) : (
-            <ul className="flex flex-col gap-2.5">
+            <ul className="flex flex-col gap-3.5">
               {suggestions.map((cand, idx) => {
                 const key = `candidate-${idx}`;
                 const isBusy = exportingKey === key;
+                const isPendingThisCard =
+                  pendingDivergence !== null &&
+                  pendingDivergence.trackId === activeTrack.id &&
+                  pendingDivergence.idx === idx;
                 const platformLabel =
                   cand.platform ??
                   (cand.source === "deezer"
@@ -1560,11 +2000,16 @@ export function ReviewQueueView({
                           : platformLabel === "Discogs"
                             ? "badge-discogs"
                             : "badge-info";
+                const showViewAlbum = canViewCandidateAlbum(cand);
 
                 return (
                   <li
-                    key={`${platformLabel}-${cand.artist}-${cand.title}-${cand.album}-${idx}`}
-                    className="rounded-[14px] border border-[var(--content-border)] bg-[var(--content-bg)] p-3.5"
+                    key={`${activeTrack.id}-${platformLabel}-${cand.artist}-${cand.title}-${cand.album}-${idx}`}
+                    className={`rounded-[16px] border p-4 shadow-[0_2px_10px_rgba(0,0,0,0.08)] transition-colors ${
+                      isPendingThisCard
+                        ? "border-amber-400/65 bg-[var(--content-bg)] ring-1 ring-amber-400/35"
+                        : "border-[var(--content-border)] bg-[var(--content-bg)] hover:border-sky-400/45"
+                    }`}
                   >
                     <div className="flex items-start gap-3">
                       {cand.artworkUrl ? (
@@ -1606,6 +2051,9 @@ export function ReviewQueueView({
                           {cand.album}
                           {cand.year ? ` (${cand.year})` : ""}
                           {cand.genre ? ` · ${cand.genre}` : ""}
+                          {cand.trackNumber
+                            ? ` · #${cand.trackNumber}${cand.trackTotal ? `/${cand.trackTotal}` : ""}`
+                            : ""}
                           {cand.durationSecs
                             ? ` · ${formatDuration(cand.durationSecs)}`
                             : ""}
@@ -1613,40 +2061,130 @@ export function ReviewQueueView({
                       </div>
                     </div>
 
-                    <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--content-divider)] pt-2.5">
-                      <button
-                        type="button"
-                        onClick={() => handlePrefillFromCandidate(cand)}
-                        disabled={exportingKey !== null}
-                        className="liquid-glass-pill cursor-pointer rounded-full px-3 py-1 text-[11.5px] font-medium text-secondary hover:text-primary disabled:opacity-50"
-                      >
-                        {t("common.edit")}
-                      </button>
+                    {isPendingThisCard && pendingDivergence && (
+                      <div className="mt-3 rounded-[12px] border border-amber-400/45 bg-amber-500/10 p-3">
+                        <div className="text-semantic-warning flex items-center gap-2 text-[12px] font-semibold">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          <span>{t("review.divergenceTitle")}</span>
+                        </div>
+                        <ul className="mt-1.5 flex flex-col gap-0.5 text-[11.5px] text-secondary">
+                          {pendingDivergence.divergence.titleMismatch && (
+                            <li>
+                              {t("review.divergenceTitleMismatch", {
+                                source:
+                                  pendingDivergence.divergence.titleMismatch
+                                    .source,
+                                candidate:
+                                  pendingDivergence.divergence.titleMismatch
+                                    .candidate,
+                              })}
+                            </li>
+                          )}
+                          {pendingDivergence.divergence.durationMismatch && (
+                            <li>
+                              {t("review.divergenceDurationMismatch", {
+                                source: formatDuration(
+                                  pendingDivergence.divergence.durationMismatch
+                                    .sourceSecs,
+                                ),
+                                candidate: formatDuration(
+                                  pendingDivergence.divergence.durationMismatch
+                                    .candidateSecs,
+                                ),
+                                delta:
+                                  pendingDivergence.divergence.durationMismatch
+                                    .deltaSecs,
+                              })}
+                            </li>
+                          )}
+                        </ul>
+                        <div className="mt-2.5 flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPendingDivergence(null)}
+                            className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium text-secondary hover:text-primary"
+                          >
+                            {t("common.cancel")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (pendingDivergence.mode === "validate") {
+                                commitValidateCandidate(
+                                  pendingDivergence.candidate,
+                                  pendingDivergence.trackId,
+                                );
+                              } else {
+                                void commitApplyCandidate(
+                                  pendingDivergence.candidate,
+                                  pendingDivergence.idx,
+                                  pendingDivergence.trackId,
+                                );
+                              }
+                            }}
+                            className="btn-semantic-danger cursor-pointer whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-semibold"
+                          >
+                            {t("review.divergenceApplyAnyway")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
-                      <button
-                        type="button"
-                        onClick={() => handleValidateCandidate(cand)}
-                        disabled={exportingKey !== null}
-                        title={t("review.validateTitle")}
-                        className="liquid-glass-pill flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-medium text-primary disabled:opacity-50"
-                      >
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        <span>{t("review.validate")}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleApplyCandidate(cand, idx)}
-                        disabled={exportingKey !== null}
-                        className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
-                      >
-                        {isBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Upload className="h-3.5 w-3.5" />
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--content-divider)] pt-2.5">
+                      <div>
+                        {showViewAlbum && (
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenAlbumModal(cand)}
+                            disabled={exportingKey !== null}
+                            title={t("review.viewAlbumTitle")}
+                            className="liquid-glass-pill inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium text-secondary hover:text-primary disabled:opacity-50"
+                          >
+                            <Disc3 className="h-3.5 w-3.5 text-sky-400" />
+                            <span>{t("review.viewAlbum")}</span>
+                          </button>
                         )}
-                        <span>{t("review.export")}</span>
-                      </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handlePrefillFromCandidate(cand)}
+                          disabled={exportingKey !== null}
+                          className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium text-secondary hover:text-primary disabled:opacity-50"
+                        >
+                          {t("common.edit")}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleValidateCandidate(cand, idx, activeTrack.id)
+                          }
+                          disabled={exportingKey !== null}
+                          title={t("review.validateTitle")}
+                          className="liquid-glass-pill flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium text-primary disabled:opacity-50"
+                        >
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>{t("review.validate")}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleApplyCandidate(cand, idx, activeTrack.id)
+                          }
+                          disabled={exportingKey !== null}
+                          className="liquid-glass-primary flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="h-3.5 w-3.5" />
+                          )}
+                          <span>{t("review.export")}</span>
+                        </button>
+                      </div>
                     </div>
                   </li>
                 );
@@ -2152,6 +2690,217 @@ export function ReviewQueueView({
           </div>
         </form>
       </section>
+
+      {/* Modale « Voir l'album » (#90) */}
+      {albumModal.open && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("review.albumModalTitle")}
+          onClick={() => setAlbumModal((prev) => ({ ...prev, open: false }))}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="modal-surface animate-hig-popover flex max-h-[82dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[24px]"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--content-divider)] px-5 py-4">
+              <div className="flex min-w-0 items-center gap-3.5">
+                {albumModal.data?.artworkUrl ? (
+                  <img
+                    src={albumModal.data.artworkUrl}
+                    alt={albumModal.data.album}
+                    className="h-14 w-14 shrink-0 rounded-[12px] border border-[var(--content-border)] object-cover shadow-sm"
+                  />
+                ) : (
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[12px] border border-[var(--content-border)] bg-[var(--content-card-bg)] text-sky-400">
+                    <Disc3 className="h-6 w-6" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+                    {t("review.albumModalTitle")}
+                  </p>
+                  <h4 className="truncate text-[16px] font-semibold text-primary">
+                    {albumModal.data?.album || albumModal.requestAlbum}
+                  </h4>
+                  <p className="truncate text-[12px] text-secondary">
+                    {albumModal.data?.albumArtist || albumModal.requestArtist}
+                    {albumModal.data?.year ? ` · ${albumModal.data.year}` : ""}
+                    {albumModal.data?.genre ? ` · ${albumModal.data.genre}` : ""}
+                    {albumModal.data
+                      ? ` · ${tp("common.trackCount.one", "common.trackCount.other", albumModal.data.tracks.length)}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setAlbumModal((prev) => ({ ...prev, open: false }))
+                }
+                aria-label={t("review.albumModalCloseAria")}
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-white/10 hover:text-primary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {albumModal.data && albumModal.data.tracks.length > 6 && (
+              <div className="border-b border-[var(--content-divider)] px-5 py-2.5">
+                <div className="flex items-center gap-2 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-1.5">
+                  <Search className="h-3.5 w-3.5 shrink-0 text-muted" />
+                  <input
+                    type="text"
+                    value={albumModal.filter}
+                    onChange={(e) =>
+                      setAlbumModal((prev) => ({
+                        ...prev,
+                        filter: e.target.value,
+                      }))
+                    }
+                    placeholder={t("review.albumModalFilterPlaceholder")}
+                    className="min-w-0 flex-1 bg-transparent text-[12px] text-primary placeholder:text-muted focus:outline-none"
+                  />
+                  {albumModal.filter && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAlbumModal((prev) => ({ ...prev, filter: "" }))
+                      }
+                      className="cursor-pointer text-muted hover:text-primary"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              {albumModal.loading ? (
+                <div className="flex items-center justify-center gap-2.5 py-12 text-[13px] text-secondary">
+                  <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+                  <span>{t("review.albumModalLoading")}</span>
+                </div>
+              ) : albumModal.error ? (
+                <div className="rounded-[14px] border badge-danger px-4 py-3 text-[12.5px]">
+                  {albumModal.error}
+                </div>
+              ) : !albumModal.data || albumModal.data.tracks.length === 0 ? (
+                <p className="py-10 text-center text-[12.5px] text-muted">
+                  {t("review.albumModalEmpty")}
+                </p>
+              ) : (
+                (() => {
+                  const q = normalizeSearchFold(albumModal.filter);
+                  const visibleTracks = q
+                    ? albumModal.data.tracks.filter(
+                        (tr) =>
+                          normalizeSearchFold(tr.title).includes(q) ||
+                          normalizeSearchFold(tr.artist).includes(q) ||
+                          String(tr.trackNumber ?? "").includes(q),
+                      )
+                    : albumModal.data.tracks;
+
+                  const discNumbers = new Set(
+                    visibleTracks.map((tr) => tr.discNumber ?? 1),
+                  );
+                  const showDiscHeaders = discNumbers.size > 1;
+                  let lastDisc = -1;
+
+                  if (visibleTracks.length === 0) {
+                    return (
+                      <p className="py-10 text-center text-[12.5px] text-muted">
+                        {t("review.albumModalEmpty")}
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <ul className="flex flex-col gap-1">
+                      {visibleTracks.map((tr, trIdx) => {
+                        const disc = tr.discNumber ?? 1;
+                        const renderDiscHeader =
+                          showDiscHeaders && disc !== lastDisc;
+                        lastDisc = disc;
+
+                        return (
+                          <li
+                            key={`${disc}-${tr.trackNumber ?? trIdx}-${tr.title}`}
+                            className="flex flex-col"
+                          >
+                            {renderDiscHeader && (
+                              <div className="mb-1 mt-2 px-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+                                {t("review.albumModalDisc", { disc })}
+                              </div>
+                            )}
+                            <div className="flex items-center justify-between gap-3 rounded-[12px] border border-transparent px-2.5 py-2 transition-colors hover:border-[var(--content-border)] hover:bg-[var(--content-card-hover)]">
+                              <div className="flex min-w-0 flex-1 items-center gap-3">
+                                <span className="numeric-tabular w-6 shrink-0 text-right text-[11.5px] font-semibold text-muted">
+                                  {tr.trackNumber ?? trIdx + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-[13px] font-medium text-primary">
+                                    {tr.title}
+                                  </p>
+                                  {tr.artist &&
+                                    tr.artist !==
+                                      albumModal.data?.albumArtist && (
+                                      <p className="truncate text-[11px] text-secondary">
+                                        {tr.artist}
+                                      </p>
+                                    )}
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                {tr.durationSecs && (
+                                  <span className="numeric-tabular text-[11.5px] text-muted">
+                                    {formatDuration(tr.durationSecs)}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handlePrefillFromCandidate(tr);
+                                    setAlbumModal((prev) => ({
+                                      ...prev,
+                                      open: false,
+                                    }));
+                                  }}
+                                  className="liquid-glass-pill cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-secondary hover:text-primary"
+                                >
+                                  {t("review.albumModalPrefill")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAlbumModal((prev) => ({
+                                      ...prev,
+                                      open: false,
+                                    }));
+                                    commitValidateCandidate(tr, activeTrack.id);
+                                  }}
+                                  className="liquid-glass-primary flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-semibold"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  <span>{t("review.validate")}</span>
+                                </button>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  );
+                })()
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

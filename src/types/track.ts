@@ -163,6 +163,17 @@ export interface TrackCandidate {
   durationSecs?: number;
   bpm?: number;
   releaseType?: ReleaseType;
+  albumId?: string;
+}
+
+export interface AlbumTracklistResult {
+  album: string;
+  albumArtist: string;
+  year?: number;
+  genre?: string;
+  artworkUrl?: string;
+  source: MetadataSource;
+  tracks: TrackCandidate[];
 }
 
 export type QuickSearchSource =

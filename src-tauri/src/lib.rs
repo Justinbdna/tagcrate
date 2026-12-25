@@ -24,13 +24,14 @@ use std::sync::{
 };
 
 use models::{
-    AlbumConsistencyReport, ApiKeysSettings, ArtworkCandidate, ArtworkExtractInput,
-    AudioNormalizationMode, AudioTrackItem, BatchSummary, BatchTrackInput, BinaryDependencyStatus,
-    DetectedKeyResult, DuplicateGroup, ExistingTrackTags, ExportFormatMode, ExportMode,
-    FfmpegStatus, HardwareProfile, HealthStatus, KeyFormat, LookupStatus, ManualExportInput,
-    ManualExportResult, MetadataLookupResult, MetadataSource, PipelineProgressEvent,
-    RuntimeDependenciesStatus, RuntimeDependencyUpdates, ScanResult, SearchSource, SessionCache,
-    SessionCacheSummary, TrackCandidate, TrackEmbeddedArtwork, TrackStatus,
+    AlbumConsistencyReport, AlbumTracklistResult, ApiKeysSettings, ArtworkCandidate,
+    ArtworkExtractInput, AudioNormalizationMode, AudioTrackItem, BatchSummary, BatchTrackInput,
+    BinaryDependencyStatus, DetectedKeyResult, DuplicateGroup, ExistingTrackTags, ExportFormatMode,
+    ExportMode, FfmpegStatus, HardwareProfile, HealthStatus, KeyFormat, LookupStatus,
+    ManualExportInput, ManualExportResult, MetadataLookupResult, MetadataSource,
+    PipelineProgressEvent, RuntimeDependenciesStatus, RuntimeDependencyUpdates, ScanResult,
+    SearchSource, SessionCache, SessionCacheSummary, TrackCandidate, TrackEmbeddedArtwork,
+    TrackStatus,
 };
 use tagger::rules::{RawMetadataInput, normalize_track_metadata};
 use tauri::{Emitter, Manager};
@@ -156,6 +157,24 @@ async fn probe_audio_duration(source_path: String) -> Option<u64> {
     .await
     .ok()
     .flatten()
+}
+
+#[tauri::command]
+async fn fetch_album_tracklist(
+    source: Option<MetadataSource>,
+    album_id: Option<String>,
+    album: String,
+    artist: String,
+    storefront: Option<String>,
+) -> Result<AlbumTracklistResult, String> {
+    api::fetch_album_tracklist(
+        source,
+        album_id.as_deref(),
+        &album,
+        &artist,
+        storefront.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1777,6 +1796,7 @@ pub fn run() {
             ai_test_connection,
             ai_generate_playlist_proposal,
             sync_window_appearance,
+            fetch_album_tracklist,
             exit_app
         ])
         .run(tauri::generate_context!())

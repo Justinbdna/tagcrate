@@ -36,6 +36,7 @@ interface FloatingActionDockProps {
   onForceRunBatch: () => void;
   onSelectHardwareProfile: (profile: HardwareProfile) => void;
   onOpenSettings: () => void;
+  onInspectFailedTracks?: () => void;
 }
 
 const PROFILE_OPTIONS: HardwareProfile[] = ["standard", "ipod", "psp"];
@@ -56,6 +57,7 @@ export function FloatingActionDock({
   onForceRunBatch,
   onSelectHardwareProfile,
   onOpenSettings,
+  onInspectFailedTracks,
 }: FloatingActionDockProps) {
   const { t, tp } = useI18n();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -225,6 +227,20 @@ export function FloatingActionDock({
           >
             {progressLabel}
           </span>
+          {!isRunningBatch && queueStats.failedCount > 0 && onInspectFailedTracks && (
+            <button
+              type="button"
+              onClick={onInspectFailedTracks}
+              title={t("dock.inspectFailedTitle")}
+              className="badge-danger shrink-0 cursor-pointer whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-semibold transition-transform hover:scale-105"
+            >
+              {tp(
+                "dock.failedCount.one",
+                "dock.failedCount.other",
+                queueStats.failedCount,
+              )}
+            </button>
+          )}
         </div>
       </div>
 

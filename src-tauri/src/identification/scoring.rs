@@ -1060,6 +1060,7 @@ mod tests {
             duration_secs,
             bpm: None,
             release_type,
+            album_id: None,
         }
     }
 

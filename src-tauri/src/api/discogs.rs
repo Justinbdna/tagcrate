@@ -212,6 +212,7 @@ pub fn parse_discogs_json(json: &str, query: &str) -> Result<Vec<TrackCandidate>
             duration_secs: None,
             bpm: None,
             release_type: Some(release_type),
+            album_id: None,
         });
     }
 

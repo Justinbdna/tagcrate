@@ -1243,4 +1243,88 @@ mod tests {
 
         let _ = fs::remove_dir_all(&base_dir);
     }
+
+    #[test]
+    fn exports_windows_special_char_titles_sanitizing_paths_without_altering_internal_tags() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock error")
+            .as_nanos();
+        let base_dir = std::env::temp_dir().join(format!("tagcrate_win_chars_test_{nanos}"));
+        let source_dir = base_dir.join("source");
+        let export_dir = base_dir.join("export");
+
+        let cases = [
+            ("A*POP", "Artist A", "A*POP"),
+            ("PURE/HONEY", "Beyoncé", "RENAISSANCE"),
+            (
+                "WOR$T GIRL IN AMERICA / ...",
+                "Artist B",
+                "WOR$T GIRL IN AMERICA / ...",
+            ),
+            (
+                "Renaissance World Tour: Opening",
+                "Beyoncé",
+                "Renaissance World Tour: Live",
+            ),
+            ("Un Coro y Ya :)", "Bad Gyal", "Más Cara"),
+            ("The A Team", "Ed Sheeran", "+"),
+        ];
+
+        for (idx, (title, artist, album)) in cases.iter().enumerate() {
+            let src = create_dirty_mp3_fixture(&source_dir, &format!("track_{idx}.mp3"));
+            let meta = TrackMetadata {
+                title: (*title).to_string(),
+                artist: (*artist).to_string(),
+                album_artist: (*artist).to_string(),
+                album: (*album).to_string(),
+                track_number: Some((idx + 1) as u32),
+                track_total: Some(10),
+                disc_number: Some(1),
+                disc_total: Some(1),
+                year: Some(2024),
+                genre: Some("Pop".to_string()),
+                artwork_url: None,
+                is_compilation: false,
+                source: Some(MetadataSource::Deezer),
+                lyrics: None,
+                synced_lyrics: None,
+                bpm: None,
+                initial_key: None,
+            };
+
+            let out = export_single_track(&src, &export_dir, ExportMode::Dynamic, &meta, None)
+                .unwrap_or_else(|e| panic!("export failed for {title}: {e}"));
+            assert!(out.is_file(), "exported file should exist: {}", out.display());
+
+            // 1. Le chemin relatif (dossiers + nom de fichier) ne contient aucun caractère interdit Windows
+            let rel = out.strip_prefix(&export_dir).expect("under export_dir");
+            for comp in rel.components() {
+                let seg = comp.as_os_str().to_string_lossy();
+                assert!(
+                    !seg.chars()
+                        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')),
+                    "forbidden Windows char in segment {seg:?}"
+                );
+                assert!(
+                    !seg.ends_with('.') && !seg.ends_with(' '),
+                    "trailing dot/space in segment {seg:?}"
+                );
+            }
+
+            // 2. Les tags internes conservent INTACTEMENT les caractères spéciaux originaux
+            let reread = Probe::open(&out)
+                .unwrap()
+                .guess_file_type()
+                .unwrap()
+                .read()
+                .unwrap();
+            let tag = reread.primary_tag().expect("primary tag expected");
+            assert_eq!(tag.title().as_deref(), Some(*title));
+            assert_eq!(tag.album().as_deref(), Some(*album));
+            assert_eq!(tag.get_string(ItemKey::AlbumArtist), Some(*artist));
+        }
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
 }

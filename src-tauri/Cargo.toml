@@ -35,6 +35,8 @@ sha2 = "0.10.9"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 rustfft = "6.4"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+unicode-normalization = "0.1"
+strsim = "0.11"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

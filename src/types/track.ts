@@ -29,6 +29,30 @@ export type AppView =
   | "duplicates"
   | "settings";
 
+export type ReleaseType =
+  | "album"
+  | "single"
+  | "ep"
+  | "compilation"
+  | "soundtrack"
+  | "live"
+  | "unknown";
+
+export interface AlbumConsistencyIssue {
+  albumKey: string;
+  albumDisplay: string;
+  field: "album_artist" | "album" | "genre" | string;
+  values: string[];
+  recommendedValue: string;
+  affectedTrackIds: string[];
+}
+
+export interface AlbumConsistencyReport {
+  totalAlbumsChecked: number;
+  issues: AlbumConsistencyIssue[];
+  hasIssues: boolean;
+}
+
 export type TrackStatus =
   | "pending"
   | "processing"
@@ -113,6 +137,7 @@ export interface ExistingTrackTags {
   embeddedArtworkPath?: string;
   bpm?: number;
   initialKey?: string;
+  durationSecs?: number;
 }
 
 export type LookupStatus = "matched" | "protected_version" | "not_found";
@@ -136,6 +161,7 @@ export interface TrackCandidate {
   platform?: string;
   durationSecs?: number;
   bpm?: number;
+  releaseType?: ReleaseType;
 }
 
 export type QuickSearchSource =
@@ -181,6 +207,7 @@ export interface BatchTrackInput {
   sourcePath: string;
   cachedMetadata?: TrackMetadata;
   localArtworkPath?: string;
+  durationSecs?: number;
 }
 
 export interface PipelineProgressEvent {

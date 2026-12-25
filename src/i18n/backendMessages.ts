@@ -32,6 +32,10 @@ const RULES: readonly Rule[] = [
     (m) => `Protected version (“${m[1]}”) — check manually`,
   ],
   [
+    /^Album live local protégé contre l'éclatement studio — à vérifier\.?$/,
+    () => "Local live album protected from studio scattering — check manually",
+  ],
+  [
     /^Impossible d'extraire un titre exploitable depuis le fichier\.$/,
     () => "Couldn't extract a usable title from the file.",
   ],

@@ -876,9 +876,12 @@ pub fn is_compilation_artist_value(value: &str) -> bool {
 }
 
 fn is_generic_album_placeholder(value: &str) -> bool {
+    if value.trim().is_empty() {
+        return true;
+    }
     matches!(
         normalize_for_match(value).as_str(),
-        "" | "unknown" | "unknown album" | "album inconnu"
+        "unknown" | "unknown album" | "album inconnu"
     )
 }
 
@@ -1179,14 +1182,13 @@ pub fn normalize_track_metadata(raw: RawMetadataInput) -> TrackMetadata {
 
     let genre = raw
         .genre
-        .map(|g| normalize_genre_to_english(&g))
-        .filter(|g| !g.is_empty());
+        .and_then(|g| crate::identification::normalizer::clean_genre(Some(&g)));
 
     TrackMetadata {
-        title: final_title,
-        artist,
-        album_artist,
-        album,
+        title: crate::identification::normalizer::to_nfc(&final_title),
+        artist: crate::identification::normalizer::to_nfc(&artist),
+        album_artist: crate::identification::normalizer::to_nfc(&album_artist),
+        album: crate::identification::normalizer::to_nfc(&album),
         track_number: raw.track_number,
         track_total: raw.track_total,
         disc_number,

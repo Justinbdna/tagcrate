@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  CheckCircle2,
   ChevronDown,
   ImagePlus,
   Link2,
@@ -32,12 +33,14 @@ import type {
   ArtworkCandidate,
   AudioNormalizationMode,
   AudioTrackItem,
+  ExistingTrackTags,
   ExportFormatMode,
   ExportMode,
   HardwareProfile,
   KeyFormat,
   ManualExportResult,
   QuickSearchSource,
+  ReleaseType,
   TrackCandidate,
   TrackMetadata,
 } from "../../types/track";
@@ -335,10 +338,126 @@ function candidateToMetadata(
   };
 }
 
+const PLACEHOLDER_TAG_VALUES = new Set([
+  "unknown",
+  "unknown artist",
+  "artiste inconnu",
+  "unknown album",
+  "album inconnu",
+  "inconnu",
+  "untitled",
+]);
+
+const GARBAGE_GENRE_VALUES = new Set([
+  "genre inconnu",
+  "unknown genre",
+  "unknown",
+  "inconnu",
+  "none",
+  "null",
+  "n/a",
+  "other",
+  "autre",
+  "genre",
+  "255",
+]);
+
+function cleanLocalGenre(raw?: string): string | undefined {
+  const trimmed = raw?.normalize("NFC").trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (GARBAGE_GENRE_VALUES.has(lower) || /^\(?\d+\)?$/.test(lower)) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function isValidLocalTagValue(raw?: string): boolean {
+  const trimmed = raw?.normalize("NFC").trim();
+  if (!trimmed) return false;
+  return !PLACEHOLDER_TAG_VALUES.has(trimmed.toLowerCase());
+}
+
+function extractPrimaryAlbumArtist(
+  albumArtist?: string,
+  artist?: string,
+  isCompilation?: boolean,
+): string {
+  if (isCompilation) return "Various Artists";
+  const base = (
+    (albumArtist && isValidLocalTagValue(albumArtist) ? albumArtist : artist) ??
+    ""
+  )
+    .normalize("NFC")
+    .trim();
+  if (!base) return "";
+  if (/^various\s*artists$/i.test(base)) return "Various Artists";
+  const withoutFeat = base.replace(
+    /\s*(?:[\(\[]\s*)?(?:feat\.?|ft\.?|featuring|with)\s+.+$/i,
+    "",
+  );
+  for (const sep of [", ", " & ", " x ", " X ", " / "]) {
+    const idx = withoutFeat.indexOf(sep);
+    if (idx > 0) {
+      return withoutFeat.slice(0, idx).trim();
+    }
+  }
+  return withoutFeat.trim();
+}
+
+function inferCandidateReleaseType(cand: TrackCandidate): ReleaseType | null {
+  if (cand.releaseType && cand.releaseType !== "unknown") {
+    return cand.releaseType;
+  }
+  const albumLower = (cand.album || "").toLowerCase();
+  if (cand.isCompilation) return "compilation";
+  if (albumLower.endsWith(" - single") || albumLower.endsWith("(single)")) {
+    return "single";
+  }
+  if (albumLower.endsWith(" - ep") || albumLower.endsWith("(ep)")) {
+    return "ep";
+  }
+  if (cand.trackTotal === 1) return "single";
+  if (cand.album && cand.source && cand.source !== "yt_dlp") {
+    return "album";
+  }
+  return null;
+}
+
+function getReleaseTypeBadge(
+  cand: TrackCandidate,
+  t: TranslateFn,
+): { label: string; className: string } | null {
+  const rt = inferCandidateReleaseType(cand);
+  if (!rt || rt === "unknown") return null;
+  switch (rt) {
+    case "album":
+      return { label: t("review.releaseType.album"), className: "badge-success" };
+    case "single":
+      return { label: t("review.releaseType.single"), className: "badge-warning" };
+    case "ep":
+      return { label: t("review.releaseType.ep"), className: "badge-info" };
+    case "compilation":
+      return {
+        label: t("review.releaseType.compilation"),
+        className: "badge-danger",
+      };
+    case "soundtrack":
+      return {
+        label: t("review.releaseType.soundtrack"),
+        className: "badge-success",
+      };
+    case "live":
+      return { label: t("review.releaseType.live"), className: "badge-info" };
+    default:
+      return null;
+  }
+}
+
 const QUICK_SEARCH_SOURCES: { id: QuickSearchSource; label: string }[] = [
   { id: "auto", label: "Auto" },
-  { id: "apple_music", label: "Apple Music" },
   { id: "deezer", label: "Deezer" },
+  { id: "apple_music", label: "Apple Music" },
   { id: "youtube", label: "YouTube" },
   { id: "soundcloud", label: "SoundCloud" },
   { id: "music_brainz", label: "MusicBrainz" },
@@ -396,6 +515,8 @@ export function ReviewQueueView({
   });
   const [previewLoadError, setPreviewLoadError] = useState(false);
   const [isDetectingKey, setIsDetectingKey] = useState(false);
+  const [localTagsSnapshot, setLocalTagsSnapshot] =
+    useState<ExistingTrackTags | null>(null);
   const [form, setForm] = useState<ManualFormState>({
     title: "",
     artist: "",
@@ -482,6 +603,7 @@ export function ReviewQueueView({
     setPreviewLoadError(false);
     setSuggestions(activeTrack.candidates ?? []);
     setActionError(null);
+    setLocalTagsSnapshot(null);
     setSearchSource("auto");
     setSourceMenuOpen(false);
     setProtectedLabel(detectProtectedKeywordLabel(activeTrack.fileName));
@@ -555,6 +677,7 @@ export function ReviewQueueView({
     readTrackTags(targetPath)
       .then((existing) => {
         if (cancelled) return;
+        setLocalTagsSnapshot(existing);
 
         preservedExtrasRef.current = {
           trackTotal: existing.trackTotal,
@@ -1095,6 +1218,56 @@ export function ReviewQueueView({
     (track) => track.status === "needs_review" || track.status === "failed",
   );
 
+  // Raccourci #86 : visible uniquement quand le fichier dispose déjà de métadonnées
+  // et d'une pochette locales complètes (ex. Super Mario 64 - Cave Dungeon).
+  const localArtworkAvailable =
+    localTagsSnapshot?.embeddedArtworkPath ||
+    activeTrack.embeddedArtworkPath ||
+    activeTrack.localArtworkPath ||
+    undefined;
+  const canKeepLocalTags =
+    activeTrack.status !== "completed" &&
+    localTagsSnapshot !== null &&
+    isValidLocalTagValue(localTagsSnapshot.title) &&
+    isValidLocalTagValue(localTagsSnapshot.artist) &&
+    isValidLocalTagValue(localTagsSnapshot.album) &&
+    Boolean(localArtworkAvailable);
+
+  const handleKeepLocalTags = () => {
+    if (!localTagsSnapshot || !canKeepLocalTags) return;
+    setActionError(null);
+    const title = (localTagsSnapshot.title ?? "").normalize("NFC").trim();
+    const artist = (localTagsSnapshot.artist ?? "").normalize("NFC").trim();
+    const album = (localTagsSnapshot.album ?? "").normalize("NFC").trim();
+    const albumArtist =
+      extractPrimaryAlbumArtist(
+        localTagsSnapshot.albumArtist,
+        artist,
+        localTagsSnapshot.isCompilation,
+      ) || artist;
+
+    const metadata: TrackMetadata = {
+      title,
+      artist,
+      albumArtist,
+      album,
+      year: localTagsSnapshot.year,
+      genre: cleanLocalGenre(localTagsSnapshot.genre),
+      trackNumber: localTagsSnapshot.trackNumber,
+      trackTotal: localTagsSnapshot.trackTotal,
+      discNumber: localTagsSnapshot.discNumber,
+      discTotal: localTagsSnapshot.discTotal,
+      bpm: localTagsSnapshot.bpm,
+      initialKey: localTagsSnapshot.initialKey,
+      isCompilation: Boolean(localTagsSnapshot.isCompilation),
+      lyrics: localTagsSnapshot.lyrics,
+      syncedLyrics: localTagsSnapshot.syncedLyrics,
+      source: "manual",
+    };
+
+    onTrackValidated(activeTrack.id, metadata, localArtworkAvailable);
+  };
+
   return (
     <div className="flex min-h-0 flex-1 gap-3.5">
       {/* Left Column: Compact queue of tracks to review/edit */}
@@ -1170,33 +1343,48 @@ export function ReviewQueueView({
       >
         {/* Header + Local Audio Player */}
         <div className="flex flex-col gap-3 rounded-[18px] border border-[var(--content-border)] bg-[var(--content-card-bg)] p-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3
-                className="truncate text-[15px] font-semibold text-primary"
-                title={activeTrack.sourcePath}
-              >
-                {activeTrack.fileName}
-              </h3>
-              <span className="rounded-md border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2 py-0.5 text-[10px] font-semibold tracking-wider text-secondary">
-                .{activeTrack.extension}
-              </span>
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${activeStatus.badgeClass}`}
-              >
-                {activeStatus.label}
-              </span>
-            </div>
-            <p className="mt-1 truncate text-[11.5px] text-muted">
-              {t("review.folderMeta", {
-                folder: activeTrack.parentFolder,
-                size: formatFileSize(activeTrack.sizeBytes, language),
-              })}
-            </p>
-            {humanNotice && (
-              <p className="text-semantic-warning mt-1.5 text-[12px] font-medium">
-                {humanNotice}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3
+                  className="truncate text-[15px] font-semibold text-primary"
+                  title={activeTrack.sourcePath}
+                >
+                  {activeTrack.fileName}
+                </h3>
+                <span className="rounded-md border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2 py-0.5 text-[10px] font-semibold tracking-wider text-secondary">
+                  .{activeTrack.extension}
+                </span>
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${activeStatus.badgeClass}`}
+                >
+                  {activeStatus.label}
+                </span>
+              </div>
+              <p className="mt-1 truncate text-[11.5px] text-muted">
+                {t("review.folderMeta", {
+                  folder: activeTrack.parentFolder,
+                  size: formatFileSize(activeTrack.sizeBytes, language),
+                })}
               </p>
+              {humanNotice && (
+                <p className="text-semantic-warning mt-1.5 text-[12px] font-medium">
+                  {humanNotice}
+                </p>
+              )}
+            </div>
+
+            {canKeepLocalTags && (
+              <button
+                type="button"
+                onClick={handleKeepLocalTags}
+                disabled={exportingKey !== null}
+                title={t("review.keepLocalTagsTitle")}
+                className="btn-semantic-success flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                <span>{t("review.keepLocalTags")}</span>
+              </button>
             )}
           </div>
 
@@ -1396,11 +1584,23 @@ export function ReviewQueueView({
                           <p className="text-[13.5px] font-semibold leading-snug text-primary">
                             {cand.artist} — {cand.title}
                           </p>
-                          <span
-                            className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sourceBadgeClass}`}
-                          >
-                            {platformLabel}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {(() => {
+                              const releaseBadge = getReleaseTypeBadge(cand, t);
+                              return releaseBadge ? (
+                                <span
+                                  className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${releaseBadge.className}`}
+                                >
+                                  {releaseBadge.label}
+                                </span>
+                              ) : null;
+                            })()}
+                            <span
+                              className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sourceBadgeClass}`}
+                            >
+                              {platformLabel}
+                            </span>
+                          </div>
                         </div>
                         <p className="mt-1 text-[11.5px] text-secondary">
                           {cand.album}

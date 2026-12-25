@@ -29,12 +29,14 @@ use lofty::tag::{Tag, TagType};
 use crate::api::apple_music::DownloadedArtwork;
 use crate::api::genius::{parse_lrc_lines, strip_lrc_timestamps};
 use crate::ffmpeg::ReplayGainValues;
+use crate::identification::normalizer::{clean_genre, to_nfc};
 use crate::models::{ExistingTrackTags, HardwareProfile, TrackMetadata};
 use crate::tagger::rules::looks_like_dirty_tag;
 
 fn non_blank(value: Option<String>) -> Option<String> {
     value.and_then(|raw| {
-        let trimmed = raw.trim();
+        let nfc = to_nfc(&raw);
+        let trimmed = nfc.trim();
         if trimmed.is_empty() {
             None
         } else {
@@ -249,6 +251,42 @@ pub fn extract_embedded_artwork_fast(path: &Path) -> Option<String> {
     None
 }
 
+/// Extrait en mémoire la pochette embarquée d'un fichier audio source afin de la préserver
+/// lors d'un export Table Rase lorsqu'aucune pochette distante ou locale n'a été sélectionnée.
+pub fn extract_embedded_artwork_downloaded(path: &Path) -> Option<DownloadedArtwork> {
+    let tagged_file = Probe::open(path)
+        .ok()?
+        .options(ParseOptions::new().read_properties(false))
+        .guess_file_type()
+        .ok()?
+        .read()
+        .ok()?;
+
+    let primary = tagged_file.primary_tag().or_else(|| tagged_file.first_tag());
+    for tag in primary.into_iter().chain(tagged_file.tags().iter()) {
+        if let Some(pic) = tag
+            .pictures()
+            .iter()
+            .find(|p| p.pic_type() == PictureType::CoverFront && !p.data().is_empty())
+            .or_else(|| tag.pictures().iter().find(|p| !p.data().is_empty()))
+        {
+            let mime_type = match pic.mime_type() {
+                Some(MimeType::Png) => "image/png".to_string(),
+                Some(MimeType::Unknown(m)) if m.to_ascii_lowercase().contains("webp") => {
+                    "image/webp".to_string()
+                }
+                _ => "image/jpeg".to_string(),
+            };
+            return Some(DownloadedArtwork {
+                bytes: pic.data().to_vec(),
+                mime_type,
+            });
+        }
+    }
+
+    None
+}
+
 /// Lecture seule des tags existants sur un fichier source (ne modifie jamais le fichier).
 pub fn read_existing_tags(path: &Path) -> Result<ExistingTrackTags, String> {
     let tagged_file = Probe::open(path)
@@ -321,7 +359,8 @@ pub fn read_existing_tags(path: &Path) -> Result<ExistingTrackTags, String> {
                 .filter(|&y| (1900..=2100).contains(&y));
         }
         if genre.is_none() {
-            genre = non_blank(tag.genre().map(|s| s.into_owned()));
+            genre = non_blank(tag.genre().map(|s| s.into_owned()))
+                .and_then(|raw| clean_genre(Some(&raw)));
         }
         if track_number.is_none() {
             track_number = tag.track().filter(|&n| n > 0);
@@ -440,6 +479,15 @@ pub fn read_existing_tags(path: &Path) -> Result<ExistingTrackTags, String> {
     let embedded_artwork_path =
         embedded_picture.and_then(|pic| extract_embedded_artwork_to_temp(path, pic));
 
+    let duration_secs = {
+        let secs = tagged_file.properties().duration().as_secs();
+        if secs > 0 {
+            Some(secs)
+        } else {
+            crate::ffmpeg::probe_audio_duration_secs(path)
+        }
+    };
+
     Ok(ExistingTrackTags {
         title,
         artist,
@@ -459,6 +507,7 @@ pub fn read_existing_tags(path: &Path) -> Result<ExistingTrackTags, String> {
         embedded_artwork_path,
         bpm,
         initial_key,
+        duration_secs,
     })
 }
 

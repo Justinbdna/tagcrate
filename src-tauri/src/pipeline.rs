@@ -581,6 +581,7 @@ mod tests {
             source_path: format!("/music/{id}.mp3"),
             cached_metadata: if cached { Some(sample_meta(id)) } else { None },
             local_artwork_path: None,
+            duration_secs: None,
         }
     }
 
@@ -623,6 +624,7 @@ mod tests {
                             detected_keyword: Some("remix".to_string()),
                         },
                         found_sources: Vec::new(),
+                        escalation: None,
                     }))
                 } else {
                     tokio::time::sleep(Duration::from_millis(2)).await;
@@ -736,6 +738,7 @@ mod tests {
                                 detected_keyword: None,
                             },
                             found_sources: Vec::new(),
+                            escalation: None,
                         }))
                     } else {
                         Ok(Tier1Outcome::Resolved(MetadataLookupResult {
@@ -912,6 +915,7 @@ mod tests {
                             detected_keyword: None,
                         },
                         found_sources: Vec::new(),
+                        escalation: None,
                     }))
                 }
             },

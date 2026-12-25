@@ -12,7 +12,9 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::api::genius;
-use crate::models::{MetadataSource, TrackCandidate};
+use crate::identification::merge::resolve_ios_safe_album_artist;
+use crate::identification::normalizer::{NormalizedQuery, clean_genre, to_nfc};
+use crate::models::{MetadataSource, ReleaseType, TrackCandidate};
 use crate::tagger::rules::{
     RawMetadataInput, normalize_for_match, normalize_track_metadata, split_artist_title,
 };
@@ -37,6 +39,8 @@ struct DiscogsResult {
     genre: Vec<String>,
     #[serde(default)]
     style: Vec<String>,
+    #[serde(default)]
+    format: Vec<String>,
     cover_image: Option<String>,
     thumb: Option<String>,
 }
@@ -146,18 +150,32 @@ pub fn parse_discogs_json(json: &str, query: &str) -> Result<Vec<TrackCandidate>
             .style
             .first()
             .or_else(|| item.genre.first())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .and_then(|s| clean_genre(Some(s)));
 
         let artwork_url = valid_discogs_cover(item.cover_image.as_deref())
             .or_else(|| valid_discogs_cover(item.thumb.as_deref()));
         let year = parse_year_value(item.year.as_ref());
 
+        let formats_lower: Vec<String> = item
+            .format
+            .iter()
+            .map(|f| f.to_ascii_lowercase())
+            .collect();
+        let release_type = if formats_lower.iter().any(|f| f == "compilation") {
+            ReleaseType::Compilation
+        } else if formats_lower.iter().any(|f| f == "single" || f == "7\"" || f == "12\"") {
+            ReleaseType::Single
+        } else if formats_lower.iter().any(|f| f == "ep") {
+            ReleaseType::Ep
+        } else {
+            ReleaseType::Album
+        };
+
         let normalized = normalize_track_metadata(RawMetadataInput {
-            title: raw_title.clone(),
-            artist: raw_artist,
+            title: to_nfc(&raw_title),
+            artist: to_nfc(&raw_artist),
             collection_artist: None,
-            album: Some(raw_title),
+            album: Some(to_nfc(&raw_title)),
             track_number: None,
             track_total: None,
             disc_number: None,
@@ -165,22 +183,26 @@ pub fn parse_discogs_json(json: &str, query: &str) -> Result<Vec<TrackCandidate>
             year,
             genre,
             artwork_url,
-            is_compilation: false,
+            is_compilation: release_type == ReleaseType::Compilation,
             source: MetadataSource::Discogs,
         });
 
         let score = score_discogs_candidate(query, &normalized.artist, &normalized.title);
         candidates.push(TrackCandidate {
-            title: normalized.title,
-            artist: normalized.artist,
-            album_artist: normalized.album_artist,
-            album: normalized.album,
+            title: to_nfc(&normalized.title),
+            artist: to_nfc(&normalized.artist),
+            album_artist: resolve_ios_safe_album_artist(
+                Some(&normalized.album_artist),
+                &normalized.artist,
+                normalized.is_compilation,
+            ),
+            album: to_nfc(&normalized.album),
             track_number: normalized.track_number,
             track_total: normalized.track_total,
             disc_number: normalized.disc_number,
             disc_total: normalized.disc_total,
             year: normalized.year,
-            genre: normalized.genre,
+            genre: clean_genre(normalized.genre.as_deref()),
             artwork_url: normalized.artwork_url,
             is_compilation: normalized.is_compilation,
             storefront: "Discogs".to_string(),
@@ -189,6 +211,7 @@ pub fn parse_discogs_json(json: &str, query: &str) -> Result<Vec<TrackCandidate>
             platform: Some("Discogs".to_string()),
             duration_secs: None,
             bpm: None,
+            release_type: Some(release_type),
         });
     }
 
@@ -259,6 +282,25 @@ pub async fn search_candidates(
 ) -> Result<Vec<TrackCandidate>, String> {
     let token = genius::load_discogs_token(app);
     search_candidates_with_token(token.as_deref(), raw_query, error_if_missing).await
+}
+
+/// Recherche structurée Discogs pour Tier 2 (CD physiques / OST) avec repli sur `album_hint + clean_title`.
+pub async fn search_candidates_for_query(
+    query: &NormalizedQuery,
+    app: Option<&tauri::AppHandle>,
+    error_if_missing: bool,
+) -> Result<Vec<TrackCandidate>, String> {
+    let mut results = search_candidates(&query.api_query, app, error_if_missing).await?;
+    if results.is_empty()
+        && let Some(album_hint) = query.album_hint.as_deref()
+        && !query.clean_title.trim().is_empty()
+    {
+        let combined = format!("{album_hint} {}", query.clean_title);
+        if let Ok(alt) = search_candidates(&combined, app, false).await {
+            results = alt;
+        }
+    }
+    Ok(results)
 }
 
 #[cfg(test)]

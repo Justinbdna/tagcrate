@@ -1,14 +1,10 @@
-//! Cascade de sources de métadonnées multi-sources (SPECIFICATIONS.md §4.2).
+//! Cascade de sources de métadonnées multi-sources (`v0.6.2` — Lot 1 : `#84`, `#85`, `#86`).
 //!
-//! Ordre de priorité en mode `Auto` :
-//! - **Versions protégées** (`Live`, `Remix`, `Mashup`, `Sped Up`, `Chopped`, `Acoustic`,
-//!   `Instrumental`, `Slowed`, `Reverb`, `Nightcore`) : routage prioritaire `yt-dlp` (YouTube / SoundCloud).
-//! - **Pistes classiques** :
-//!   1. Apple Music (`US -> GB -> FR` + lookup catalogue artiste)
-//!   2. Deezer (API publique, `cover_xl` 1000×1000)
-//!   3. MusicBrainz + Cover Art Archive (API publique, 1 req/s)
-//!   4. Discogs (optionnel via `DISCOGS_TOKEN` dans `.env`)
-//!   5. YouTube / SoundCloud (`yt-dlp`)
+//! Délègue le pipeline complet aux 4 modules découplés de `crate::identification` :
+//! - `normalizer` : Unicode NFC + nettoyage déterministe + `Artiste principal + Titre`
+//! - `providers` : **Tier 1 (Deezer #1 + `/track/{id}` → Apple Music #2)** → **Tier 2 (MusicBrainz / Discogs)** → **Tier 3 (YouTube / SoundCloud filtrés ±15 s + mots-clés)**
+//! - `scoring` : arbitrage déterministe pur, seuil de rejet dur, `Album > Single` sans dédup croisée, garde-fou live
+//! - `merge` : fusion non destructive (zéro écrasement / zéro `"Genre Inconnu"`), `Album Artist` mono-artiste iOS
 
 pub mod apple_music;
 pub mod deezer;
@@ -17,21 +13,37 @@ pub mod genius;
 pub mod musicbrainz;
 pub mod ytdlp;
 
+#[cfg(test)]
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::identification::normalizer::{
+    LocalAlbumContext, build_freeform_normalized_query, build_normalized_query,
+};
+use crate::identification::providers::{
+    CascadePendingEscalation, CascadePipeline, CascadeTier1Outcome, MAX_PIPELINE_CANDIDATES,
+};
+use crate::identification::scoring::{
+    TIER1_CONFIDENCE_THRESHOLD, arbitrate_candidates, filter_tier3_candidates,
+};
 use crate::models::{
     ExistingTrackTags, LookupStatus, MetadataLookupResult, SearchSource, TrackCandidate,
 };
-use crate::tagger::rules::{detect_protected_keyword, normalize_for_match};
+#[cfg(test)]
+use crate::models::ReleaseType;
+use crate::tagger::rules::detect_protected_keyword;
+#[cfg(test)]
+use crate::tagger::rules::normalize_for_match;
 
-const MAX_COMBINED_CANDIDATES: usize = 6;
+const MAX_COMBINED_CANDIDATES: usize = MAX_PIPELINE_CANDIDATES;
 
 const PROTECTED_AUTO_CASCADE: &[SearchSource] = &[SearchSource::Youtube, SearchSource::Soundcloud];
 
+/// Ordre officiel `v0.6.2` (#84) : Deezer en #1, Apple Music en #2, puis Tier 2 (MusicBrainz/Discogs)
+/// et Tier 3 (YouTube / SoundCloud en dernier recours).
 const CLASSIC_AUTO_CASCADE: &[SearchSource] = &[
-    SearchSource::AppleMusic,
     SearchSource::Deezer,
+    SearchSource::AppleMusic,
     SearchSource::MusicBrainz,
     SearchSource::Discogs,
     SearchSource::Youtube,
@@ -47,17 +59,21 @@ pub fn auto_cascade_order(is_protected: bool) -> &'static [SearchSource] {
     }
 }
 
+/// Fusionne deux listes de candidats sans JAMAIS dédupliquer un `Single` et un `Album` entre eux.
+#[cfg(test)]
 fn merge_and_rank_candidates(
     existing: Vec<TrackCandidate>,
     incoming: Vec<TrackCandidate>,
     limit: usize,
 ) -> Vec<TrackCandidate> {
-    let mut merged: HashMap<(String, String, String), TrackCandidate> = HashMap::new();
+    let mut merged: HashMap<(String, String, Option<ReleaseType>, String), TrackCandidate> =
+        HashMap::new();
 
     for cand in existing.into_iter().chain(incoming) {
         let key = (
             normalize_for_match(&cand.artist),
             normalize_for_match(&cand.title),
+            cand.release_type,
             cand.platform
                 .clone()
                 .unwrap_or_else(|| cand.storefront.clone()),
@@ -77,6 +93,7 @@ fn merge_and_rank_candidates(
     ranked
 }
 
+#[cfg(test)]
 fn apply_ytdlp_fallback(
     lookup: &mut MetadataLookupResult,
     ytdlp_result: Result<Vec<TrackCandidate>, ytdlp::YtDlpError>,
@@ -98,9 +115,7 @@ fn apply_ytdlp_fallback(
                     ));
                 }
                 Ok(_) => {
-                    lookup.reason = Some(format!(
-                        "Version protégée (« {kw} ») · À réviser"
-                    ));
+                    lookup.reason = Some(format!("Version protégée (« {kw} ») · À réviser"));
                 }
                 Err(ytdlp::YtDlpError::NotInstalled) => {
                     lookup.reason = Some(format!(
@@ -108,49 +123,46 @@ fn apply_ytdlp_fallback(
                     ));
                 }
                 Err(_) => {
-                    lookup.reason = Some(format!(
-                        "Version protégée (« {kw} ») · À réviser"
-                    ));
+                    lookup.reason = Some(format!("Version protégée (« {kw} ») · À réviser"));
                 }
             }
         }
-        LookupStatus::NotFound => {
-            match ytdlp_result {
-                Ok(yt_cands) if !yt_cands.is_empty() => {
-                    let existing = std::mem::take(&mut lookup.candidates);
-                    lookup.candidates =
-                        merge_and_rank_candidates(existing, yt_cands, MAX_COMBINED_CANDIDATES);
-                    lookup.reason = Some("Suggestions disponibles".to_string());
-                }
-                Ok(_) => {}
-                Err(_) => {
-                    if lookup.candidates.is_empty() {
-                        lookup.reason = Some("À réviser".to_string());
-                    }
+        LookupStatus::NotFound => match ytdlp_result {
+            Ok(yt_cands) if !yt_cands.is_empty() => {
+                let existing = std::mem::take(&mut lookup.candidates);
+                lookup.candidates =
+                    merge_and_rank_candidates(existing, yt_cands, MAX_COMBINED_CANDIDATES);
+                lookup.reason = Some("Suggestions disponibles".to_string());
+            }
+            Ok(_) => {}
+            Err(_) => {
+                if lookup.candidates.is_empty() {
+                    lookup.reason = Some("À réviser".to_string());
                 }
             }
-        }
+        },
     }
 }
 
-/// Résultat intermédiaire produit par la file Tier 1 rapide (`Apple Music` → `Deezer`)
-/// lorsqu'une piste doit être escaladée vers la file Tier 2 lente (`MusicBrainz`, `Discogs`, `yt-dlp`).
+/// Résultat intermédiaire produit par la file Tier 1 rapide (`Deezer #1` → `Apple Music #2`)
+/// lorsqu'une piste doit être escaladée vers Tier 2 (`MusicBrainz`, `Discogs`) / Tier 3 (`yt-dlp`).
 #[derive(Debug, Clone)]
 pub struct Tier2PendingLookup {
     pub lookup: MetadataLookupResult,
     pub found_sources: Vec<String>,
+    pub escalation: Option<CascadePendingEscalation>,
 }
 
 /// Issue de la passe Tier 1 rapide.
 #[derive(Debug, Clone)]
 pub enum Tier1Outcome {
-    /// Piste résolue (correspondance fiable ou suggestions déjà complètes) — prête pour l'UI.
+    /// Piste résolue (correspondance fiable ou suggestions déjà au-dessus du seuil de confiance).
     Resolved(MetadataLookupResult),
-    /// Piste protégée (`Live`/`Remix`/…) ou non résolue/ambiguë — à router vers Tier 2.
+    /// Piste protégée (`Live`/`Remix`/…) ou non résolue/sous seuil de confiance — à router vers Tier 2/3.
     EscalateToTier2(Tier2PendingLookup),
 }
 
-/// Détermine si un résultat issu de Tier 1 (`Apple Music` + `Deezer`) doit être escaladé vers Tier 2.
+/// Détermine si un résultat issu de Tier 1 (`Deezer #1` + `Apple Music #2`) doit basculer vers Tier 2.
 pub fn should_escalate_to_tier2(lookup: &MetadataLookupResult) -> bool {
     if lookup.status == LookupStatus::Matched && lookup.metadata.is_some() {
         return false;
@@ -161,115 +173,77 @@ pub fn should_escalate_to_tier2(lookup: &MetadataLookupResult) -> bool {
     if lookup.status == LookupStatus::ProtectedVersion {
         return true;
     }
-    lookup.candidates.len() < 4
+    let top_score = lookup
+        .candidates
+        .first()
+        .map(|c| c.confidence_score)
+        .unwrap_or(0.0);
+    lookup.candidates.is_empty() || top_score < TIER1_CONFIDENCE_THRESHOLD
 }
 
-/// Passe **Tier 1 (Rapide)** : Apple Music (`US -> GB -> FR`) puis Deezer.
-/// Ne déclenche jamais les sources lentes (`MusicBrainz` 1 req/s, `Discogs`, `yt-dlp`).
+/// Passe **Tier 1 (Rapide)** avec contexte de cohésion d'album local :
+/// `Deezer #1` (avec `/track/{id}`) → `Apple Music #2`.
+pub async fn resolve_track_metadata_tier1_with_context(
+    source_path: &Path,
+    existing: &ExistingTrackTags,
+    local_album_context: Option<LocalAlbumContext>,
+) -> Result<Tier1Outcome, String> {
+    let query = build_normalized_query(source_path, existing, local_album_context);
+    let pipeline = CascadePipeline::production(None);
+
+    match pipeline.run_tier1(query, existing.clone()).await? {
+        CascadeTier1Outcome::Resolved(lookup) => Ok(Tier1Outcome::Resolved(lookup)),
+        CascadeTier1Outcome::Escalate(pending) => Ok(Tier1Outcome::EscalateToTier2(
+            Tier2PendingLookup {
+                lookup: pending.lookup.clone(),
+                found_sources: pending.found_sources.clone(),
+                escalation: Some(pending),
+            },
+        )),
+    }
+}
+
+/// Passe **Tier 1 (Rapide)** : `Deezer #1` puis `Apple Music #2`.
 pub async fn resolve_track_metadata_tier1(
     source_path: &Path,
     existing: &ExistingTrackTags,
 ) -> Result<Tier1Outcome, String> {
-    let mut lookup = apple_music::search_track(source_path, existing).await?;
-
-    if (lookup.status == LookupStatus::Matched && lookup.metadata.is_some())
-        || lookup.query_used.trim().is_empty()
-    {
-        return Ok(Tier1Outcome::Resolved(lookup));
-    }
-
-    if lookup.status == LookupStatus::ProtectedVersion {
-        return Ok(Tier1Outcome::EscalateToTier2(Tier2PendingLookup {
-            lookup,
-            found_sources: Vec::new(),
-        }));
-    }
-
-    let query = lookup.query_used.clone();
-    let mut found_sources: Vec<String> = Vec::new();
-
-    if let Ok(deezer_cands) = deezer::search_candidates(&query).await
-        && !deezer_cands.is_empty()
-    {
-        found_sources.push("Deezer".to_string());
-        let existing_cands = std::mem::take(&mut lookup.candidates);
-        lookup.candidates =
-            merge_and_rank_candidates(existing_cands, deezer_cands, MAX_COMBINED_CANDIDATES);
-    }
-
-    if !should_escalate_to_tier2(&lookup) {
-        if !lookup.candidates.is_empty() {
-            lookup.reason = Some("Suggestions disponibles".to_string());
-        }
-        return Ok(Tier1Outcome::Resolved(lookup));
-    }
-
-    Ok(Tier1Outcome::EscalateToTier2(Tier2PendingLookup {
-        lookup,
-        found_sources,
-    }))
+    resolve_track_metadata_tier1_with_context(source_path, existing, None).await
 }
 
-/// Passe **Tier 2 (Lente / Fallback)** : `yt-dlp` (prioritaire sur versions protégées),
-/// `MusicBrainz` (≤ 1 req/s), `Discogs` (optionnel) puis `yt-dlp` si aucun candidat.
+/// Passe **Tier 2 / Tier 3 (OST / Physique / Dernier recours)** :
+/// `MusicBrainz` → `Discogs` → `YouTube` / `SoundCloud` (filtrés ±15 s + mots-clés).
 pub async fn resolve_track_metadata_tier2(
     pending: Tier2PendingLookup,
     app: Option<&tauri::AppHandle>,
 ) -> MetadataLookupResult {
-    let Tier2PendingLookup {
-        mut lookup,
-        mut found_sources,
-    } = pending;
-
-    if lookup.status == LookupStatus::ProtectedVersion {
-        let yt_res = ytdlp::search_candidates(&lookup.query_used).await;
-        apply_ytdlp_fallback(&mut lookup, yt_res);
-        return lookup;
+    let pipeline = CascadePipeline::production(app.cloned());
+    if let Some(escalation) = pending.escalation {
+        return pipeline.run_tier2_and_tier3(escalation).await;
     }
 
-    let query = lookup.query_used.clone();
-
-    if lookup.candidates.len() < 3
-        && let Ok(mb_cands) = musicbrainz::search_candidates(&query).await
-        && !mb_cands.is_empty()
-    {
-        found_sources.push("MusicBrainz".to_string());
-        let existing_cands = std::mem::take(&mut lookup.candidates);
-        lookup.candidates =
-            merge_and_rank_candidates(existing_cands, mb_cands, MAX_COMBINED_CANDIDATES);
-    }
-
-    if lookup.candidates.len() < 4
-        && let Ok(discogs_cands) = discogs::search_candidates(&query, app, false).await
-        && !discogs_cands.is_empty()
-    {
-        found_sources.push("Discogs".to_string());
-        let existing_cands = std::mem::take(&mut lookup.candidates);
-        lookup.candidates =
-            merge_and_rank_candidates(existing_cands, discogs_cands, MAX_COMBINED_CANDIDATES);
-    }
-
-    if !lookup.candidates.is_empty() {
-        lookup.reason = Some("Suggestions disponibles".to_string());
-    }
-
-    if lookup.candidates.is_empty() {
-        let yt_res = ytdlp::search_candidates(&query).await;
-        apply_ytdlp_fallback(&mut lookup, yt_res);
-    }
-
-    lookup
+    // Repli défensif si un appelant construit `Tier2PendingLookup` sans `escalation`
+    let query = build_freeform_normalized_query(&pending.lookup.query_used, None);
+    let synthetic = CascadePendingEscalation {
+        query,
+        existing: ExistingTrackTags::default(),
+        raw_candidates: pending.lookup.candidates.clone(),
+        lookup: pending.lookup,
+        found_sources: pending.found_sources,
+    };
+    pipeline.run_tier2_and_tier3(synthetic).await
 }
 
-/// Résolution unifiée en mode `Auto` (Tier 1 rapide + escalade Tier 2 si nécessaire) :
-/// - Mots-clés protégés : `yt-dlp` (YouTube / SoundCloud) en priorité.
-/// - Pistes classiques : Apple Music (`US -> GB -> FR`) -> Deezer -> MusicBrainz -> Discogs (si token) -> `yt-dlp`.
-pub async fn resolve_track_metadata(
+/// Résolution unifiée en mode `Auto` (Tier 1 rapide + escalade Tier 2/3 si nécessaire).
+pub async fn resolve_track_metadata_with_context(
     source_path: &Path,
     existing: &ExistingTrackTags,
+    local_album_context: Option<LocalAlbumContext>,
     app: Option<&tauri::AppHandle>,
 ) -> Result<MetadataLookupResult, String> {
-    match resolve_track_metadata_tier1(source_path, existing).await? {
+    match resolve_track_metadata_tier1_with_context(source_path, existing, local_album_context)
+        .await?
+    {
         Tier1Outcome::Resolved(lookup) => Ok(lookup),
         Tier1Outcome::EscalateToTier2(pending) => {
             Ok(resolve_track_metadata_tier2(pending, app).await)
@@ -277,84 +251,127 @@ pub async fn resolve_track_metadata(
     }
 }
 
-/// Recherche rapide unifiée pour le sélecteur à 7 options (`Auto`, `Apple Music`, `Deezer`,
-/// `YouTube`, `SoundCloud`, `MusicBrainz`, `Discogs`).
+/// Résolution unifiée en mode `Auto` (compatibilité descendante).
+pub async fn resolve_track_metadata(
+    source_path: &Path,
+    existing: &ExistingTrackTags,
+    app: Option<&tauri::AppHandle>,
+) -> Result<MetadataLookupResult, String> {
+    resolve_track_metadata_with_context(source_path, existing, None, app).await
+}
+
+/// Recherche rapide unifiée pour le sélecteur à 7 options (`Auto`, `Deezer`, `Apple Music`,
+/// `YouTube`, `SoundCloud`, `MusicBrainz`, `Discogs`) utilisant le moteur NFC + scoring.
 pub async fn search_candidates_by_source(
     source: SearchSource,
     query: &str,
     app: Option<&tauri::AppHandle>,
 ) -> Result<Vec<TrackCandidate>, String> {
-    let cleaned = query.split_whitespace().collect::<Vec<_>>().join(" ");
-    if cleaned.is_empty() {
+    let normalized = build_freeform_normalized_query(query, None);
+    if normalized.api_query.is_empty() {
         return Ok(Vec::new());
     }
 
     match source {
-        SearchSource::AppleMusic => apple_music::search_candidates_freeform(&cleaned).await,
-        SearchSource::Deezer => deezer::search_candidates(&cleaned).await,
-        SearchSource::Youtube => ytdlp::search_youtube_candidates(&cleaned)
+        SearchSource::Deezer => {
+            let raw = deezer::search_candidates_for_query(&normalized).await?;
+            let arb = arbitrate_candidates(&normalized, raw.clone(), MAX_COMBINED_CANDIDATES);
+            Ok(if !arb.ranked_candidates.is_empty() {
+                arb.ranked_candidates
+            } else {
+                raw
+            })
+        }
+        SearchSource::AppleMusic => {
+            let raw = apple_music::search_candidates_for_query(&normalized).await?;
+            let arb = arbitrate_candidates(&normalized, raw.clone(), MAX_COMBINED_CANDIDATES);
+            Ok(if !arb.ranked_candidates.is_empty() {
+                arb.ranked_candidates
+            } else {
+                raw
+            })
+        }
+        SearchSource::Youtube => ytdlp::search_youtube_filtered(&normalized)
             .await
             .map_err(|err| err.to_string()),
-        SearchSource::Soundcloud => ytdlp::search_soundcloud_candidates(&cleaned)
+        SearchSource::Soundcloud => ytdlp::search_soundcloud_filtered(&normalized)
             .await
             .map_err(|err| err.to_string()),
-        SearchSource::MusicBrainz => musicbrainz::search_candidates(&cleaned).await,
-        SearchSource::Discogs => discogs::search_candidates(&cleaned, app, true).await,
+        SearchSource::MusicBrainz => musicbrainz::search_candidates_for_query(&normalized).await,
+        SearchSource::Discogs => {
+            discogs::search_candidates_for_query(&normalized, app, true).await
+        }
         SearchSource::Auto => {
-            let is_protected = detect_protected_keyword(&cleaned).is_some();
+            let is_protected = detect_protected_keyword(&normalized.api_query).is_some();
             if is_protected {
-                return ytdlp::search_candidates(&cleaned)
+                let raw = ytdlp::search_candidates(&normalized.api_query)
                     .await
-                    .map_err(|err| err.to_string());
+                    .map_err(|err| err.to_string())?;
+                return Ok(filter_tier3_candidates(&normalized, raw));
             }
 
-            let mut results: Vec<TrackCandidate> = Vec::new();
+            let mut pool: Vec<TrackCandidate> = Vec::new();
             let mut last_err: Option<String> = None;
 
-            match apple_music::search_candidates_freeform(&cleaned).await {
-                Ok(cands) => results = merge_and_rank_candidates(results, cands, MAX_COMBINED_CANDIDATES),
+            // Tier 1 : Deezer #1 puis Apple Music #2
+            match deezer::search_candidates_for_query(&normalized).await {
+                Ok(cands) => pool.extend(cands),
                 Err(e) => last_err = Some(e),
             }
 
-            if results.len() < 3 {
-                match deezer::search_candidates(&cleaned).await {
-                    Ok(cands) => {
-                        results = merge_and_rank_candidates(results, cands, MAX_COMBINED_CANDIDATES)
-                    }
-                    Err(e) if results.is_empty() => last_err = Some(e),
-                    Err(_) => {}
+            match apple_music::search_candidates_for_query(&normalized).await {
+                Ok(cands) => pool.extend(cands),
+                Err(e) if pool.is_empty() => last_err = Some(e),
+                Err(_) => {}
+            }
+
+            let mut arb = arbitrate_candidates(&normalized, pool.clone(), MAX_COMBINED_CANDIDATES);
+            let top_score = arb
+                .ranked_candidates
+                .first()
+                .map(|c| c.confidence_score)
+                .unwrap_or(0.0);
+
+            // Tier 2 : MusicBrainz -> Discogs si Tier 1 sous seuil
+            if arb.ranked_candidates.is_empty() || top_score < TIER1_CONFIDENCE_THRESHOLD {
+                if let Ok(cands) = musicbrainz::search_candidates_for_query(&normalized).await {
+                    pool.extend(cands);
                 }
+                if let Ok(cands) =
+                    discogs::search_candidates_for_query(&normalized, app, false).await
+                {
+                    pool.extend(cands);
+                }
+                arb = arbitrate_candidates(&normalized, pool.clone(), MAX_COMBINED_CANDIDATES);
             }
 
-            if results.len() < 3
-                && let Ok(cands) = musicbrainz::search_candidates(&cleaned).await
-            {
-                results = merge_and_rank_candidates(results, cands, MAX_COMBINED_CANDIDATES);
-            }
-
-            if results.len() < 3
-                && let Ok(cands) = discogs::search_candidates(&cleaned, app, false).await
-            {
-                results = merge_and_rank_candidates(results, cands, MAX_COMBINED_CANDIDATES);
-            }
-
-            if results.is_empty() {
-                match ytdlp::search_candidates(&cleaned).await {
-                    Ok(cands) => {
-                        results = merge_and_rank_candidates(results, cands, MAX_COMBINED_CANDIDATES)
+            // Tier 3 : YouTube (puis SoundCloud si vide) strictement filtrés
+            if arb.ranked_candidates.is_empty() {
+                match ytdlp::search_youtube_filtered(&normalized).await {
+                    Ok(cands) if !cands.is_empty() => {
+                        pool.extend(cands);
+                        arb = arbitrate_candidates(&normalized, pool, MAX_COMBINED_CANDIDATES);
+                    }
+                    Ok(_) => {
+                        if let Ok(sc_cands) =
+                            ytdlp::search_soundcloud_filtered(&normalized).await
+                        {
+                            pool.extend(sc_cands);
+                            arb = arbitrate_candidates(&normalized, pool, MAX_COMBINED_CANDIDATES);
+                        }
                     }
                     Err(e) if last_err.is_none() => last_err = Some(e.to_string()),
                     Err(_) => {}
                 }
             }
 
-            if results.is_empty()
+            if arb.ranked_candidates.is_empty()
                 && let Some(err) = last_err
             {
                 return Err(err);
             }
 
-            Ok(results)
+            Ok(arb.ranked_candidates)
         }
     }
 }
@@ -384,11 +401,12 @@ mod tests {
             platform: Some("YouTube".to_string()),
             duration_secs: Some(633),
             bpm: None,
+            release_type: Some(ReleaseType::Unknown),
         }
     }
 
     #[test]
-    fn enforces_auto_cascade_order_for_classic_and_protected_tracks() {
+    fn enforces_auto_cascade_order_with_deezer_first_and_apple_music_second() {
         assert_eq!(
             auto_cascade_order(true),
             &[SearchSource::Youtube, SearchSource::Soundcloud]
@@ -396,8 +414,8 @@ mod tests {
         assert_eq!(
             auto_cascade_order(false),
             &[
-                SearchSource::AppleMusic,
                 SearchSource::Deezer,
+                SearchSource::AppleMusic,
                 SearchSource::MusicBrainz,
                 SearchSource::Discogs,
                 SearchSource::Youtube,
@@ -457,11 +475,11 @@ mod tests {
     }
 
     #[test]
-    fn routes_tier1_vs_tier2_according_to_status_and_candidate_depth() {
+    fn routes_tier1_vs_tier2_according_to_status_and_confidence_threshold() {
         let matched = MetadataLookupResult {
             status: LookupStatus::Matched,
             query_used: "Daft Punk One More Time".to_string(),
-            storefront: Some("US".to_string()),
+            storefront: Some("Deezer".to_string()),
             metadata: Some(crate::models::TrackMetadata {
                 title: "One More Time".to_string(),
                 artist: "Daft Punk".to_string(),
@@ -475,7 +493,7 @@ mod tests {
                 genre: Some("Electronic".to_string()),
                 artwork_url: None,
                 is_compilation: false,
-                source: Some(MetadataSource::AppleMusic),
+                source: Some(MetadataSource::Deezer),
                 lyrics: None,
                 synced_lyrics: None,
                 bpm: None,
@@ -492,32 +510,34 @@ mod tests {
             query_used: "Daft Punk Get Lucky Remix".to_string(),
             storefront: None,
             metadata: None,
-            candidates: vec![sample_yt_candidate(); 5],
+            candidates: vec![sample_yt_candidate(); 2],
             reason: None,
             detected_keyword: Some("remix".to_string()),
         };
         assert!(should_escalate_to_tier2(&protected));
 
-        let sparse_not_found = MetadataLookupResult {
+        let mut low_conf_cand = sample_yt_candidate();
+        low_conf_cand.confidence_score = 0.62;
+        let low_conf = MetadataLookupResult {
             status: LookupStatus::NotFound,
-            query_used: "Rare Artist Track".to_string(),
+            query_used: "Super Mario 64 Cave Dungeon".to_string(),
             storefront: None,
             metadata: None,
-            candidates: vec![sample_yt_candidate(); 2],
+            candidates: vec![low_conf_cand],
             reason: None,
             detected_keyword: None,
         };
-        assert!(should_escalate_to_tier2(&sparse_not_found));
+        assert!(should_escalate_to_tier2(&low_conf));
 
-        let rich_not_found = MetadataLookupResult {
+        let high_conf = MetadataLookupResult {
             status: LookupStatus::NotFound,
             query_used: "Popular Ambiguous Track".to_string(),
             storefront: None,
             metadata: None,
-            candidates: vec![sample_yt_candidate(); 4],
+            candidates: vec![sample_yt_candidate()], // score 0.91 >= 0.78
             reason: None,
             detected_keyword: None,
         };
-        assert!(!should_escalate_to_tier2(&rich_not_found));
+        assert!(!should_escalate_to_tier2(&high_conf));
     }
 }

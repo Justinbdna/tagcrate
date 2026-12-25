@@ -19,7 +19,12 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::deps;
-use crate::models::{BinaryDependencyStatus, DependencySource, MetadataSource, TrackCandidate};
+use crate::identification::merge::resolve_ios_safe_album_artist;
+use crate::identification::normalizer::{NormalizedQuery, to_nfc};
+use crate::identification::scoring::filter_tier3_candidates;
+use crate::models::{
+    BinaryDependencyStatus, DependencySource, MetadataSource, ReleaseType, TrackCandidate,
+};
 use crate::process_util::{std_command, tokio_command};
 use crate::tagger::rules::{
     RawMetadataInput, clean_track_label, detect_protected_keyword, normalize_apostrophes,
@@ -460,11 +465,21 @@ pub fn parse_ytdlp_ndjson_lines(
             source: MetadataSource::YtDlp,
         });
 
+        let release_type = if detect_protected_keyword(&normalized.title) == Some("live") {
+            ReleaseType::Live
+        } else {
+            ReleaseType::Unknown
+        };
+
         candidates.push(TrackCandidate {
-            title: normalized.title,
-            artist: normalized.artist,
-            album_artist: normalized.album_artist,
-            album: normalized.album,
+            title: to_nfc(&normalized.title),
+            artist: to_nfc(&normalized.artist),
+            album_artist: resolve_ios_safe_album_artist(
+                Some(&normalized.album_artist),
+                &normalized.artist,
+                normalized.is_compilation,
+            ),
+            album: to_nfc(&normalized.album),
             track_number: None,
             track_total: None,
             disc_number: None,
@@ -479,6 +494,7 @@ pub fn parse_ytdlp_ndjson_lines(
             platform: Some(platform),
             duration_secs,
             bpm: None,
+            release_type: Some(release_type),
         });
     }
 
@@ -641,6 +657,22 @@ pub async fn search_soundcloud_candidates(
         YtDlpTarget::Soundcloud,
     )
     .await
+}
+
+/// Recherche YouTube Tier 3 strictement filtrée (écart de durée ≤ ±15 s + mots-clés communs).
+pub async fn search_youtube_filtered(
+    query: &NormalizedQuery,
+) -> Result<Vec<TrackCandidate>, YtDlpError> {
+    let raw = search_youtube_candidates(&query.api_query).await?;
+    Ok(filter_tier3_candidates(query, raw))
+}
+
+/// Recherche SoundCloud Tier 3 (dernier recours optionnel) strictement filtrée (±15 s + mots-clés).
+pub async fn search_soundcloud_filtered(
+    query: &NormalizedQuery,
+) -> Result<Vec<TrackCandidate>, YtDlpError> {
+    let raw = search_soundcloud_candidates(&query.api_query).await?;
+    Ok(filter_tier3_candidates(query, raw))
 }
 
 #[cfg(test)]

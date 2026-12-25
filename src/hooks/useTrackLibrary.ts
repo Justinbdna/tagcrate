@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getLanguage, localizeBackendMessage, t, tp } from "../i18n";
 import { useI18n, useOnLanguageChange } from "./useI18n";
 import {
+  checkAlbumConsistency,
   clearEmbeddedArtworkCache,
   clearSessionCache,
   detectDuplicateGroups,
@@ -27,6 +28,7 @@ import {
   subscribeToWindowDragDrop,
 } from "../services/tauriBridge";
 import type {
+  AlbumConsistencyReport,
   AudioNormalizationMode,
   AudioTrackItem,
   BatchSummary,
@@ -299,6 +301,14 @@ export function useTrackLibrary(
   const [dismissedDuplicatePairs, setDismissedDuplicatePairs] = useState<
     Set<string>
   >(() => new Set());
+
+  // v0.6.2 Lot 1 (#86) — Contrôle pré-export de cohérence par album (anti-fragmentation iOS)
+  const [albumConsistencyReport, setAlbumConsistencyReport] =
+    useState<AlbumConsistencyReport>({
+      totalAlbumsChecked: 0,
+      issues: [],
+      hasIssues: false,
+    });
 
   const browserFileInputRef = useRef<HTMLInputElement | null>(null);
   const browserFolderInputRef = useRef<HTMLInputElement | null>(null);
@@ -575,6 +585,98 @@ export function useTrackLibrary(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [duplicateSignatureKey, isRunningBatch]);
+
+  // Pre-export album consistency check (#86 — detects albumArtist / album / genre divergences)
+  const albumConsistencySignatureKey = useMemo(
+    () =>
+      tracks
+        .filter((t) => Boolean(t.metadata))
+        .map(
+          (t) =>
+            `${t.id}|${t.metadata?.album ?? ""}|${t.metadata?.albumArtist ?? ""}|${t.metadata?.genre ?? ""}`,
+        )
+        .join("\n"),
+    [tracks],
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (isRunningBatch) return;
+
+    const withMeta = tracksRef.current.filter((t) => Boolean(t.metadata));
+    if (withMeta.length < 2) {
+      setAlbumConsistencyReport({
+        totalAlbumsChecked: 0,
+        issues: [],
+        hasIssues: false,
+      });
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (isTauriEnvironment()) {
+        checkAlbumConsistency(tracksRef.current)
+          .then((report) => {
+            if (active) setAlbumConsistencyReport(report);
+          })
+          .catch(() => {
+            // Non-blocking audit
+          });
+      }
+    }, 320);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [albumConsistencySignatureKey, isRunningBatch]);
+
+  const harmonizeAlbumConsistency = useCallback((): number => {
+    const issues = albumConsistencyReport.issues;
+    if (issues.length === 0) return 0;
+
+    setTracks((prev) => {
+      const updatesByTrackId = new Map<
+        string,
+        Partial<Pick<TrackMetadata, "albumArtist" | "album" | "genre">>
+      >();
+
+      for (const issue of issues) {
+        for (const tid of issue.affectedTrackIds) {
+          const patch = updatesByTrackId.get(tid) ?? {};
+          if (issue.field === "album_artist") {
+            patch.albumArtist = issue.recommendedValue;
+          } else if (issue.field === "album") {
+            patch.album = issue.recommendedValue;
+          } else if (issue.field === "genre") {
+            patch.genre = issue.recommendedValue;
+          }
+          updatesByTrackId.set(tid, patch);
+        }
+      }
+
+      return prev.map((track) => {
+        const patch = updatesByTrackId.get(track.id);
+        if (!patch || !track.metadata) return track;
+        return {
+          ...track,
+          exportedPath: undefined,
+          metadata: {
+            ...track.metadata,
+            ...patch,
+          },
+        };
+      });
+    });
+
+    setAlbumConsistencyReport((prev) => ({
+      ...prev,
+      issues: [],
+      hasIssues: false,
+    }));
+    return issues.length;
+  }, [albumConsistencyReport.issues]);
 
   // Filter out groups where every pair has been explicitly dismissed ("Garder les deux")
   const duplicateGroups = useMemo<DuplicateGroup[]>(() => {
@@ -951,6 +1053,7 @@ export function useTrackLibrary(
       id: t.id,
       sourcePath: t.sourcePath,
       cachedMetadata: t.metadata,
+      durationSecs: t.durationSecs,
     }));
 
     setErrorMessage(null);
@@ -1128,6 +1231,7 @@ export function useTrackLibrary(
             ? undefined
             : t.metadata,
         localArtworkPath: t.localArtworkPath,
+        durationSecs: t.durationSecs,
       }));
 
       setErrorMessage(null);
@@ -1620,6 +1724,8 @@ export function useTrackLibrary(
     dismissedDuplicatePairs,
     dismissDuplicatePair,
     dismissDuplicateGroup,
+    albumConsistencyReport,
+    harmonizeAlbumConsistency,
     pickFolder,
     pickFiles,
     removeTrack,

@@ -376,6 +376,42 @@ pub async fn search_candidates_by_source(
     }
 }
 
+/// Récupère la tracklist complète d'un album depuis Deezer, Apple Music ou MusicBrainz
+/// avec fallback gracieux sur Deezer/Apple Music si l'identifiant d'album est absent.
+pub async fn fetch_album_tracklist(
+    source: Option<crate::models::MetadataSource>,
+    album_id: Option<&str>,
+    album: &str,
+    artist: &str,
+    storefront: Option<&str>,
+) -> Result<crate::models::AlbumTracklistResult, String> {
+    use crate::models::MetadataSource;
+
+    match source {
+        Some(MetadataSource::Deezer) => {
+            deezer::fetch_album_tracklist(album_id, album, artist).await
+        }
+        Some(MetadataSource::AppleMusic) => {
+            apple_music::fetch_album_tracklist(album_id, album, artist, storefront).await
+        }
+        Some(MetadataSource::MusicBrainz) => {
+            if let Some(id) = album_id.filter(|s| !s.trim().is_empty())
+                && let Ok(res) = musicbrainz::fetch_album_tracklist(id).await
+            {
+                return Ok(res);
+            }
+            match deezer::fetch_album_tracklist(None, album, artist).await {
+                Ok(res) => Ok(res),
+                Err(_) => apple_music::fetch_album_tracklist(None, album, artist, storefront).await,
+            }
+        }
+        _ => match deezer::fetch_album_tracklist(None, album, artist).await {
+            Ok(res) => Ok(res),
+            Err(_) => apple_music::fetch_album_tracklist(None, album, artist, storefront).await,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,6 +438,7 @@ mod tests {
             duration_secs: Some(633),
             bpm: None,
             release_type: Some(ReleaseType::Unknown),
+            album_id: None,
         }
     }
 

@@ -495,6 +495,7 @@ pub fn parse_ytdlp_ndjson_lines(
             duration_secs,
             bpm: None,
             release_type: Some(release_type),
+            album_id: None,
         });
     }
 

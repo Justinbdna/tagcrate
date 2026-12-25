@@ -706,6 +706,7 @@ mod tests {
             duration_secs,
             bpm: Some(118),
             release_type: Some(release_type),
+            album_id: None,
         }
     }
 

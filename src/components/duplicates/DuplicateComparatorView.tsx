@@ -7,7 +7,6 @@ import {
   Copy,
   Folder,
   Music,
-  Sparkles,
   Trash2,
   Users,
 } from "lucide-react";
@@ -135,8 +134,8 @@ function TrackCompareCard({
       }`}
     >
       <div className="flex min-w-0 flex-col gap-2.5">
-        {/* Card header: Track badge + optional Lossless + Recommended + Multi-select checkbox */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
+        {/* Card header: Track badge + optional Lossless + Recommended/Tie aligned pixel-perfect */}
+        <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             {isMultiMode && onToggleSelect && (
               <button
@@ -157,24 +156,23 @@ function TrackCompareCard({
               </button>
             )}
             <span
-              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold tracking-wider ${accentClass}`}
+              className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold uppercase leading-tight tracking-wider ${accentClass}`}
             >
               {badgeLabel}
             </span>
             {isLossless && (
-              <span className="badge-info shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold">
+              <span className="badge-info inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-tight">
                 {t("duplicates.lossless")}
               </span>
             )}
           </div>
 
           {isRecommended ? (
-            <span className="badge-success inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold">
-              <Sparkles className="h-3 w-3" />
+            <span className="badge-success inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold uppercase leading-tight tracking-wider">
               {t("duplicates.recommended")}
             </span>
           ) : isTie ? (
-            <span className="liquid-glass-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-secondary">
+            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--content-border)] bg-[var(--content-card-bg)] px-2.5 py-0.5 text-[10.5px] font-bold uppercase leading-tight tracking-wider text-secondary">
               {t("duplicates.tie")}
             </span>
           ) : null}

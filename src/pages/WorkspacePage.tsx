@@ -124,6 +124,9 @@ export function WorkspacePage() {
   const [selectedDuplicateGroupKey, setSelectedDuplicateGroupKey] = useState<
     string | null
   >(null);
+  const [libraryQuery, setLibraryQuery] = useState("");
+  const [librarySelectedExt, setLibrarySelectedExt] = useState<string>("ALL");
+  const libraryScrollTopRef = useRef<number>(0);
   const [toast, setToast] = useState<ToastPayload | null>(null);
   const [depsStatus, setDepsStatus] =
     useState<RuntimeDependenciesStatus | null>(null);
@@ -709,8 +712,14 @@ export function WorkspacePage() {
   ]);
 
   const handleTrackValidatedFromReview = useCallback(
-    (trackId: string, metadata: TrackMetadata, localArtworkPath?: string) => {
-      const wasInReviewQueue = reviewTracks.some((item) => item.id === trackId);
+    (
+      trackId: string,
+      metadata: TrackMetadata,
+      localArtworkPath?: string,
+      preferredNextTrackId?: string,
+    ) => {
+      const currentIdx = reviewTracks.findIndex((item) => item.id === trackId);
+      const wasInReviewQueue = currentIdx >= 0;
       const remainingList = reviewTracks.filter((item) => item.id !== trackId);
       library.validateTrackFromReview(trackId, metadata, localArtworkPath);
 
@@ -719,7 +728,12 @@ export function WorkspacePage() {
         setActiveView("library");
         showToast(t("workspace.tagsUpdatedReady"));
       } else if (remainingList.length > 0) {
-        setSelectedReviewTrackId(remainingList[0].id);
+        const nextId =
+          preferredNextTrackId &&
+          remainingList.some((item) => item.id === preferredNextTrackId)
+            ? preferredNextTrackId
+            : remainingList[Math.min(currentIdx, remainingList.length - 1)].id;
+        setSelectedReviewTrackId(nextId);
         showToast(t("workspace.tagsValidatedReady"));
       } else {
         setSelectedReviewTrackId(null);
@@ -741,8 +755,14 @@ export function WorkspacePage() {
   );
 
   const handleTrackResolvedFromReview = useCallback(
-    (trackId: string, result: ManualExportResult, localArtworkPath?: string) => {
-      const wasInReviewQueue = reviewTracks.some((item) => item.id === trackId);
+    (
+      trackId: string,
+      result: ManualExportResult,
+      localArtworkPath?: string,
+      preferredNextTrackId?: string,
+    ) => {
+      const currentIdx = reviewTracks.findIndex((item) => item.id === trackId);
+      const wasInReviewQueue = currentIdx >= 0;
       const remainingList = reviewTracks.filter((item) => item.id !== trackId);
       library.resolveTrackFromReview(trackId, result, localArtworkPath);
 
@@ -761,7 +781,12 @@ export function WorkspacePage() {
         setActiveView("library");
         showToast(t("workspace.exportDoneSingle"), revealAction);
       } else {
-        setSelectedReviewTrackId(remainingList[0].id);
+        const nextId =
+          preferredNextTrackId &&
+          remainingList.some((item) => item.id === preferredNextTrackId)
+            ? preferredNextTrackId
+            : remainingList[Math.min(currentIdx, remainingList.length - 1)].id;
+        setSelectedReviewTrackId(nextId);
         showToast(t("workspace.exportDoneSingle"), revealAction);
       }
     },
@@ -774,6 +799,14 @@ export function WorkspacePage() {
       t,
     ],
   );
+
+  const handleInspectFailedTracks = useCallback(() => {
+    const firstFailed = library.tracks.find((item) => item.status === "failed");
+    if (firstFailed) {
+      setSelectedReviewTrackId(firstFailed.id);
+      setActiveView("review");
+    }
+  }, [library.tracks]);
 
   const handleKeepDuplicateTrack = useCallback(
     (_keepId: string, dropId: string, keptLabel: string) => {
@@ -1226,6 +1259,14 @@ export function WorkspacePage() {
                   onCreatePlaylistAndAddTracks={(name, tracks) =>
                     void handleCreatePlaylistAndAddTracks(name, tracks)
                   }
+                  query={libraryQuery}
+                  onQueryChange={setLibraryQuery}
+                  selectedExt={librarySelectedExt}
+                  onSelectedExtChange={setLibrarySelectedExt}
+                  initialScrollTop={libraryScrollTopRef.current}
+                  onScrollTopChange={(top) => {
+                    libraryScrollTopRef.current = top;
+                  }}
                 />
 
                 <FloatingActionDock
@@ -1246,6 +1287,7 @@ export function WorkspacePage() {
                   }
                   onSelectHardwareProfile={setHardwareProfile}
                   onOpenSettings={() => setActiveView("settings")}
+                  onInspectFailedTracks={handleInspectFailedTracks}
                 />
               </>
             )}

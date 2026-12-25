@@ -102,6 +102,7 @@ mod integration_tests {
                 duration_secs: Some(210),
                 bpm: None,
                 release_type: Some(ReleaseType::Album),
+                album_id: None,
             };
 
             let arb = arbitrate_candidates(&query, vec![studio_candidate], 6);

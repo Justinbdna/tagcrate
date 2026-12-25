@@ -12,6 +12,7 @@ Toutes les évolutions notables de **TagCrate** (anciennement Tagmaster DJ) sont
 
 ### Corrigé
 - **Messages dynamiques & pré-écoute** : élimination des fuites de chaînes françaises sur les états dynamiques (bannière de test de connexion Assistant IA, statut de reprise de session et tooltips) en mode `English`, et suppression de tout pic de volume à 100 % au démarrage d'une lecture.
+
 ## [0.6.0] — 2026-12-20
 
 ### Ajouté — Playlists, Connecteur Agentique (MCP) & Assistant IA

@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Check,
@@ -56,6 +64,19 @@ interface TrackQueueListProps {
   playlists?: Playlist[];
   onAddTracksToPlaylist?: (playlistId: string, tracks: AudioTrackItem[]) => void;
   onCreatePlaylistAndAddTracks?: (name: string, tracks: AudioTrackItem[]) => void;
+  query?: string;
+  onQueryChange?: (next: string) => void;
+  selectedExt?: string;
+  onSelectedExtChange?: (next: string) => void;
+  initialScrollTop?: number;
+  onScrollTopChange?: (scrollTop: number) => void;
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 }
 
 interface RoundedCheckboxProps {
@@ -278,20 +299,23 @@ const TrackQueueRow = memo(function TrackQueueRow({
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <p
-              className="truncate text-[13px] font-medium text-primary"
+              className="min-w-0 truncate text-[13px] font-medium text-primary"
               title={track.sourcePath}
             >
               {meta ? `${meta.artist} — ${meta.title}` : track.fileName}
             </p>
             {track.hasProtectedKeyword && (
               <span
-                title={t("tracks.protectedTooltip")}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border badge-warning px-2 py-0.5 text-[10px] font-semibold"
+                title={`${t("tracks.protectedBadge")} — ${t("tracks.protectedTooltip")}`}
+                aria-label={t("tracks.protectedBadge")}
+                className="badge-warning inline-flex h-5 shrink-0 items-center justify-center gap-1 rounded-full border px-1.5 text-[10px] font-semibold xl:px-2"
               >
-                <ShieldAlert className="h-3 w-3" />
-                {t("tracks.protectedBadge")}
+                <ShieldAlert className="h-3 w-3 shrink-0" />
+                <span className="hidden whitespace-nowrap xl:inline">
+                  {t("tracks.protectedBadge")}
+                </span>
               </span>
             )}
             {dupGroup && (
@@ -302,7 +326,7 @@ const TrackQueueRow = memo(function TrackQueueRow({
                 title={t("tracks.openDuplicatesTitle", {
                   count: dupGroup.trackIds.length,
                 })}
-                className="badge-duplicate inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-transform hover:scale-105 disabled:cursor-not-allowed disabled:opacity-50"
+                className="badge-duplicate inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-transform hover:scale-105 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Copy className="h-2.5 w-2.5" />
                 <span>
@@ -326,13 +350,20 @@ const TrackQueueRow = memo(function TrackQueueRow({
             </p>
           ) : isReviewable ? (
             <p
+              title={
+                track.status === "failed" && track.reviewReason
+                  ? localizeBackendMessage(track.reviewReason, language)
+                  : undefined
+              }
               className={`truncate text-[11px] font-medium ${
                 track.status === "failed"
                   ? "text-semantic-danger"
                   : "text-semantic-warning"
               }`}
             >
-              {t(getHumanReviewSublineKey(track))}
+              {track.status === "failed" && track.reviewReason
+                ? localizeBackendMessage(track.reviewReason, language)
+                : t(getHumanReviewSublineKey(track))}
             </p>
           ) : (
             <p className="truncate text-[11px] text-muted">
@@ -464,11 +495,33 @@ export function TrackQueueList({
   playlists = [],
   onAddTracksToPlaylist,
   onCreatePlaylistAndAddTracks,
+  query: controlledQuery,
+  onQueryChange,
+  selectedExt: controlledSelectedExt,
+  onSelectedExtChange,
+  initialScrollTop = 0,
+  onScrollTopChange,
 }: TrackQueueListProps) {
   const { language, t, tp } = useI18n();
   const isBusy = isScanning || isRunningBatch;
-  const [query, setQuery] = useState("");
-  const [selectedExt, setSelectedExt] = useState<string>("ALL");
+  const [internalQuery, setInternalQuery] = useState("");
+  const [internalSelectedExt, setInternalSelectedExt] = useState<string>("ALL");
+  const query = controlledQuery ?? internalQuery;
+  const setQuery = useCallback(
+    (next: string) => {
+      if (onQueryChange) onQueryChange(next);
+      else setInternalQuery(next);
+    },
+    [onQueryChange],
+  );
+  const selectedExt = controlledSelectedExt ?? internalSelectedExt;
+  const setSelectedExt = useCallback(
+    (next: string) => {
+      if (onSelectedExtChange) onSelectedExtChange(next);
+      else setInternalSelectedExt(next);
+    },
+    [onSelectedExtChange],
+  );
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(
     () => new Set(),
@@ -579,16 +632,20 @@ export function TrackQueueList({
       : `.${selectedExt} (${activeFormatCount})`;
 
   const filteredTracks = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
+    const normalized = normalizeSearchText(query.trim());
     return tracks.filter((track) => {
       const matchesExt =
         selectedExt === "ALL" || track.extension === selectedExt;
       const matchesQuery =
         normalized.length === 0 ||
-        track.fileName.toLowerCase().includes(normalized) ||
-        track.parentFolder.toLowerCase().includes(normalized) ||
-        (track.metadata?.title.toLowerCase().includes(normalized) ?? false) ||
-        (track.metadata?.artist.toLowerCase().includes(normalized) ?? false);
+        normalizeSearchText(track.fileName).includes(normalized) ||
+        normalizeSearchText(track.parentFolder).includes(normalized) ||
+        (track.metadata
+          ? normalizeSearchText(track.metadata.title).includes(normalized) ||
+            normalizeSearchText(track.metadata.artist).includes(normalized) ||
+            normalizeSearchText(track.metadata.album).includes(normalized) ||
+            normalizeSearchText(track.metadata.albumArtist).includes(normalized)
+          : false);
       return matchesExt && matchesQuery;
     });
   }, [tracks, query, selectedExt]);
@@ -625,9 +682,30 @@ export function TrackQueueList({
     getItemKey: (index) => filteredTracks[index]?.id ?? index,
   });
 
+  const didMountFilterRef = useRef(false);
+
+  // Restauration exacte de la position de scroll au retour depuis la File de révision (#89)
+  useLayoutEffect(() => {
+    const el = listContainerRef.current;
+    if (!el || initialScrollTop <= 0) return;
+    el.scrollTop = initialScrollTop;
+    const rafId = window.requestAnimationFrame(() => {
+      if (listContainerRef.current) {
+        listContainerRef.current.scrollTop = initialScrollTop;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
+    if (!didMountFilterRef.current) {
+      didMountFilterRef.current = true;
+      return;
+    }
     listContainerRef.current?.scrollTo({ top: 0 });
-  }, [query, selectedExt]);
+    onScrollTopChange?.(0);
+  }, [query, selectedExt, onScrollTopChange]);
 
   return (
     <section className="content-surface flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px]">
@@ -798,7 +876,10 @@ export function TrackQueueList({
       </div>
 
       {/* Column Headers */}
-      <div className="grid grid-cols-[54px_minmax(0,1fr)_70px_78px_106px_124px] items-center gap-3 border-b border-[var(--content-divider)] px-5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted">
+      <div
+        style={{ scrollbarGutter: "stable" }}
+        className="grid grid-cols-[54px_minmax(0,1fr)_70px_78px_106px_124px] items-center gap-3 overflow-y-hidden border-b border-[var(--content-divider)] px-5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted"
+      >
         <div className="flex items-center justify-center gap-1.5">
           <RoundedCheckbox
             checked={allFilteredSelected}
@@ -818,6 +899,8 @@ export function TrackQueueList({
       {/* Scrollable Virtualized Track List (Clean, Crisp Content Layer) */}
       <div
         ref={listContainerRef}
+        style={{ scrollbarGutter: "stable" }}
+        onScroll={(e) => onScrollTopChange?.(e.currentTarget.scrollTop)}
         className="custom-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2.5 py-2"
       >
         {filteredTracks.length === 0 ? (
